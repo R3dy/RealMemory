@@ -2,7 +2,7 @@
 import {
   startBrowserServer,
   startMcpServer
-} from "./chunk-DM3ND3IM.js";
+} from "./chunk-H5UYXG55.js";
 import {
   printDoctorTable
 } from "./chunk-FL4XBL2B.js";

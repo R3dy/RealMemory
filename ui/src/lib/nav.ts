@@ -1,10 +1,9 @@
-import { Activity, Brain, Cpu, Hexagon, Table2 } from 'lucide-react';
+import { Activity, BookOpen, Hexagon, Radio } from 'lucide-react';
 
-/** Primary routes: the rail shows `label`, the header shows `title`. */
+/** Primary destinations. Shown in the top bar (desktop) and tab bar (phone). */
 export const NAV_ITEMS = [
-  { to: '/', label: 'Graph', title: 'Memory graph', icon: Brain },
-  { to: '/memories', label: 'Memories', title: 'Memory index', icon: Table2 },
-  { to: '/domains', label: 'Domains', title: 'Domains', icon: Hexagon },
-  { to: '/brain', label: 'Brain', title: 'Synthetic brain', icon: Cpu },
-  { to: '/vitals', label: 'Health', title: 'Memory health', icon: Activity },
+  { to: '/', label: 'Field', title: 'Memory field', icon: Hexagon },
+  { to: '/memories', label: 'Library', title: 'Memory library', icon: BookOpen },
+  { to: '/live', label: 'Live', title: 'Live recall', icon: Radio },
+  { to: '/health', label: 'Health', title: 'Memory health', icon: Activity },
 ];

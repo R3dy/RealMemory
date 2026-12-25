@@ -2328,7 +2328,7 @@ async function handleRequest(req, res, store, uiDir) {
     sendJson(res, 403, { error: "Forbidden" });
     return;
   }
-  const uiRootFiles = ["/grid-hex.svg", "/favicon.ico"];
+  const uiRootFiles = ["/favicon.ico"];
   if (uiRootFiles.includes(normalizedPath)) {
     const filePath = (0, import_node_path3.join)(
       uiDir,

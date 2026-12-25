@@ -5,30 +5,23 @@ module.exports = {
   theme: {
     extend: {
       fontFamily: {
-        display: ['"Bricolage Grotesque"', 'Inter', 'sans-serif'],
+        display: ['"Space Grotesk"', 'Inter', 'sans-serif'],
         body: ['Inter', 'sans-serif'],
         mono: ['"JetBrains Mono"', 'monospace'],
         sans: ['Inter', 'system-ui', 'sans-serif'],
       },
       colors: {
-        void: 'var(--void)',
-        space: 'var(--space)',
-        raise: { DEFAULT: 'var(--raise)', 2: 'var(--raise-2)' },
-        arc: {
-          DEFAULT: 'var(--arc)',
-          soft: 'var(--arc-soft)',
-          dim: 'var(--arc-dim)',
-        },
-        reactor: 'var(--reactor)',
-        danger: 'var(--danger)',
-        ok: 'var(--ok)',
-        hi: 'var(--text-hi)',
-        mid: 'var(--text-mid)',
-        dim: 'var(--text-dim)',
-        panel: {
-          border: 'var(--panel-border)',
-          hot: 'var(--panel-border-hot)',
-        },
+        night: 'var(--night)',
+        bg: 'var(--bg)',
+        surface: { DEFAULT: 'var(--surface)', 2: 'var(--surface-2)', 3: 'var(--surface-3)' },
+        line: { DEFAULT: 'var(--line)', 2: 'var(--line-2)' },
+        red: { DEFAULT: 'var(--red)', soft: 'var(--red-soft)' },
+        amber: 'var(--amber)',
+        green: 'var(--green)',
+        hi: 'var(--text)',
+        steel: 'var(--steel)',
+        dim: 'var(--muted)',
+        faint: 'var(--faint)',
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
         ring: "hsl(var(--ring))",
@@ -47,7 +40,7 @@ module.exports = {
           foreground: "hsl(var(--destructive-foreground) / <alpha-value>)",
         },
         muted: {
-          DEFAULT: "hsl(var(--muted))",
+          DEFAULT: "hsl(var(--muted-hsl))",
           foreground: "hsl(var(--muted-foreground))",
         },
         accent: {

@@ -2,7 +2,7 @@ import {
   VERSION,
   createMcpTools,
   startMcpServer
-} from "./chunk-DM3ND3IM.js";
+} from "./chunk-H5UYXG55.js";
 import {
   classifyIntent,
   deriveProjectId,

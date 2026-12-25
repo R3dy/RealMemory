@@ -25,17 +25,17 @@ automatically when relevant — local-first, no cloud, installable from git or n
 
 <div align="center">
 
-### The memory graph: every memory is a neuron, clustered by domain
+### The memory field: every memory is a basalt column, every domain an island
 
-<img src="./docs/screenshots/hero-brain.png" alt="3D Brain Graph — memories as neurons clustered by domain, color-coded" width="100%"/>
+<img src="./docs/screenshots/field.png" alt="RealMemory field view: memories as hex columns grouped into domain islands; taller is stronger, red tops are in use" width="100%"/>
 
 </div>
 
 <div align="center">
 <sub>
-A live graph browser auto-starts as a localhost-only side channel inside the
-MCP server process — no separate flag, no network exposure. Each memory is a
-neuron positioned by physics simulation; each typed relationship is a synapse.
+A localhost-only browser auto-starts inside the MCP server process, with no
+separate flag and no network exposure. Taller columns are stronger memories, red
+tops were used in the last few hours, and unused memories sink and archive.
 </sub>
 </div>
 
@@ -63,7 +63,7 @@ agent uses it.
 | 🪝 | **Automatic recall** | Event hooks inject relevant memories on `session.created` and `chat.message` — no agent action required. |
 | 📸 | **Automatic capture** | Tool results (config reads, failed commands) are stored as memories automatically. |
 | 🧠 | **Synthetic brain** | A reflex layer (block/rewrite/warn), prediction-error tracking, a working-memory window, and offline consolidation turn memories into cognition. |
-| 🖥️ | **3D brain UI** | A localhost-only browser auto-starts: memories as color-coded neurons clustered by domain into anatomical brain regions. |
+| 🖥️ | **Memory field UI** | A localhost-only browser auto-starts: every memory as a hex column on a field of domain islands, a reading library, a live recall view and a health report. |
 | 🔌 | **MCP server** | The same memory is reachable from any MCP-compatible client — 12 tools over stdio. |
 | 🔒 | **Local-first** | Embedded SQLite + a local ONNX embedding model. No cloud backend, no network calls at runtime. Three runtime dependencies, period. |
 
@@ -80,7 +80,7 @@ Add realmemory to your `opencode.json`:
 After editing `opencode.json`, restart OpenCode. The plugin initializes a SQLite
 database at `~/.opencode/realmemory/data.db` (configurable — see
 [Configuration](#configuration)) and begins capturing and recalling immediately.
-The 3D brain browser auto-starts at `http://127.0.0.1:9333`.
+The memory browser auto-starts at `http://127.0.0.1:9333`.
 
 ### OpenCode skill
 
@@ -111,30 +111,26 @@ To store or recall memories explicitly from any MCP client, point an MCP config 
 
 ## The UI
 
-The UI follows the RealHax brand (Night and Canvas surfaces, Steel text, Signal
-Red accent; Bricolage Grotesque, Inter and JetBrains Mono, bundled so the page
-makes no network calls) and is laid out like the RealHax Lab Workspace.
-
-The graph browser is **opt-in-via-default, localhost-only, and read-only** — it
-binds to `127.0.0.1` (never the network) and cannot mutate the store. It
-auto-starts as a side channel inside the MCP server process (defeatable via
-`autoStartBrowser: false` config or the `--no-browser` CLI flag).
+RealMemory's UI is an open-source tool by RealHax, in the RealHax brand. Fonts
+are bundled, so the page makes no network calls. It is **localhost-only and
+read-only**: it binds to `127.0.0.1` and cannot change the store. It auto-starts
+inside the MCP server process (turn it off with `autoStartBrowser: false` or
+`--no-browser`). Press <kbd>⌘K</kbd> anywhere to jump to a memory.
 
 <div align="center">
 
-| Page | Screenshot |
+| Screen | Screenshot |
 |---|---|
-| **Graph** — 3D force-directed graph of every memory and its typed relationships. Color by domain (default) or type. | <img src="./docs/screenshots/hero-brain.png" alt="Memory graph" width="100%"/> |
-| **Memories** — searchable, filterable table of every memory with weight, scope, type, and tags. | <img src="./docs/screenshots/memories.png" alt="Memory index" width="100%"/> |
-| **Domains** — memories grouped by domain, with per-domain stats and a map of links between domains. | <img src="./docs/screenshots/domains.png" alt="Domains" width="100%"/> |
-| **Brain** — live view of the six cognitive subsystems: brain loop, reflexes, prediction, working memory, consolidation, scrub. | <img src="./docs/screenshots/brain-page.png" alt="Synthetic brain" width="100%"/> |
-| **Health** — recall hit rate, correction retention, duplicate rate, memory bloat ratio, preference compliance. | <img src="./docs/screenshots/vitals.png" alt="Memory health" width="100%"/> |
+| **Field** (`/`): every memory is a hex column, grouped into domain islands. Height is weight; red tops are in use; archived memories are dashed outlines. Replay the timeline to watch memory grow, and watch columns flash as your agent recalls them. | <img src="./docs/screenshots/field.png" alt="Field" width="100%"/> |
+| **Library** (`/memories`): a reading view. Filter by strength, type and domain; each memory opens in full with its lesson (assumed, reality, lesson), links, source and a decay forecast. | <img src="./docs/screenshots/library.png" alt="Library" width="100%"/> |
+| **Live** (`/live`): the agent's loop (perceive, recall, predict, reflex, learn, sleep) from the real event stream, the exact memories in its context right now, and a plain-English event log. | <img src="./docs/screenshots/live.png" alt="Live" width="100%"/> |
+| **Health** (`/health`): one score, the three signals behind it, the mistakes reflexes caught, and what will archive next. | <img src="./docs/screenshots/health.png" alt="Health" width="100%"/> |
 
 </div>
 
-Open `http://127.0.0.1:9333` in your browser to see your own memory graph.
-Routes: `/` (neural graph), `/memories` (index), `/domains` (atlas),
-`/brain` (synthetic brain), `/vitals` (health metrics).
+Open `http://127.0.0.1:9333` to see your own memory. Without a server the UI
+runs on clearly labelled demo data, and the Live screen plays a scripted demo
+replay. Old links (`/brain`, `/vitals`, `/domains`) redirect to the new screens.
 
 ## How it works
 
@@ -350,7 +346,7 @@ Open a PR against `main`. Keep TSDoc on every exported symbol — the build chec
                     │        │                 │   + vector index)  │  │
                     │        ▼                 └─────────┬──────────┘  │
                     │  ┌─────────────┐                   │             │
-                    │  │ Brain UI    │◀──────────────────┘             │
+                    │  │ Memory UI   │◀──────────────────┘             │
                     │  │ (localhost  │   read-only HTTP /api           │
                     │  │  :9333)     │                                 │
                     │  └─────────────┘                                 │

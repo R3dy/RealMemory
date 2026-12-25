@@ -283,7 +283,7 @@ async function handleRequest(
   }
 
   // Serve specific known static files from the UI root.
-  const uiRootFiles = ["/grid-hex.svg", "/favicon.ico"];
+  const uiRootFiles = ["/favicon.ico"];
   if (uiRootFiles.includes(normalizedPath)) {
     const filePath = join(
       uiDir,
