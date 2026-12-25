@@ -1,0 +1,41 @@
+# Changelog
+
+### Unreleased
+
+- **Brain Studio.** New UI home with Knowledge Forge and Learning Lab, in the RealHax brand. Recall traces, audited lifecycle changes (reinforce, deweight, archive and restore, purge with its reach shown first), knowledge consolidation with versions and provenance, and paired memory-off/on evaluation on a frozen snapshot. Changes go through a guarded local command path. Schema v6 adds `memory_events`, `recall_traces`, `consolidation_runs`, `knowledge`, `eval_runs` and `eval_cases`; it migrates automatically on start. (#66)
+
+### v0.19.0
+
+- **Synthetic-self Phase 10 — trait vector.** Six personality traits (caution, curiosity, skepticism, tenacity, thoroughness, tempo), each 0..1 with EMA drift rule at `session.idle`. Traits shift existing constants within clamped bands — never replacing them. New `--reset-self` CLI command restores affected state to baseline. Twin harness (`scripts/twin/`) for A/B comparison of frozen vs drifting installs. Opt-in via `brain.traits` config. (#56)
+
+### v0.18.0
+
+- **3D Brain Graph — glow brightness slider.** A **Glow** slider in the Cortex Display panel that dims every glow surface together (Bloom, neuron emissive, halos, bolts, selection rings, fresnel shells, wireframe) down to true zero. New pure `glow.ts` module with `GLOW_BASE` constants + `glowScale(g)`. `glowIntensity` field in ui-store, `uGlow` shader uniform in BrainShell. 17 new tests. (#53)
+
+### v0.17.0
+
+- **Synthetic-self Phase 9 — self-scope memory.** New `self_model` memory type + `recordSelfEpisode` (writes templated first-person rows at `session.idle` from plugin state) + `assembleIdentity` (tiered identity block replacing single-preference query). Phase 8 completion: plugin emit wiring for all 13 brain-event kinds, `/brain` panels rewired from `Math.random` to real events, honesty badge, `--doctor` event-spine section. (#52)
+
+### v0.16.0
+
+- **Synthetic-self Phase 8 — brain event spine.** Schema v5, new `brain-events.ts` event bus (13 event kinds, ring-buffered, <5ms/1000 calls), SSE `/api/stream` endpoint, `/api/brain/state` snapshot route. Store methods + config additions for event retention and flush. (#51)
+
+### v0.15.0
+
+- **3D Brain Graph — domain-region clustering.** Memories now render as color-coded neurons clustered by `domain` into 10 anatomical brain regions (frontal/parietal/temporal/occipital lobes, cerebellum, brain stem). New `domain-regions.ts` module; `brain-layout.ts` rewritten with `forceRegion` + `forceCerebellum` + `forceStem` containment. Color-by-domain (default) or color-by-type toggle. (#48)
+
+### v0.14.0
+
+- **3D Brain UI.** Completely replaced the embedded vis-network HTML browser with a React + TypeScript + Tailwind + Three.js (react-three-fiber) JARVIS-style 3D Brain UI. New `ui/` directory with its own `package.json`, vite build → `src/browser/static/ui/`. SPA routing for `/memories`, `/domains`, `/brain`, `/vitals`. (#46)
+
+### v0.13.0
+
+- **Synthetic-brain Phase 6 — schema formation / consolidation.** New `consolidate.ts`: greedy cosine clustering of episodic memories, type promotion (`lesson_learned` → `task_pattern`), confidence-boost formula, fire-safe idempotent orchestration. Wired into `session.compacting` after dedup + decay.
+
+### v0.12.0
+
+- **Synthetic-brain Phase 7 — native memory tools.** Three new MCP tools: `memory_why` (reflex introspection), `memory_recall` (deliberate semantic search), `memory_note` (explicit "remember this"). 12 MCP tools total.
+
+### v0.3.0
+
+- The graph memory browser now auto-starts as a localhost-only side channel when the MCP server loads (ADR-007). Defeatable via `autoStartBrowser: false` config or the `--no-browser` CLI flag. Adds no new runtime dependency.
