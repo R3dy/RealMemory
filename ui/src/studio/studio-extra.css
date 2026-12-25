@@ -1,0 +1,129 @@
+/* Additions on top of the reference studio.css for real-data states: forms,
+   tables, empty states, lifecycle actions, the knowledge picker. Same tokens. */
+
+/* Record views (index, atlas, telemetry, vitals) keep their own design tokens */
+.rm-records {
+  --night: #0b0f14; --bg: #090b0e; --surface: #101318; --surface-2: #14181f; --surface-3: #1a1f27;
+  --line: #22272f; --line-2: #30363f; --red: #fa2f4c; --amber: #f5b342; --green: #3ddc84;
+  --text: #f4f2ee; --steel: #cdd7dc; --muted: #929aa6; --faint: #6b7380; --topbar: 64px;
+  font-size: 15px; line-height: 1.55; color: var(--steel);
+}
+.rm-studio .studio-main.rm-records-main { padding: 0; position: relative; }
+.rm-studio .rm-records-main > .rm-records { min-height: 100%; }
+.rm-studio .rm-source { display: inline-flex; }
+@media (max-width: 640px) { .rm-records { --topbar: 0px; } }
+
+.rm-studio .rm-truncate { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }
+.rm-studio .breadcrumb .rm-truncate { max-width: 220px; display: inline-block; vertical-align: bottom; }
+.rm-studio .rm-record-nav :is(a) { font-size: 13px; padding-top: 7px; padding-bottom: 7px; }
+.rm-studio .rm-stat-empty { color: #9BA5A7 !important; }
+
+.rm-studio .rm-inspector-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rm-studio .rm-stepper { display: inline-flex; align-items: center; gap: 6px; font: 12px/1 var(--rh-mono, 'JetBrains Mono', monospace); color: #9BA5A7; }
+.rm-studio .rm-stepper button { width: 24px; height: 24px; border: 1px solid #584B52; border-radius: 5px; background: #252A34; color: #CDD7DC; font-size: 15px; line-height: 1; display: grid; place-items: center; }
+.rm-studio .rm-inspector-actions { display: flex; flex-direction: column; gap: 0; margin-top: auto; }
+.rm-studio .rm-inspector-actions .inspector-action { margin-top: 10px; }
+.rm-studio .rm-empty-card h3 { font-size: 16px; }
+
+.rm-studio #brain-canvas { position: absolute; inset: 0; z-index: 2; }
+.rm-studio #brain-canvas > div { position: absolute; inset: 0; }
+
+/* dialogs */
+.rm-studio .studio-dialog.rm-dialog-wide { width: min(880px, calc(100vw - 38px)); }
+.rm-studio .rm-dialog-body { overflow: auto; max-height: calc(85vh - 66px); }
+.rm-studio .rm-muted { color: #9BA5A7; }
+.rm-studio .rm-note { color: #CDD7DC; background: #252A34; border: 1px solid #584B52; border-radius: 8px; padding: 9px 12px; font-size: 13px; }
+.rm-studio .rm-error { color: #FA2F4C; font-size: 13px; }
+.rm-studio .rm-ok { color: #CDD7DC; border-left: 2px solid #22C55E; padding: 6px 10px; background: #22C55E0f; font-size: 13px; margin: 12px 0; }
+.rm-studio .rm-form-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin: 12px 0; }
+.rm-studio .rm-field { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; font-size: 12px; color: #9BA5A7; }
+.rm-studio .rm-form-row .rm-field { margin: 0; }
+.rm-studio .rm-grow { flex: 1 1 240px; }
+.rm-studio .rm-field :is(input, select, textarea) { background: #0B0F14; border: 1px solid #584B52; border-radius: 7px; color: #DCE8F8; font: 14px/1.4 var(--sans); padding: 9px 11px; min-height: 38px; }
+.rm-studio .rm-field :is(input, select, textarea):focus { outline: 2px solid #FA2F4C; outline-offset: 1px; }
+.rm-studio .rm-seg-row { display: flex; flex-wrap: wrap; gap: 16px; margin: 12px 0; font-size: 13px; }
+.rm-studio .rm-seg-row label { display: inline-flex; gap: 7px; align-items: center; }
+.rm-studio .rm-seg-row input { accent-color: #FA2F4C; }
+.rm-studio .rm-pre { white-space: pre-wrap; word-break: break-word; background: #0B0F14; border: 1px solid #252A34; border-radius: 8px; padding: 12px; font: 12px/1.6 var(--mono); color: #CDD7DC; max-height: 260px; overflow: auto; }
+.rm-studio .rm-list { list-style: none; padding: 0 !important; margin: 6px 0; line-height: 1.6 !important; }
+.rm-studio .rm-list li { padding: 7px 0; border-bottom: 1px solid #584B5233; font-size: 13px; }
+.rm-studio .rm-warn-list { padding-left: 18px; color: #DCE8F8; font-size: 13px; }
+.rm-studio .rm-warn-list li::marker { color: #FA2F4C; }
+.rm-studio .rm-linkish { background: none; color: #DCE8F8; text-decoration: underline; text-decoration-color: #FA2F4C; text-underline-offset: 3px; padding: 0; font: inherit; }
+.rm-studio .rm-kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 2px 14px; margin: 12px 0; font-size: 12px; }
+.rm-studio .rm-kv span { color: #9BA5A7; font: 11px/1.4 var(--mono); letter-spacing: .06em; text-transform: uppercase; grid-row: auto; }
+.rm-studio .rm-kv b { color: #DCE8F8; font-weight: 600; margin-bottom: 8px; }
+.rm-studio .rm-kv { grid-auto-flow: row; }
+.rm-studio .rm-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.rm-studio .rm-tag-warn { color: #FA2F4C !important; border-color: #AB2B41 !important; }
+.rm-studio .rm-memory-text { font-size: 18px !important; line-height: 1.45; letter-spacing: -.2px !important; }
+.rm-studio .rm-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.rm-studio .rm-danger { color: #FA2F4C !important; }
+.rm-studio .rm-danger-fill { background: #FA2F4C; color: #131A20; }
+.rm-studio .rm-action-form { border: 1px solid #584B52; border-radius: 10px; padding: 14px 16px; margin: 12px 0; background: #0B0F14; }
+.rm-studio .rm-action-form h3 { margin-top: 0 !important; }
+.rm-studio .rm-purge { border-color: #AB2B41; }
+.rm-studio .rm-purge ul { padding-left: 18px; line-height: 1.7; font-size: 13px; }
+.rm-studio .rm-table-wrap { overflow-x: auto; }
+.rm-studio .rm-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.rm-studio .rm-table th { text-align: left; font: 11px/1.4 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: #9BA5A7; padding: 6px 8px; border-bottom: 1px solid #584B52; }
+.rm-studio .rm-table td { padding: 7px 8px; border-bottom: 1px solid #584B5233; vertical-align: top; color: #CDD7DC; }
+.rm-studio .rm-table td:nth-child(n+3) { font-family: var(--mono); white-space: nowrap; }
+.rm-studio .rm-table tr.is-picked td { background: #FA2F4C0c; }
+.rm-studio .rm-table tr.is-picked td:last-child { color: #FA2F4C; font-family: var(--mono); }
+.rm-studio .rm-case { margin-top: 10px; }
+
+/* forge */
+.rm-studio .rm-k-tabs { display: flex; gap: 8px; overflow-x: auto; margin: 0 0 14px; padding-bottom: 2px; scrollbar-width: thin; }
+.rm-studio .rm-k-tabs button { flex: none; display: inline-flex; align-items: center; gap: 8px; max-width: 320px; padding: 7px 11px; border: 1px solid #584B524D; border-radius: 7px; background: #252A34; color: #9BA5A7; font-size: 12.5px; }
+.rm-studio .rm-k-tabs button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rm-studio .rm-k-tabs button b { color: #CDD7DC; font: 600 12px var(--mono); }
+.rm-studio .rm-k-tabs button.selected { border-color: #AB2B41; color: #DCE8F8; box-shadow: inset 0 -2px #FA2F4C; }
+.rm-studio .rm-dot { width: 7px; height: 7px; border-radius: 9px; background: #9BA5A7; flex: none; }
+.rm-studio .rm-dot-active { background: #22C55E; }
+.rm-studio .rm-dot-needs_review { background: #FA2F4C; }
+.rm-studio .rm-badge-warn { color: #FA2F4C !important; border-color: #AB2B41 !important; background: #FA2F4C10 !important; }
+.rm-studio .rm-schema-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.rm-studio .evidence-list li.rm-hl { border-color: #FA2F4C !important; }
+.rm-studio .rm-empty-panel { border: 1px solid #584B524D; border-radius: 12px; background: #252A34; padding: 40px 28px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-width: 760px; }
+.rm-studio .rm-empty-panel > i svg { width: 28px; height: 28px; color: #FA2F4C; }
+.rm-studio .rm-empty-panel h2 { font: 800 28px/1.1 'Bricolage Grotesque', sans-serif; letter-spacing: -.02em; color: #DCE8F8; }
+.rm-studio .rm-empty-panel p { color: #CDD7DC; max-width: 620px; }
+.rm-studio .rm-empty-panel code, .rm-studio .rm-dialog-body code { font: 12.5px var(--mono); background: #0B0F14; border: 1px solid #584B52; border-radius: 5px; padding: 1px 6px; }
+
+/* lab */
+.rm-studio .rm-run-pick select { background: #0B0F14; border: 1px solid #584B52; border-radius: 6px; color: #CDD7DC; font: 12px var(--mono); padding: 4px 8px; }
+.rm-studio .rm-outcome-error { opacity: .45; background-image: repeating-linear-gradient(45deg, transparent 0 3px, #0B0F14 3px 5px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .rm-studio *, .rm-studio *::before, .rm-studio *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
+}
+
+/* the sidebar must never stretch the frame past the viewport */
+@media (min-width: 641px) {
+  .rm-studio .application { grid-template-rows: minmax(0, 1fr); }
+  .rm-studio .sidebar { min-height: 0; overflow-y: auto; scrollbar-width: none; }
+  .rm-studio .sidebar::-webkit-scrollbar { display: none; }
+}
+.rm-studio .rm-record-nav { gap: 1px; }
+.rm-studio .rm-record-nav :is(a) { font-size: 13px; padding-top: 6px; padding-bottom: 6px; color: #9BA5A7; }
+.rm-studio .rm-record-nav :is(a) i svg { width: 14px; height: 14px; }
+.rm-studio .sidebar-bottom { padding-top: 18px; }
+.rm-studio .rm-inspector-row .overline { white-space: nowrap; }
+.rm-studio .rm-stepper span { white-space: nowrap; }
+@media (max-height: 940px) and (min-width: 901px) {
+  .rm-studio .sidebar .sidebar-divider { margin-top: 12px; margin-bottom: 14px; }
+  .rm-studio .memory-system-list button { padding-top: 6px; padding-bottom: 6px; }
+}
+
+/* Phone: the approved design has three studio buttons beside the brand.
+   The record views sit on their own scrollable row underneath. */
+@media (max-width: 640px) {
+  .rm-studio .sidebar { flex-wrap: wrap; row-gap: 6px; }
+  .rm-studio .studio-nav.rm-record-nav {
+    display: flex; flex: 1 0 100%; order: 20; overflow-x: auto; justify-content: flex-start;
+    border-top: 1px solid #584B5240; padding-top: 6px; scrollbar-width: none;
+  }
+}
+.rm-studio .schema-bottom > span.rm-has-conflict { color: #CDD7DC; }
+.rm-studio .schema-bottom > span.rm-has-conflict i, .rm-studio .schema-bottom > span.rm-has-conflict svg { color: #FA2F4C; }

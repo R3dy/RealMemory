@@ -221,7 +221,7 @@ export default function Home() {
           )}
         </p>
 
-        <div className="pointer-events-auto mt-4 flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+        <div className="pointer-events-auto mt-4 flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar sm:flex-wrap sm:overflow-visible">
           {gl && (
             <div className="rm-seg shrink-0" role="group" aria-label="View">
               <button type="button" aria-pressed={view === 'cortex'} onClick={() => setView('cortex')}>

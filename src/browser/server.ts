@@ -101,6 +101,8 @@ const MIME_TYPES: Record<string, string> = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".txt": "text/plain; charset=utf-8",
   ".ico": "image/x-icon",
   ".json": "application/json; charset=utf-8",
   ".woff": "font/woff",
@@ -318,7 +320,7 @@ async function handleRequest(
 
   // Serve the built bundle (/assets/*), the bundled fonts (/fonts/*) and the
   // RealHax brand marks (/brand/*). The UI loads nothing from the network.
-  if (["/assets/", "/fonts/", "/brand/"].some((prefix) => normalizedPath.startsWith(prefix))) {
+  if (["/assets/", "/fonts/", "/brand/", "/studio/"].some((prefix) => normalizedPath.startsWith(prefix))) {
     const filePath = join(uiDir, normalizedPath.slice(1));
     if (existsSync(filePath)) {
       serveStaticFile(res, filePath);

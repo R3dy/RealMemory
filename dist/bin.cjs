@@ -54,8 +54,8 @@ var MemoryStoreError = class extends Error {
   }
 };
 var MemoryNotFoundError = class extends MemoryStoreError {
-  constructor(id) {
-    super(`Memory not found: ${id}`);
+  constructor(id2) {
+    super(`Memory not found: ${id2}`);
     this.name = "MemoryNotFoundError";
   }
 };
@@ -80,8 +80,8 @@ var DuplicateRelationshipError = class extends MemoryStoreError {
   }
 };
 var SelfRelationshipError = class extends MemoryStoreError {
-  constructor(id) {
-    super(`Cannot create relationship from a memory to itself: ${id}`);
+  constructor(id2) {
+    super(`Cannot create relationship from a memory to itself: ${id2}`);
     this.name = "SelfRelationshipError";
   }
 };
@@ -262,12 +262,114 @@ CREATE TABLE IF NOT EXISTS brain_events (
 CREATE INDEX IF NOT EXISTS idx_brain_events_seq  ON brain_events(seq);
 CREATE INDEX IF NOT EXISTS idx_brain_events_kind ON brain_events(kind);
 `;
+var SCHEMA_V6 = `
+CREATE TABLE IF NOT EXISTS memory_events (
+  seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+  memory_id   TEXT NOT NULL,
+  action      TEXT NOT NULL,
+  reason      TEXT,
+  actor       TEXT NOT NULL DEFAULT 'ui',
+  detail      TEXT NOT NULL DEFAULT '{}',
+  recorded_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memory_events_memory ON memory_events(memory_id);
+
+CREATE TABLE IF NOT EXISTS recall_traces (
+  id             TEXT PRIMARY KEY,
+  query          TEXT NOT NULL,
+  scope          TEXT NOT NULL,
+  project_id     TEXT,
+  origin         TEXT NOT NULL DEFAULT 'ui',
+  mode           TEXT NOT NULL,
+  eligible_count INTEGER NOT NULL DEFAULT 0,
+  threshold      REAL,
+  limit_n        INTEGER,
+  candidates     TEXT NOT NULL DEFAULT '[]',
+  selected       TEXT NOT NULL DEFAULT '[]',
+  related        TEXT NOT NULL DEFAULT '[]',
+  context        TEXT NOT NULL DEFAULT '',
+  side_effects   TEXT NOT NULL DEFAULT '{}',
+  created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_recall_traces_created ON recall_traces(created_at);
+
+CREATE TABLE IF NOT EXISTS consolidation_runs (
+  id          TEXT PRIMARY KEY,
+  scope       TEXT NOT NULL DEFAULT '{}',
+  status      TEXT NOT NULL,
+  method      TEXT NOT NULL,
+  summary     TEXT NOT NULL DEFAULT '{}',
+  error       TEXT,
+  created_at  TEXT NOT NULL,
+  finished_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS knowledge (
+  id              TEXT PRIMARY KEY,
+  code            TEXT NOT NULL,
+  lineage         TEXT NOT NULL,
+  version         INTEGER NOT NULL DEFAULT 1,
+  status          TEXT NOT NULL DEFAULT 'candidate',
+  kind            TEXT NOT NULL DEFAULT 'procedural',
+  title           TEXT NOT NULL,
+  pattern         TEXT NOT NULL DEFAULT '',
+  when_text       TEXT NOT NULL DEFAULT '',
+  then_text       TEXT NOT NULL DEFAULT '',
+  steps           TEXT NOT NULL DEFAULT '[]',
+  scope           TEXT NOT NULL DEFAULT 'project',
+  project_id      TEXT,
+  domain          TEXT,
+  source_ids      TEXT NOT NULL DEFAULT '[]',
+  evidence        TEXT NOT NULL DEFAULT '[]',
+  counterexamples TEXT NOT NULL DEFAULT '[]',
+  exceptions      TEXT NOT NULL DEFAULT '[]',
+  issues          TEXT NOT NULL DEFAULT '[]',
+  memory_id       TEXT,
+  run_id          TEXT,
+  supersedes      TEXT,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_knowledge_lineage ON knowledge(lineage);
+CREATE INDEX IF NOT EXISTS idx_knowledge_status ON knowledge(status);
+
+CREATE TABLE IF NOT EXISTS eval_runs (
+  id               TEXT PRIMARY KEY,
+  status           TEXT NOT NULL,
+  task_set         TEXT NOT NULL,
+  task_set_version TEXT NOT NULL,
+  config           TEXT NOT NULL DEFAULT '{}',
+  snapshot         TEXT NOT NULL DEFAULT '{}',
+  summary          TEXT NOT NULL DEFAULT '{}',
+  error            TEXT,
+  created_at       TEXT NOT NULL,
+  finished_at      TEXT
+);
+
+CREATE TABLE IF NOT EXISTS eval_cases (
+  id          TEXT PRIMARY KEY,
+  run_id      TEXT NOT NULL,
+  case_id     TEXT NOT NULL,
+  family      TEXT NOT NULL,
+  condition   TEXT NOT NULL,
+  status      TEXT NOT NULL,
+  passed      INTEGER,
+  output      TEXT,
+  retrieved   TEXT NOT NULL DEFAULT '[]',
+  grade       TEXT NOT NULL DEFAULT '{}',
+  error       TEXT,
+  started_at  TEXT,
+  finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_eval_cases_run ON eval_cases(run_id);
+`;
 var MIGRATIONS = {
   1: SCHEMA_V1,
   2: SCHEMA_V2,
   3: SCHEMA_V3,
   4: SCHEMA_V4,
-  5: SCHEMA_V5
+  5: SCHEMA_V5,
+  6: SCHEMA_V6
 };
 function runMigrations(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS schema_version (
@@ -295,9 +397,9 @@ var RAND_LEN = 16;
 var lastTime = 0;
 var lastRand = [];
 function generateUlid() {
-  const now = Date.now();
+  const now3 = Date.now();
   let rand;
-  if (now === lastTime) {
+  if (now3 === lastTime) {
     rand = lastRand.slice();
     for (let i = RAND_LEN - 1; i >= 0; i--) {
       if (rand[i] === 31) {
@@ -313,19 +415,19 @@ function generateUlid() {
       rand[i] = Math.floor(Math.random() * 32);
     }
   }
-  lastTime = now;
+  lastTime = now3;
   lastRand = rand;
-  let id = "";
-  let ts = now;
+  let id2 = "";
+  let ts = now3;
   for (let i = TIME_LEN - 1; i >= 0; i--) {
     const mod = ts % 32;
-    id = ENCODE[mod] + id;
+    id2 = ENCODE[mod] + id2;
     ts = Math.floor(ts / 32);
   }
   for (let i = 0; i < RAND_LEN; i++) {
-    id += ENCODE[rand[i]];
+    id2 += ENCODE[rand[i]];
   }
-  return id;
+  return id2;
 }
 
 // src/scrub.ts
@@ -372,8 +474,8 @@ function computeWeight(memory, relevanceScore, config) {
   const confidenceFactor = clamp01(memory.confidence);
   return clamp01(recencyFactor * relevanceFactor * frequencyFactor * confidenceFactor);
 }
-function computeRecencyFactor(createdAt, halfLifeDays, now = /* @__PURE__ */ new Date()) {
-  const ageMs = now.getTime() - new Date(createdAt).getTime();
+function computeRecencyFactor(createdAt, halfLifeDays, now3 = /* @__PURE__ */ new Date()) {
+  const ageMs = now3.getTime() - new Date(createdAt).getTime();
   const ageDays = ageMs / (1e3 * 60 * 60 * 24);
   return Math.exp(-ageDays / halfLifeDays);
 }
@@ -558,10 +660,10 @@ var MINILM_DIMENSIONS = 384;
 async function createLocalProvider(config) {
   const { pipeline, env } = await import("@huggingface/transformers");
   if (config.storagePath) {
-    const { dirname: dirname3, join: join4 } = await import("path");
-    const { resolve: resolve2 } = await import("path");
-    const { homedir: homedir3 } = await import("os");
-    const raw = config.storagePath.startsWith("~") ? join4(homedir3(), config.storagePath.slice(1)) : resolve2(config.storagePath);
+    const { dirname: dirname3, join: join5 } = await import("path");
+    const { resolve: resolve3 } = await import("path");
+    const { homedir: homedir4 } = await import("os");
+    const raw = config.storagePath.startsWith("~") ? join5(homedir4(), config.storagePath.slice(1)) : resolve3(config.storagePath);
     env.cacheDir = dirname3(raw);
   }
   const model = config.embeddingModel || "Xenova/all-MiniLM-L6-v2";
@@ -836,14 +938,14 @@ var MemoryStore = class {
       }
       return this.update(duplicate.id, { reinforce: true });
     }
-    const id = generateUlid();
-    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const id2 = generateUlid();
+    const now3 = (/* @__PURE__ */ new Date()).toISOString();
     const projectId = scope === "global" ? null : this.config.projectId ?? null;
     const tagsJson = JSON.stringify(input.tags ?? []);
     const metadataJson = JSON.stringify(input.metadata ?? {});
     const sourceJson = JSON.stringify(input.source ?? {});
     const weight = computeWeight(
-      { createdAt: now, accessCount: 0, reinforcementCount: 0, confidence },
+      { createdAt: now3, accessCount: 0, reinforcementCount: 0, confidence },
       1,
       { decayHalfLifeDays: this.decayHalfLifeDays }
     );
@@ -853,15 +955,15 @@ var MemoryStore = class {
        VALUES
         (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`
     ).run(
-      id,
+      id2,
       content,
       input.type,
       scope,
       tagsJson,
       weight,
       confidence,
-      now,
-      now,
+      now3,
+      now3,
       0,
       0,
       metadataJson,
@@ -875,11 +977,11 @@ var MemoryStore = class {
         const vec = await this.embeddingProvider.embed(content);
         db.prepare("UPDATE memories SET embedding = ? WHERE id = ?").run(
           embeddingToBuffer(vec),
-          id
+          id2
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        console.warn(`[realmemory] Embedding computation failed for ${id}: ${msg}`);
+        console.warn(`[realmemory] Embedding computation failed for ${id2}: ${msg}`);
       }
     }
     if (input.relationships && input.relationships.length > 0) {
@@ -894,12 +996,12 @@ var MemoryStore = class {
         db.prepare(
           `INSERT INTO relationships (id, source_id, target_id, type, created_at)
            VALUES (?, ?, ?, ?, ?)`
-        ).run(relId, id, rel.targetId, rel.type, now);
+        ).run(relId, id2, rel.targetId, rel.type, now3);
       }
     }
-    const stored = db.prepare("SELECT * FROM memories WHERE id = ?").get(id);
+    const stored = db.prepare("SELECT * FROM memories WHERE id = ?").get(id2);
     if (!stored) {
-      throw new MemoryStoreError(`Failed to read back stored memory: ${id}`);
+      throw new MemoryStoreError(`Failed to read back stored memory: ${id2}`);
     }
     return rowToMemory(stored);
   }
@@ -1009,13 +1111,13 @@ var MemoryStore = class {
    * reinforced by enough distinct projects. A direct SQL UPDATE because
    * {@link UpdatePatch} intentionally cannot change `scope`/`project_id`.
    */
-  promoteToGlobal(id) {
+  promoteToGlobal(id2) {
     const db = this.requireDb();
     db.prepare(
       "UPDATE memories SET scope = 'global', project_id = NULL, updated_at = ? WHERE id = ?"
-    ).run((/* @__PURE__ */ new Date()).toISOString(), id);
+    ).run((/* @__PURE__ */ new Date()).toISOString(), id2);
     console.log(
-      `[realmemory] Promoted memory ${id} to global scope after cross-project reinforcement`
+      `[realmemory] Promoted memory ${id2} to global scope after cross-project reinforcement`
     );
   }
   /**
@@ -1024,11 +1126,11 @@ var MemoryStore = class {
    * relationship edges. Throws {@link MemoryNotFoundError} if the ID does not
    * exist or has been archived.
    */
-  async get(id, includeRelationships = true) {
+  async get(id2, includeRelationships = true) {
     const db = this.requireDb();
-    const row = db.prepare("SELECT * FROM memories WHERE id = ? AND status = 'active'").get(id);
+    const row = db.prepare("SELECT * FROM memories WHERE id = ? AND status = 'active'").get(id2);
     if (!row) {
-      throw new MemoryNotFoundError(id);
+      throw new MemoryNotFoundError(id2);
     }
     const memory = rowToMemory(row);
     const relationships = [];
@@ -1043,9 +1145,9 @@ var MemoryStore = class {
            FROM relationships r
            JOIN memories m ON m.id = r.target_id
            WHERE r.source_id = ?`
-      ).all(id);
+      ).all(id2);
       for (const r of outRows) {
-        relationships.push(joinRowToEdge(r, id));
+        relationships.push(joinRowToEdge(r, id2));
       }
       const inRows = db.prepare(
         `SELECT
@@ -1057,9 +1159,9 @@ var MemoryStore = class {
            FROM relationships r
            JOIN memories m ON m.id = r.source_id
            WHERE r.target_id = ?`
-      ).all(id);
+      ).all(id2);
       for (const r of inRows) {
-        relationships.push(joinRowToEdge(r, id));
+        relationships.push(joinRowToEdge(r, id2));
       }
     }
     return { memory, relationships };
@@ -1122,30 +1224,30 @@ var MemoryStore = class {
    * relationships removed. Throws {@link MemoryNotFoundError} if the ID does
    * not exist.
    */
-  async forget(id, hard = false) {
+  async forget(id2, hard = false) {
     const db = this.requireDb();
-    const row = db.prepare("SELECT id, status FROM memories WHERE id = ?").get(id);
+    const row = db.prepare("SELECT id, status FROM memories WHERE id = ?").get(id2);
     if (!row) {
-      throw new MemoryNotFoundError(id);
+      throw new MemoryNotFoundError(id2);
     }
     const countRow = db.prepare(
       "SELECT COUNT(*) AS c FROM relationships WHERE source_id = ? OR target_id = ?"
-    ).get(id, id);
+    ).get(id2, id2);
     const relationshipsRemoved = countRow?.c ?? 0;
     if (row.status === "archived" && !hard) {
-      return { id, archived: true, relationshipsRemoved: 0 };
+      return { id: id2, archived: true, relationshipsRemoved: 0 };
     }
     if (hard) {
-      db.prepare("DELETE FROM relationships WHERE source_id = ? OR target_id = ?").run(id, id);
-      db.prepare("DELETE FROM memories WHERE id = ?").run(id);
-      return { id, archived: false, relationshipsRemoved };
+      db.prepare("DELETE FROM relationships WHERE source_id = ? OR target_id = ?").run(id2, id2);
+      db.prepare("DELETE FROM memories WHERE id = ?").run(id2);
+      return { id: id2, archived: false, relationshipsRemoved };
     }
     db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run(
       (/* @__PURE__ */ new Date()).toISOString(),
-      id
+      id2
     );
-    db.prepare("DELETE FROM relationships WHERE source_id = ? OR target_id = ?").run(id, id);
-    return { id, archived: true, relationshipsRemoved };
+    db.prepare("DELETE FROM relationships WHERE source_id = ? OR target_id = ?").run(id2, id2);
+    return { id: id2, archived: true, relationshipsRemoved };
   }
   /**
    * Archive (soft-delete) every active memory of a given type. Used by
@@ -1157,10 +1259,10 @@ var MemoryStore = class {
    */
   async archiveByType(type) {
     const db = this.requireDb();
-    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const now3 = (/* @__PURE__ */ new Date()).toISOString();
     const info = db.prepare(
       "UPDATE memories SET status = 'archived', updated_at = ? WHERE type = ? AND status = 'active'"
-    ).run(now, type);
+    ).run(now3, type);
     return info.changes ?? 0;
   }
   /**
@@ -1179,6 +1281,13 @@ var MemoryStore = class {
     const traverse = query.traverse ?? true;
     const { whereSql, params } = this.buildRecallFilter(query);
     const countRow = db.prepare(`SELECT COUNT(*) AS c FROM memories WHERE ${whereSql}`).get(...params);
+    if (query.trace) {
+      query.trace.eligible = countRow?.c ?? 0;
+      query.trace.threshold = threshold;
+      query.trace.limit = limit;
+      query.trace.mode = this.embeddingProvider ? "semantic" : "keyword";
+      query.trace.candidates = [];
+    }
     if ((countRow?.c ?? 0) === 0) return [];
     if (this.embeddingProvider) {
       return await this.recallSemantic(query, whereSql, params, limit, threshold, maxRelated, traverse);
@@ -1253,6 +1362,15 @@ var MemoryStore = class {
       const fb = b.relevance * b.row.weight;
       return fb - fa;
     });
+    if (query.trace) {
+      query.trace.candidates = scored.slice(0, 25).map((c) => ({
+        id: c.row.id,
+        relevance: c.relevance,
+        weight: c.row.weight,
+        score: c.relevance * c.row.weight,
+        matchedBy: c.matchedBy
+      }));
+    }
     const top = scored.slice(0, limit);
     if (top.length === 0) return [];
     return this.finalizeRecallResults(top, query.query, traverse, maxRelated);
@@ -1288,6 +1406,15 @@ var MemoryStore = class {
       const fb = b.relevance * b.row.weight;
       return fb - fa;
     });
+    if (query.trace) {
+      query.trace.candidates = scored.slice(0, 25).map((c) => ({
+        id: c.row.id,
+        relevance: c.relevance,
+        weight: c.row.weight,
+        score: c.relevance * c.row.weight,
+        matchedBy: c.matchedBy
+      }));
+    }
     const top = scored.slice(0, limit);
     if (top.length === 0) return [];
     return this.finalizeRecallResults(top, query.query, traverse, maxRelated);
@@ -1298,7 +1425,7 @@ var MemoryStore = class {
    */
   async finalizeRecallResults(scored, _queryText, traverse, maxRelated) {
     const db = this.requireDb();
-    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const now3 = (/* @__PURE__ */ new Date()).toISOString();
     const bumpStmt = db.prepare(
       "UPDATE memories SET access_count = access_count + 1, weight = ?, updated_at = ? WHERE id = ?"
     );
@@ -1315,7 +1442,7 @@ var MemoryStore = class {
         1,
         { decayHalfLifeDays: this.decayHalfLifeDays }
       );
-      bumpStmt.run(newWeight, now, row.id);
+      bumpStmt.run(newWeight, now3, row.id);
       const memory = rowToMemory({ ...row, access_count: row.access_count + 1, weight: newWeight });
       resultIds.add(memory.id);
       results.push({
@@ -1473,11 +1600,11 @@ var MemoryStore = class {
       throw new DuplicateRelationshipError(sourceId, targetId, type);
     }
     const relId = generateUlid();
-    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const now3 = (/* @__PURE__ */ new Date()).toISOString();
     db.prepare(
       `INSERT INTO relationships (id, source_id, target_id, type, created_at)
        VALUES (?, ?, ?, ?, ?)`
-    ).run(relId, sourceId, targetId, type, now);
+    ).run(relId, sourceId, targetId, type, now3);
     if (type === "reinforces") {
       const src = db.prepare(
         "SELECT created_at, access_count, reinforcement_count, confidence FROM memories WHERE id = ?"
@@ -1497,7 +1624,7 @@ var MemoryStore = class {
       );
       db.prepare(
         "UPDATE memories SET reinforcement_count = ?, confidence = ?, weight = ?, updated_at = ? WHERE id = ?"
-      ).run(newReinforcementCount, clampedConfidence, newWeight, now, sourceId);
+      ).run(newReinforcementCount, clampedConfidence, newWeight, now3, sourceId);
     } else if (type === "contradicts") {
       const tgt = db.prepare(
         "SELECT created_at, access_count, reinforcement_count, confidence FROM memories WHERE id = ?"
@@ -1516,14 +1643,14 @@ var MemoryStore = class {
       );
       db.prepare(
         "UPDATE memories SET confidence = ?, weight = ?, updated_at = ? WHERE id = ?"
-      ).run(clampedConfidence, newWeight, now, targetId);
+      ).run(clampedConfidence, newWeight, now3, targetId);
     }
     return {
       id: relId,
       sourceId,
       targetId,
       type,
-      createdAt: now
+      createdAt: now3
     };
   }
   /**
@@ -1591,13 +1718,13 @@ var MemoryStore = class {
       for (const [, group] of byType) {
         for (let i = 0; i < group.length; i++) {
           if (merged.has(group[i].id)) continue;
-          for (let j = i + 1; j < group.length; j++) {
-            if (merged.has(group[j].id)) continue;
+          for (let j3 = i + 1; j3 < group.length; j3++) {
+            if (merged.has(group[j3].id)) continue;
             const a = group[i].content.trim().toLowerCase().slice(0, 500);
-            const b = group[j].content.trim().toLowerCase().slice(0, 500);
+            const b = group[j3].content.trim().toLowerCase().slice(0, 500);
             if (a === b || a.length > 20 && b.length > 20 && (a.includes(b) || b.includes(a))) {
-              const higher = group[i].weight >= group[j].weight ? group[i] : group[j];
-              const lower = group[i].weight >= group[j].weight ? group[j] : group[i];
+              const higher = group[i].weight >= group[j3].weight ? group[i] : group[j3];
+              const lower = group[i].weight >= group[j3].weight ? group[j3] : group[i];
               try {
                 this.db.prepare("UPDATE memories SET reinforcement_count = reinforcement_count + 1, updated_at = ? WHERE id = ?").run((/* @__PURE__ */ new Date()).toISOString(), higher.id);
                 this.db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run((/* @__PURE__ */ new Date()).toISOString(), lower.id);
@@ -1658,11 +1785,11 @@ var MemoryStore = class {
    * confidence change recomputes the composite weight. Throws
    * {@link MemoryNotFoundError} / {@link InvalidConfidenceError} as appropriate.
    */
-  async update(id, patch) {
+  async update(id2, patch) {
     const db = this.requireDb();
-    const row = db.prepare("SELECT * FROM memories WHERE id = ? AND status = 'active'").get(id);
+    const row = db.prepare("SELECT * FROM memories WHERE id = ? AND status = 'active'").get(id2);
     if (!row) {
-      throw new MemoryNotFoundError(id);
+      throw new MemoryNotFoundError(id2);
     }
     if (typeof patch.confidence === "number" && (Number.isNaN(patch.confidence) || patch.confidence < 0 || patch.confidence > 1)) {
       throw new InvalidConfidenceError(patch.confidence);
@@ -1742,14 +1869,14 @@ var MemoryStore = class {
       sets.push("weight = ?");
       params.push(newWeight);
     }
-    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const now3 = (/* @__PURE__ */ new Date()).toISOString();
     sets.push("updated_at = ?");
-    params.push(now);
-    params.push(id);
+    params.push(now3);
+    params.push(id2);
     db.prepare(`UPDATE memories SET ${sets.join(", ")} WHERE id = ?`).run(...params);
-    const updated = db.prepare("SELECT * FROM memories WHERE id = ?").get(id);
+    const updated = db.prepare("SELECT * FROM memories WHERE id = ?").get(id2);
     if (!updated) {
-      throw new MemoryStoreError(`Failed to read back updated memory: ${id}`);
+      throw new MemoryStoreError(`Failed to read back updated memory: ${id2}`);
     }
     return rowToMemory(updated);
   }
@@ -1820,16 +1947,16 @@ var MemoryStore = class {
    * always runs decay.
    */
   async maybeDecay(lastRunKey, intervalHours) {
-    const now = Date.now();
+    const now3 = Date.now();
     const lastRunRaw = await this.getMeta(lastRunKey);
     if (lastRunRaw !== null) {
       const lastRun = new Date(lastRunRaw).getTime();
-      if (!Number.isNaN(lastRun) && now - lastRun < intervalHours * 60 * 60 * 1e3) {
+      if (!Number.isNaN(lastRun) && now3 - lastRun < intervalHours * 60 * 60 * 1e3) {
         return false;
       }
     }
     await this.decay();
-    await this.setMeta(lastRunKey, new Date(now).toISOString());
+    await this.setMeta(lastRunKey, new Date(now3).toISOString());
     return true;
   }
   /**
@@ -1841,11 +1968,11 @@ var MemoryStore = class {
   async recordMetric(name, value, sessionId) {
     if (!this.db) return;
     try {
-      const id = generateUlid();
+      const id2 = generateUlid();
       const recordedAt = (/* @__PURE__ */ new Date()).toISOString();
       this.db.prepare(
         "INSERT INTO metrics (id, metric_name, metric_value, session_id, recorded_at) VALUES (?, ?, ?, ?, ?)"
-      ).run(id, name, value, sessionId ?? null, recordedAt);
+      ).run(id2, name, value, sessionId ?? null, recordedAt);
     } catch {
     }
   }
@@ -2158,6 +2285,22 @@ var MemoryStore = class {
       this.db = null;
     }
   }
+  /**
+   * The open database connection, for the companion modules that keep their
+   * own tables in the same store (lifecycle audit, recall traces, knowledge,
+   * evaluation). Throws if the store is not initialized.
+   */
+  connection() {
+    return this.requireDb();
+  }
+  /** The project this store is bound to (null = global only). */
+  get projectId() {
+    return this.config.projectId ?? null;
+  }
+  /** The resolved store configuration (read-only view). */
+  get settings() {
+    return this.config;
+  }
   requireDb() {
     if (!this.db) {
       throw new MemoryStoreError("MemoryStore is not initialized. Call init() first.");
@@ -2172,12 +2315,1578 @@ var VERSION = "0.20.2";
 // src/browser/server.ts
 var import_node_http = require("http");
 var import_node_url = require("url");
-var import_node_path3 = require("path");
+var import_node_path4 = require("path");
+var import_node_fs4 = require("fs");
+
+// src/browser/local-api.ts
+var import_node_crypto2 = require("crypto");
+
+// src/lifecycle.ts
+var DEWEIGHT_FACTOR = 0.6;
+var MIN_CONFIDENCE = 0.05;
+function nowIso() {
+  return (/* @__PURE__ */ new Date()).toISOString();
+}
+function snapshot(m) {
+  return {
+    weight: Number(m.weight.toFixed(4)),
+    confidence: Number(m.confidence.toFixed(4)),
+    status: m.status,
+    reinforcementCount: m.reinforcementCount
+  };
+}
+function recordEvent(db, memoryId, action, reason, detail = {}, actor = "ui") {
+  db.prepare(
+    "INSERT INTO memory_events (memory_id, action, reason, actor, detail, recorded_at) VALUES (?, ?, ?, ?, ?, ?)"
+  ).run(memoryId, action, reason, actor, JSON.stringify(detail), nowIso());
+}
+function listEvents(db, memoryId, limit = 100) {
+  const rows = db.prepare(
+    "SELECT seq, memory_id, action, reason, actor, detail, recorded_at FROM memory_events WHERE memory_id = ? ORDER BY seq DESC LIMIT ?"
+  ).all(memoryId, limit);
+  return rows.map(rowToEvent);
+}
+function recentEvents(db, limit = 200) {
+  const rows = db.prepare(
+    "SELECT seq, memory_id, action, reason, actor, detail, recorded_at FROM memory_events ORDER BY seq DESC LIMIT ?"
+  ).all(limit);
+  return rows.map(rowToEvent);
+}
+function rowToEvent(r) {
+  let detail = {};
+  try {
+    detail = JSON.parse(String(r.detail ?? "{}"));
+  } catch {
+    detail = {};
+  }
+  return {
+    seq: Number(r.seq),
+    memoryId: String(r.memory_id),
+    action: String(r.action),
+    reason: r.reason ?? null,
+    actor: String(r.actor ?? "ui"),
+    detail,
+    recordedAt: String(r.recorded_at)
+  };
+}
+function readAnyMemory(store, id2) {
+  const db = store.connection();
+  const row = db.prepare("SELECT * FROM memories WHERE id = ?").get(id2);
+  if (!row) return null;
+  const parse = (v, d) => {
+    try {
+      return JSON.parse(String(v));
+    } catch {
+      return d;
+    }
+  };
+  return {
+    id: String(row.id),
+    content: String(row.content),
+    type: row.type,
+    scope: row.scope,
+    domain: row.domain ?? void 0,
+    category: row.category ?? void 0,
+    source: parse(row.source, {}),
+    tags: parse(row.tags, []),
+    weight: Number(row.weight),
+    confidence: Number(row.confidence),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+    accessCount: Number(row.access_count),
+    reinforcementCount: Number(row.reinforcement_count),
+    metadata: parse(row.metadata, {}),
+    status: row.status
+  };
+}
+function requireReason(reason) {
+  const r = typeof reason === "string" ? reason.trim() : "";
+  if (!r) throw new MemoryStoreError("A reason is required for this action.");
+  return r.slice(0, 500);
+}
+function transaction(db, fn) {
+  db.exec("BEGIN");
+  try {
+    const out = fn();
+    db.exec("COMMIT");
+    return out;
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+async function storeMemory(store, input, reason) {
+  const db = store.connection();
+  const before = new Set(
+    db.prepare("SELECT id FROM memories").all().map((r) => r.id)
+  );
+  const memory = await store.store(input);
+  const deduplicated = before.has(memory.id);
+  recordEvent(db, memory.id, deduplicated ? "reinforce" : "store", reason?.trim() || null, {
+    deduplicated,
+    type: memory.type,
+    scope: memory.scope,
+    after: snapshot(memory)
+  });
+  return memory;
+}
+async function relateMemories(store, sourceId, targetId, type, reason) {
+  const db = store.connection();
+  const rel = await store.relate(sourceId, targetId, type);
+  const detail = { relationshipId: rel.id, type, sourceId, targetId };
+  recordEvent(db, sourceId, "relate", reason?.trim() || null, { ...detail, direction: "outgoing" });
+  recordEvent(db, targetId, "relate", reason?.trim() || null, { ...detail, direction: "incoming" });
+  return rel;
+}
+async function reinforceMemory(store, id2, reason) {
+  const why = requireReason(reason);
+  const prev = readAnyMemory(store, id2);
+  if (!prev || prev.status !== "active") throw new MemoryNotFoundError(id2);
+  const history = Array.isArray(prev.metadata.reinforced) ? prev.metadata.reinforced : [];
+  const next = await store.update(id2, {
+    reinforce: true,
+    metadata: { reinforced: [...history, { date: nowIso(), context: why }] }
+  });
+  recordEvent(store.connection(), id2, "reinforce", why, { before: snapshot(prev), after: snapshot(next) });
+  return next;
+}
+async function deweightMemory(store, id2, reason) {
+  const why = requireReason(reason);
+  const prev = readAnyMemory(store, id2);
+  if (!prev || prev.status !== "active") throw new MemoryNotFoundError(id2);
+  const confidence = Math.max(MIN_CONFIDENCE, Number((prev.confidence * DEWEIGHT_FACTOR).toFixed(4)));
+  const next = await store.update(id2, { confidence });
+  recordEvent(store.connection(), id2, "deweight", why, {
+    rule: `confidence x ${DEWEIGHT_FACTOR} (min ${MIN_CONFIDENCE}); weight recomputed`,
+    before: snapshot(prev),
+    after: snapshot(next)
+  });
+  return next;
+}
+function archiveMemory(store, id2, reason) {
+  const why = requireReason(reason);
+  const db = store.connection();
+  const prev = readAnyMemory(store, id2);
+  if (!prev) throw new MemoryNotFoundError(id2);
+  if (prev.status === "archived") return prev;
+  transaction(db, () => {
+    db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run(nowIso(), id2);
+    recordEvent(db, id2, "archive", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "archived" } });
+    flagKnowledge(db, id2, `Source ${id2} was archived: re-check that the rule still holds.`, false);
+  });
+  return readAnyMemory(store, id2);
+}
+function restoreMemory(store, id2, reason) {
+  const why = requireReason(reason);
+  const db = store.connection();
+  const prev = readAnyMemory(store, id2);
+  if (!prev) throw new MemoryNotFoundError(id2);
+  if (prev.status === "active") return prev;
+  transaction(db, () => {
+    db.prepare("UPDATE memories SET status = 'active', updated_at = ? WHERE id = ?").run(nowIso(), id2);
+    recordEvent(db, id2, "restore", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "active" } });
+  });
+  return readAnyMemory(store, id2);
+}
+function knowledgeCiting(db, id2) {
+  return db.prepare("SELECT id, code, title, status, source_ids, evidence, issues, memory_id FROM knowledge WHERE source_ids LIKE ?").all(`%"${id2}"%`).filter((k) => {
+    try {
+      return JSON.parse(k.source_ids).includes(id2);
+    } catch {
+      return false;
+    }
+  });
+}
+function flagKnowledge(db, id2, issue, remove, purgedContent) {
+  const rows = knowledgeCiting(db, id2);
+  for (const k of rows) {
+    const issues = [...JSON.parse(k.issues || "[]"), issue];
+    let sources = JSON.parse(k.source_ids);
+    let evidence = JSON.parse(k.evidence || "[]");
+    if (remove) {
+      sources = sources.filter((s) => s !== id2);
+      evidence = evidence.filter((e) => e.memoryId !== id2);
+    }
+    const status = k.status === "retired" ? "retired" : "needs_review";
+    if (remove && purgedContent) scrubKnowledgeText(db, k.id, k.memory_id, purgedContent);
+    db.prepare("UPDATE knowledge SET status = ?, issues = ?, source_ids = ?, evidence = ?, updated_at = ? WHERE id = ?").run(
+      status,
+      JSON.stringify(issues),
+      JSON.stringify(sources),
+      JSON.stringify(evidence),
+      nowIso(),
+      k.id
+    );
+    if (remove && k.memory_id) {
+      db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ? AND status = 'active'").run(nowIso(), k.memory_id);
+      recordEvent(db, k.memory_id, "archive", `Knowledge ${k.code} lost source ${id2} to a purge; held for review.`, { knowledgeId: k.id }, "system");
+    }
+  }
+  return rows.length;
+}
+var REMOVED = "[removed: source purged]";
+function derivedFrom(field, purged) {
+  const f = field.replace(/…$/, "").trim();
+  if (f.length < 12) return false;
+  return purged.includes(f) || f.includes(purged.trim());
+}
+function scrubKnowledgeText(db, knowledgeId, memoryId, purged) {
+  const k = db.prepare("SELECT title, when_text, then_text, steps, pattern FROM knowledge WHERE id = ?").get(knowledgeId);
+  const steps = JSON.parse(k.steps || "[]").map((x) => derivedFrom(x, purged) ? REMOVED : x);
+  const then = derivedFrom(k.then_text, purged) ? REMOVED : k.then_text;
+  const when = derivedFrom(k.when_text, purged) ? REMOVED : k.when_text;
+  db.prepare("UPDATE knowledge SET then_text = ?, when_text = ?, steps = ? WHERE id = ?").run(then, when, JSON.stringify(steps), knowledgeId);
+  if (memoryId) {
+    const stepText = steps.length ? ` Steps: ${steps.map((x, i) => `${i + 1}) ${x}`).join(" ")}` : "";
+    db.prepare("UPDATE memories SET content = ? WHERE id = ?").run(`${k.title}. WHEN ${when} THEN ${then}${stepText}`, memoryId);
+  }
+}
+function purgeReach(store, id2) {
+  const db = store.connection();
+  const row = db.prepare("SELECT id, status FROM memories WHERE id = ?").get(id2);
+  const count = (sql, ...p) => Number(db.prepare(sql).get(...p)?.c ?? 0);
+  const retention = store.settings.brain?.eventRetention ?? 2e4;
+  return {
+    memoryId: id2,
+    exists: !!row,
+    status: row?.status ?? null,
+    relationships: count("SELECT COUNT(*) AS c FROM relationships WHERE source_id = ? OR target_id = ?", id2, id2),
+    knowledge: knowledgeCiting(db, id2).map((k) => ({ id: k.id, code: k.code, title: k.title, status: k.status })),
+    recallTraces: count("SELECT COUNT(*) AS c FROM recall_traces WHERE selected LIKE ? OR candidates LIKE ? OR related LIKE ?", `%${id2}%`, `%${id2}%`, `%${id2}%`),
+    lifecycleEvents: count("SELECT COUNT(*) AS c FROM memory_events WHERE memory_id = ?", id2),
+    telemetryEvents: count("SELECT COUNT(*) AS c FROM brain_events WHERE payload LIKE ?", `%${id2}%`),
+    telemetryRetention: retention,
+    limits: [
+      "Backups or copies of the database file made outside RealMemory are not touched.",
+      `The brain-event telemetry tape keeps this id (never its content) until it rotates out (last ${retention} events).`,
+      "SQLite may keep freed pages on disk until the database is vacuumed."
+    ]
+  };
+}
+function purgeMemory(store, id2, confirm) {
+  if (confirm !== id2) {
+    throw new MemoryStoreError("Purge needs explicit confirmation: send the memory id as `confirm`.");
+  }
+  const db = store.connection();
+  const reach = purgeReach(store, id2);
+  if (!reach.exists) throw new MemoryNotFoundError(id2);
+  let knowledgeFlagged = 0;
+  const content = db.prepare("SELECT content FROM memories WHERE id = ?").get(id2).content;
+  transaction(db, () => {
+    db.prepare("DELETE FROM relationships WHERE source_id = ? OR target_id = ?").run(id2, id2);
+    db.prepare("DELETE FROM memories WHERE id = ?").run(id2);
+    redactTraces(db, id2, content);
+    db.prepare("UPDATE memory_events SET detail = ? WHERE memory_id = ?").run(JSON.stringify({ redacted: true }), id2);
+    knowledgeFlagged = flagKnowledge(db, id2, `Source ${id2} was purged: evidence removed, rule held for review.`, true, content);
+    recordEvent(db, id2, "purge", "Explicit purge", {
+      relationshipsRemoved: reach.relationships,
+      knowledgeFlagged,
+      tracesRedacted: reach.recallTraces
+    });
+  });
+  return { ...reach, purged: true, knowledgeFlagged };
+}
+function scrubText(text, purged) {
+  let out = text.split(purged).join("[purged]");
+  for (const sentence of purged.split(/(?<=[.!?])\s+/)) {
+    const t = sentence.trim();
+    if (t.length >= 12) out = out.split(t).join("[purged]");
+  }
+  return out;
+}
+function redactTraces(db, id2, purged) {
+  const probe = `%${purged.trim().slice(0, 40)}%`;
+  const rows = db.prepare("SELECT id, candidates, selected, related, context FROM recall_traces WHERE selected LIKE ? OR candidates LIKE ? OR related LIKE ? OR context LIKE ?").all(`%${id2}%`, `%${id2}%`, `%${id2}%`, probe);
+  for (const r of rows) {
+    const scrub = (json) => JSON.stringify(
+      JSON.parse(json || "[]").map(
+        (e) => e.id === id2 ? { ...e, content: "[purged]", domain: null, tags: [] } : typeof e.content === "string" ? { ...e, content: scrubText(e.content, purged) } : e
+      )
+    );
+    db.prepare("UPDATE recall_traces SET candidates = ?, selected = ?, related = ?, context = ? WHERE id = ?").run(
+      scrub(r.candidates),
+      scrub(r.selected),
+      scrub(r.related),
+      scrubText(r.context ?? "", purged),
+      r.id
+    );
+  }
+}
+
+// src/recall-format.ts
+function formatRecallResults(results, opts = {}) {
+  if (results.length === 0) return "";
+  const lines = ["## Relevant memories from previous sessions", ""];
+  results.forEach((r, i) => {
+    const m = r.memory;
+    lines.push(`${i + 1}. ${opts.cite ? `[mem:${m.id}] ` : ""}[${m.type}, weight: ${m.weight.toFixed(2)}] ${m.content}`);
+    if (r.related.length > 0) {
+      const relatedStr = r.related.map((rel) => `"${rel.content}"`).join("; ");
+      lines.push(`   Related: ${relatedStr}`);
+    }
+  });
+  return lines.join("\n");
+}
+
+// src/recall-trace.ts
+async function runRecallTrace(store, req) {
+  const query = String(req.query ?? "").trim();
+  if (!query) throw new Error("A query is required to trace a recall.");
+  const scope = req.scope ?? "all";
+  const collector = {};
+  const results = await store.recall({
+    query: query.slice(0, 2e3),
+    scope,
+    limit: req.limit,
+    domain: req.domain,
+    types: req.types,
+    traverse: true,
+    trace: collector
+  });
+  const db = store.connection();
+  const lookup = db.prepare("SELECT id, content, type, scope, domain, weight FROM memories WHERE id = ?");
+  const candidates = (collector.candidates ?? []).map((c, i) => {
+    const row = lookup.get(c.id);
+    return {
+      id: c.id,
+      content: String(row?.content ?? ""),
+      type: String(row?.type ?? ""),
+      scope: String(row?.scope ?? ""),
+      domain: row?.domain ?? null,
+      relevance: round(c.relevance),
+      weight: round(c.weight),
+      score: round(c.score),
+      matchedBy: c.matchedBy,
+      rank: i + 1
+    };
+  });
+  const selected = results.map((r, i) => {
+    const c = candidates.find((x) => x.id === r.memory.id);
+    return {
+      id: r.memory.id,
+      content: r.memory.content,
+      type: r.memory.type,
+      scope: r.memory.scope,
+      domain: r.memory.domain ?? null,
+      relevance: c?.relevance,
+      weight: c?.weight ?? round(r.memory.weight),
+      score: round(r.score),
+      matchedBy: r.matchedBy,
+      rank: i + 1
+    };
+  });
+  const edgeStmt = db.prepare(
+    "SELECT type, source_id, target_id FROM relationships WHERE (source_id = ? AND target_id = ?) OR (source_id = ? AND target_id = ?) LIMIT 1"
+  );
+  const related = [];
+  for (const r of results) {
+    for (const rel of r.related) {
+      const e = edgeStmt.get(r.memory.id, rel.id, rel.id, r.memory.id);
+      related.push({
+        id: rel.id,
+        content: rel.content,
+        type: rel.type,
+        scope: rel.scope,
+        domain: rel.domain ?? null,
+        weight: round(rel.weight),
+        via: r.memory.id,
+        relationship: e?.type,
+        direction: e ? e.source_id === r.memory.id ? "outgoing" : "incoming" : void 0
+      });
+    }
+  }
+  const trace = {
+    id: generateUlid(),
+    query,
+    scope,
+    projectId: store.projectId,
+    origin: req.origin ?? "ui",
+    mode: collector.mode ?? "keyword",
+    eligibleCount: collector.eligible ?? 0,
+    threshold: collector.threshold ?? null,
+    limit: collector.limit ?? null,
+    candidates,
+    selected,
+    related,
+    context: formatRecallResults(results),
+    sideEffects: {
+      accessBumped: selected.map((s) => s.id),
+      note: "Recall increments access_count and recomputes weight for each selected memory."
+    },
+    createdAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  saveTrace(db, trace);
+  return trace;
+}
+function round(n) {
+  return Number(n.toFixed(4));
+}
+function saveTrace(db, t) {
+  db.prepare(
+    `INSERT INTO recall_traces (id, query, scope, project_id, origin, mode, eligible_count, threshold, limit_n, candidates, selected, related, context, side_effects, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    t.id,
+    t.query,
+    t.scope,
+    t.projectId,
+    t.origin,
+    t.mode,
+    t.eligibleCount,
+    t.threshold,
+    t.limit,
+    JSON.stringify(t.candidates),
+    JSON.stringify(t.selected),
+    JSON.stringify(t.related),
+    t.context,
+    JSON.stringify(t.sideEffects),
+    t.createdAt
+  );
+}
+function rowToTrace(r) {
+  const j3 = (v, d) => {
+    try {
+      return JSON.parse(String(v));
+    } catch {
+      return d;
+    }
+  };
+  return {
+    id: String(r.id),
+    query: String(r.query),
+    scope: String(r.scope),
+    projectId: r.project_id ?? null,
+    origin: String(r.origin),
+    mode: String(r.mode),
+    eligibleCount: Number(r.eligible_count),
+    threshold: r.threshold === null ? null : Number(r.threshold),
+    limit: r.limit_n === null ? null : Number(r.limit_n),
+    candidates: j3(r.candidates, []),
+    selected: j3(r.selected, []),
+    related: j3(r.related, []),
+    context: String(r.context ?? ""),
+    sideEffects: j3(r.side_effects, {}),
+    createdAt: String(r.created_at)
+  };
+}
+function listTraces(db, limit = 50) {
+  return db.prepare("SELECT * FROM recall_traces ORDER BY created_at DESC LIMIT ?").all(limit).map(rowToTrace);
+}
+function getTrace(db, id2) {
+  const r = db.prepare("SELECT * FROM recall_traces WHERE id = ?").get(id2);
+  return r ? rowToTrace(r) : null;
+}
+
+// src/summarize.ts
+async function callSummaryProvider(provider, prompt) {
+  const model = provider.model;
+  const apiKey = provider.apiKey;
+  let url = provider.apiUrl;
+  if (!url) {
+    url = provider.provider === "anthropic" ? "https://api.anthropic.com/v1/messages" : "https://api.openai.com/v1/chat/completions";
+  }
+  const isAnthropic = provider.provider === "anthropic" || url.endsWith("/v1/messages");
+  if (isAnthropic) {
+    const headers2 = {
+      "Content-Type": "application/json",
+      ...apiKey ? { "x-api-key": apiKey, "anthropic-version": "2023-06-01" } : {}
+    };
+    const response2 = await fetch(url, {
+      method: "POST",
+      headers: headers2,
+      body: JSON.stringify({
+        model,
+        max_tokens: 2048,
+        messages: [{ role: "user", content: prompt }]
+      })
+    });
+    if (!response2.ok) {
+      throw new Error(
+        `Summary provider error: ${response2.status} ${response2.statusText}`
+      );
+    }
+    const data2 = await response2.json();
+    const text2 = Array.isArray(data2?.content) ? data2.content.map((c) => c?.text ?? "").join("") : "";
+    if (!text2) {
+      throw new Error("Summary provider returned no text content");
+    }
+    return text2;
+  }
+  const headers = {
+    "Content-Type": "application/json",
+    ...apiKey ? { Authorization: `Bearer ${apiKey}` } : {}
+  };
+  const response = await fetch(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      model,
+      messages: [{ role: "user", content: prompt }],
+      response_format: { type: "json_object" }
+    })
+  });
+  if (!response.ok) {
+    throw new Error(
+      `Summary provider error: ${response.status} ${response.statusText}`
+    );
+  }
+  const data = await response.json();
+  const text = typeof data?.choices?.[0]?.message?.content === "string" ? data.choices[0].message.content : "";
+  if (!text) {
+    throw new Error("Summary provider returned no text content");
+  }
+  return text;
+}
+
+// src/knowledge.ts
+var SOURCE_TYPES = ["lesson_learned", "contextual_note", "session_summary", "codebase_fact"];
+var MAX_SOURCES = 40;
+var MIN_SUPPORT = 3;
+var now = () => (/* @__PURE__ */ new Date()).toISOString();
+var j = (v, d) => {
+  try {
+    return v == null ? d : JSON.parse(String(v));
+  } catch {
+    return d;
+  }
+};
+function rowToKnowledge(r) {
+  return {
+    id: String(r.id),
+    code: String(r.code),
+    lineage: String(r.lineage),
+    version: Number(r.version),
+    status: r.status,
+    kind: String(r.kind),
+    title: String(r.title),
+    pattern: String(r.pattern ?? ""),
+    when: String(r.when_text ?? ""),
+    then: String(r.then_text ?? ""),
+    steps: j(r.steps, []),
+    scope: String(r.scope),
+    projectId: r.project_id ?? null,
+    domain: r.domain ?? null,
+    sourceIds: j(r.source_ids, []),
+    evidence: j(r.evidence, []),
+    counterexamples: j(r.counterexamples, []),
+    exceptions: j(r.exceptions, []),
+    issues: j(r.issues, []),
+    memoryId: r.memory_id ?? null,
+    runId: r.run_id ?? null,
+    supersedes: r.supersedes ?? null,
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at)
+  };
+}
+function listKnowledge(db, opts = {}) {
+  const rows = db.prepare("SELECT * FROM knowledge ORDER BY updated_at DESC").all();
+  return rows.map(rowToKnowledge).filter((k) => opts.status ? k.status === opts.status : opts.includeHistory || k.status !== "superseded" && k.status !== "rejected");
+}
+function getKnowledge(db, id2) {
+  const r = db.prepare("SELECT * FROM knowledge WHERE id = ? OR code = ?").get(id2, id2);
+  return r ? rowToKnowledge(r) : null;
+}
+function knowledgeVersions(db, lineage) {
+  return db.prepare("SELECT * FROM knowledge WHERE lineage = ? ORDER BY version DESC").all(lineage).map(rowToKnowledge);
+}
+function listRuns(db, limit = 20) {
+  return db.prepare("SELECT * FROM consolidation_runs ORDER BY created_at DESC LIMIT ?").all(limit).map((r) => ({
+    id: String(r.id),
+    scope: j(r.scope, {}),
+    status: String(r.status),
+    method: String(r.method),
+    summary: j(r.summary, {}),
+    error: r.error ?? null,
+    createdAt: String(r.created_at),
+    finishedAt: r.finished_at ?? null
+  }));
+}
+function selectSources(store, req) {
+  const db = store.connection();
+  const pid = store.projectId;
+  const scopeSql = "(project_id IS ? OR project_id IS NULL)";
+  if (req.ids && req.ids.length > 0) {
+    const ids = req.ids.slice(0, MAX_SOURCES);
+    const ph = ids.map(() => "?").join(",");
+    return db.prepare(`SELECT id, content, type, scope, project_id, domain, tags, weight, confidence, created_at FROM memories WHERE status = 'active' AND id IN (${ph}) AND ${scopeSql}`).all(...ids, pid);
+  }
+  const tph = SOURCE_TYPES.map(() => "?").join(",");
+  const params = [...SOURCE_TYPES, pid];
+  let sql = `SELECT id, content, type, scope, project_id, domain, tags, weight, confidence, created_at FROM memories WHERE status = 'active' AND type IN (${tph}) AND ${scopeSql}`;
+  if (req.domain) {
+    sql += " AND domain = ?";
+    params.push(req.domain);
+  }
+  sql += " ORDER BY weight DESC LIMIT ?";
+  params.push(MAX_SOURCES);
+  return db.prepare(sql).all(...params);
+}
+function groupSources(rows, explicit) {
+  if (explicit) return rows.length >= 2 ? [rows] : [];
+  const by = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    const k = r.domain ?? "(no domain)";
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push(r);
+  }
+  return [...by.values()].filter((g) => g.length >= 2);
+}
+var STOP = new Set(
+  "the a an and or of to in on for with is are was were be been it this that as at by from we you i not no but if then when into our their its use used using should must can will".split(" ")
+);
+function words(s) {
+  return s.toLowerCase().match(/[a-z][a-z0-9_-]{2,}/g)?.filter((w) => !STOP.has(w)) ?? [];
+}
+function firstSentence(s, max = 160) {
+  const t = s.replace(/\s+/g, " ").trim();
+  const m = t.match(/^(.+?[.!?])(\s|$)/);
+  const out = m ? m[1] : t;
+  return out.length > max ? `${out.slice(0, max - 1)}\u2026` : out;
+}
+var IMPERATIVE = /^(always|never|avoid|check|confirm|do|don't|ensure|give|keep|make|prefer|rehearse|run|set|take|test|use|verify|wait)\b/i;
+function instruction(rows) {
+  for (const r of rows) {
+    for (const sentence of r.content.replace(/\s+/g, " ").match(/[^.!?]+[.!?]?/g) ?? []) {
+      const t = sentence.trim();
+      if (IMPERATIVE.test(t)) return t.length > 220 ? `${t.slice(0, 219)}\u2026` : t;
+    }
+  }
+  return null;
+}
+var RULE_TYPES = ["task_pattern", "lesson_learned", "codebase_fact"];
+function heuristicDraft(group, avoid = /* @__PURE__ */ new Set()) {
+  const freq = /* @__PURE__ */ new Map();
+  for (const r of group) for (const w of /* @__PURE__ */ new Set([...words(r.content), ...j(r.tags, [])])) freq.set(w, (freq.get(w) ?? 0) + 1);
+  const shared = [...freq.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).map(([w]) => w);
+  const rank = (r) => avoid.has(r.id) ? 2 : RULE_TYPES.includes(r.type) ? 0 : 1;
+  const top = [...group].sort((a, b) => rank(a) - rank(b) || b.weight - a.weight);
+  const domain = group[0].domain ?? "general";
+  const terms = shared.slice(0, 3);
+  const title = terms.length ? `${capitalize(domain)}: ${terms.join(", ")}` : `${capitalize(domain)} pattern`;
+  return {
+    title,
+    pattern: `${group.length} experiences in ${domain} share ${terms.length ? terms.join(", ") : "a domain but few common terms"}.`,
+    when: terms.length ? `Work in ${domain} that involves ${terms.join(" or ")}.` : `Work in ${domain}.`,
+    then: instruction(top.filter((r) => !avoid.has(r.id))) ?? firstSentence(top[0].content, 220),
+    steps: top.slice(1, 4).filter((r) => !avoid.has(r.id)).map((r) => firstSentence(r.content)),
+    evidence: group.map((r) => {
+      const overlap2 = words(r.content).filter((w) => terms.includes(w));
+      return {
+        memoryId: r.id,
+        role: "supports",
+        note: overlap2.length ? `Mentions ${[...new Set(overlap2)].join(", ")}.` : "Same domain; no shared terms (weak support)."
+      };
+    })
+  };
+}
+async function modelDraft(store, group) {
+  const provider = store.settings.summaryProvider;
+  if (!provider || !provider.apiKey) return null;
+  const list = group.map((r) => `- [${r.id}] (${r.type}) ${r.content.slice(0, 600)}`).join("\n");
+  const prompt = `You consolidate an AI agent's experiences into one reusable rule.
+Only use what the experiences say. If they do not agree, say so in the pattern.
+Return JSON only: {"title": str, "pattern": str, "when": str, "then": str, "steps": [str], "evidence": [{"memoryId": str, "note": str}]}
+Every evidence memoryId must be one of the ids below, with a short note on what it shows.
+
+Experiences:
+${list}`;
+  const text = await callSummaryProvider(provider, prompt);
+  const m = text.match(/\{[\s\S]*\}/);
+  if (!m) throw new Error("Model reply had no JSON object.");
+  const raw = JSON.parse(m[0]);
+  const ids = new Set(group.map((g) => g.id));
+  return {
+    title: String(raw.title ?? "Untitled pattern").slice(0, 120),
+    pattern: String(raw.pattern ?? ""),
+    when: String(raw.when ?? ""),
+    then: String(raw.then ?? ""),
+    steps: Array.isArray(raw.steps) ? raw.steps.map(String).slice(0, 8) : [],
+    // drop citations to anything that is not one of the sources
+    evidence: (raw.evidence ?? []).filter((e) => e.memoryId && ids.has(e.memoryId)).map((e) => ({ memoryId: String(e.memoryId), note: String(e.note ?? ""), role: "supports" }))
+  };
+}
+function capitalize(s) {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+function linked(db, ids, type) {
+  if (ids.length === 0) return [];
+  const ph = ids.map(() => "?").join(",");
+  const rows = db.prepare(
+    `SELECT r.source_id, r.target_id FROM relationships r
+       WHERE r.type = ? AND (r.source_id IN (${ph}) OR r.target_id IN (${ph}))`
+  ).all(type, ...ids, ...ids);
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  const read = db.prepare("SELECT id, content FROM memories WHERE id = ? AND status = 'active'");
+  for (const r of rows) {
+    const mid = type === "exception_to" ? r.source_id : ids.includes(r.source_id) && !ids.includes(r.target_id) ? r.target_id : r.source_id;
+    const anchor = mid === r.source_id ? r.target_id : r.source_id;
+    if (seen.has(mid)) continue;
+    const m = read.get(mid);
+    if (!m) continue;
+    seen.add(mid);
+    out.push({ memoryId: mid, role: type === "contradicts" ? "counterexample" : "exception", note: `${firstSentence(m.content, 140)} (linked to ${anchor} by ${type})` });
+  }
+  return out;
+}
+function nextCode(db) {
+  const row = db.prepare("SELECT code FROM knowledge ORDER BY created_at DESC, code DESC LIMIT 200").all();
+  const max = row.reduce((m, r) => Math.max(m, Number(r.code.replace(/\D/g, "")) || 0), 0);
+  return `K-${String(max + 1).padStart(3, "0")}`;
+}
+function overlap(a, b) {
+  const A = new Set(a);
+  const inter = b.filter((x) => A.has(x)).length;
+  const union = (/* @__PURE__ */ new Set([...a, ...b])).size;
+  return union ? inter / union : 0;
+}
+async function runConsolidation(store, req = {}) {
+  const db = store.connection();
+  const runId = generateUlid();
+  const explicit = !!(req.ids && req.ids.length);
+  const useModel = !!store.settings.summaryProvider?.apiKey;
+  const method = useModel ? `model:${store.settings.summaryProvider.provider}/${store.settings.summaryProvider.model}` : "heuristic";
+  db.prepare("INSERT INTO consolidation_runs (id, scope, status, method, summary, created_at) VALUES (?, ?, 'running', ?, '{}', ?)").run(
+    runId,
+    JSON.stringify({ ids: req.ids ?? null, domain: req.domain ?? null, projectId: store.projectId }),
+    method,
+    now()
+  );
+  const created = [];
+  const counts = { sources: 0, groups: 0, created: 0, versioned: 0, unchanged: 0, needsReview: 0 };
+  try {
+    const sources = selectSources(store, req);
+    counts.sources = sources.length;
+    const groups = groupSources(sources, explicit);
+    counts.groups = groups.length;
+    if (explicit && sources.length < 2) throw new MemoryStoreError("Select at least two active experiences in scope to consolidate.");
+    const existing = listKnowledge(db).filter((k) => ["candidate", "active", "needs_review"].includes(k.status));
+    for (const group of groups) {
+      const ids = group.map((g) => g.id);
+      const counterexamples = linked(db, ids, "contradicts");
+      const exceptions = linked(db, ids, "exception_to");
+      let draft = await modelDraft(store, group).catch(() => null);
+      const drafted = draft ? method : "heuristic";
+      if (!draft) draft = heuristicDraft(group, new Set([...counterexamples, ...exceptions].map((e) => e.memoryId)));
+      const issues = [];
+      if (group.length < MIN_SUPPORT) issues.push(`Only ${group.length} supporting experiences; ${MIN_SUPPORT} or more are needed before this counts as established.`);
+      if (counterexamples.length) issues.push(`${counterexamples.length} contradicting experience${counterexamples.length > 1 ? "s" : ""} found.`);
+      const weak = draft.evidence.filter((e) => /weak support/.test(e.note)).length;
+      if (weak) issues.push(`${weak} source${weak > 1 ? "s" : ""} share the domain but not the pattern.`);
+      if (drafted === "heuristic" && useModel) issues.push("Model synthesis failed; built from source text instead.");
+      const scope = group.every((g) => g.project_id && g.project_id === store.projectId) ? "project" : "global";
+      const domain = group[0].domain ?? null;
+      const prior = existing.filter((k2) => (k2.domain ?? null) === domain && overlap(k2.sourceIds, ids) >= 0.5).sort((a, b) => b.version - a.version)[0];
+      if (prior && sameSet(prior.sourceIds, ids) && prior.issues.join("|") === issues.join("|")) {
+        counts.unchanged++;
+        continue;
+      }
+      const id2 = generateUlid();
+      const k = {
+        id: id2,
+        code: prior ? prior.code.replace(/\.v\d+$/, "") : nextCode(db),
+        lineage: prior?.lineage ?? id2,
+        version: prior ? prior.version + 1 : 1,
+        status: "candidate",
+        kind: "procedure",
+        title: draft.title,
+        pattern: draft.pattern,
+        when: draft.when,
+        then: draft.then,
+        steps: draft.steps,
+        scope,
+        projectId: scope === "project" ? store.projectId : null,
+        domain,
+        sourceIds: ids,
+        evidence: draft.evidence,
+        counterexamples,
+        exceptions,
+        issues,
+        memoryId: null,
+        runId,
+        supersedes: prior?.id ?? null,
+        createdAt: now(),
+        updatedAt: now()
+      };
+      insertKnowledge(db, k);
+      if (prior && prior.status === "candidate") {
+        db.prepare("UPDATE knowledge SET status = 'superseded', updated_at = ? WHERE id = ?").run(now(), prior.id);
+      }
+      prior ? counts.versioned++ : counts.created++;
+      if (issues.length) counts.needsReview++;
+      created.push(k);
+    }
+    db.prepare("UPDATE consolidation_runs SET status = 'completed', summary = ?, finished_at = ? WHERE id = ?").run(JSON.stringify(counts), now(), runId);
+  } catch (err) {
+    db.prepare("UPDATE consolidation_runs SET status = 'failed', error = ?, summary = ?, finished_at = ? WHERE id = ?").run(
+      err instanceof Error ? err.message : String(err),
+      JSON.stringify(counts),
+      now(),
+      runId
+    );
+    throw err;
+  }
+  return { run: listRuns(db, 50).find((r) => r.id === runId), knowledge: created };
+}
+function sameSet(a, b) {
+  return a.length === b.length && a.every((x) => b.includes(x));
+}
+function insertKnowledge(db, k) {
+  db.prepare(
+    `INSERT INTO knowledge (id, code, lineage, version, status, kind, title, pattern, when_text, then_text, steps, scope, project_id, domain, source_ids, evidence, counterexamples, exceptions, issues, memory_id, run_id, supersedes, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    k.id,
+    k.code,
+    k.lineage,
+    k.version,
+    k.status,
+    k.kind,
+    k.title,
+    k.pattern,
+    k.when,
+    k.then,
+    JSON.stringify(k.steps),
+    k.scope,
+    k.projectId,
+    k.domain,
+    JSON.stringify(k.sourceIds),
+    JSON.stringify(k.evidence),
+    JSON.stringify(k.counterexamples),
+    JSON.stringify(k.exceptions),
+    JSON.stringify(k.issues),
+    k.memoryId,
+    k.runId,
+    k.supersedes,
+    k.createdAt,
+    k.updatedAt
+  );
+}
+function reviseKnowledge(store, id2, patch) {
+  const db = store.connection();
+  const k = getKnowledge(db, id2);
+  if (!k) throw new MemoryStoreError(`Knowledge ${id2} not found.`);
+  if (k.status !== "candidate" && k.status !== "needs_review") throw new MemoryStoreError("Only candidates and rules held for review can be edited.");
+  const clip = (s, n) => typeof s === "string" ? s.trim().slice(0, n) : void 0;
+  db.prepare("UPDATE knowledge SET title = ?, when_text = ?, then_text = ?, steps = ?, updated_at = ? WHERE id = ?").run(
+    clip(patch.title, 120) || k.title,
+    clip(patch.when, 600) ?? k.when,
+    clip(patch.then, 1200) ?? k.then,
+    JSON.stringify(Array.isArray(patch.steps) ? patch.steps.map((s) => String(s).slice(0, 300)).slice(0, 12) : k.steps),
+    now(),
+    k.id
+  );
+  return getKnowledge(db, k.id);
+}
+function ruleText(k) {
+  const steps = k.steps.length ? ` Steps: ${k.steps.map((s, i) => `${i + 1}) ${s}`).join(" ")}` : "";
+  return `${k.title}. WHEN ${k.when} THEN ${k.then}${steps}`;
+}
+async function promoteKnowledge(store, id2, reason) {
+  const db = store.connection();
+  const k = getKnowledge(db, id2);
+  if (!k) throw new MemoryStoreError(`Knowledge ${id2} not found.`);
+  if (k.status !== "candidate" && k.status !== "needs_review") throw new MemoryStoreError(`Knowledge ${k.code} is ${k.status}; only candidates can be promoted.`);
+  const live = k.sourceIds.filter((sid) => {
+    const r = db.prepare("SELECT status FROM memories WHERE id = ?").get(sid);
+    return r?.status === "active";
+  });
+  if (live.length < 2) throw new MemoryStoreError("Fewer than two of its sources are still active; re-run consolidation instead.");
+  let memoryId = k.memoryId;
+  if (memoryId) {
+    db.prepare("UPDATE memories SET status = 'active', content = ?, updated_at = ? WHERE id = ?").run(ruleText(k), now(), memoryId);
+  } else {
+    const mem = await store.store({
+      content: ruleText(k),
+      type: "task_pattern",
+      scope: k.scope === "project" ? "project" : "global",
+      domain: k.domain ?? void 0,
+      confidence: Math.min(0.95, 0.5 + 0.1 * live.length),
+      tags: ["knowledge", k.code.toLowerCase()],
+      metadata: { knowledgeId: k.id, lineage: k.lineage, version: k.version, synthesized: true, sourceEpisodeIds: live }
+    });
+    memoryId = mem.id;
+    for (const sid of live) {
+      try {
+        await store.relate(sid, mem.id, "derived_from");
+      } catch {
+      }
+    }
+  }
+  db.exec("BEGIN");
+  try {
+    for (const old of knowledgeVersions(db, k.lineage)) {
+      if (old.id !== k.id && old.status === "active") {
+        db.prepare("UPDATE knowledge SET status = 'superseded', updated_at = ? WHERE id = ?").run(now(), old.id);
+        if (old.memoryId && old.memoryId !== memoryId) {
+          db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run(now(), old.memoryId);
+          recordEvent(db, old.memoryId, "archive", `Superseded by ${k.code} v${k.version}`, { knowledgeId: old.id }, "system");
+        }
+      }
+    }
+    db.prepare("UPDATE knowledge SET status = 'active', memory_id = ?, updated_at = ? WHERE id = ?").run(memoryId, now(), k.id);
+    recordEvent(db, memoryId, "knowledge", reason?.trim() || `Promoted ${k.code} v${k.version}`, { knowledgeId: k.id, sources: live }, "ui");
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+  return getKnowledge(db, k.id);
+}
+function rejectKnowledge(store, id2, reason) {
+  const db = store.connection();
+  const k = getKnowledge(db, id2);
+  if (!k) throw new MemoryStoreError(`Knowledge ${id2} not found.`);
+  const issues = [...k.issues, `Rejected: ${reason?.trim() || "no reason given"}`];
+  db.prepare("UPDATE knowledge SET status = ?, issues = ?, updated_at = ? WHERE id = ?").run(k.status === "active" ? "retired" : "rejected", JSON.stringify(issues), now(), k.id);
+  if (k.memoryId) db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run(now(), k.memoryId);
+  return getKnowledge(db, k.id);
+}
+
+// src/evaluation.ts
 var import_node_fs3 = require("fs");
+var import_node_crypto = require("crypto");
+var import_node_os3 = require("os");
+var import_node_path3 = require("path");
+var now2 = () => (/* @__PURE__ */ new Date()).toISOString();
+var j2 = (v, d) => {
+  try {
+    return v == null ? d : JSON.parse(String(v));
+  } catch {
+    return d;
+  }
+};
+function validateTaskSet(raw) {
+  const t = raw;
+  if (!t || typeof t !== "object") throw new Error("Task set must be a JSON object.");
+  if (!t.name || !t.version) throw new Error("Task set needs a name and a version.");
+  if (!Array.isArray(t.cases) || t.cases.length === 0) throw new Error("Task set needs at least one case.");
+  if (t.cases.length > 200) throw new Error("Task sets are limited to 200 cases.");
+  const seen = /* @__PURE__ */ new Set();
+  for (const c of t.cases) {
+    if (!c.id || !c.prompt || !c.family) throw new Error("Every case needs id, family and prompt.");
+    if (seen.has(c.id)) throw new Error(`Duplicate case id ${c.id}.`);
+    seen.add(c.id);
+    if (!c.rubric || !c.rubric.mustInclude?.length && !c.rubric.mustNotInclude?.length) throw new Error(`Case ${c.id} needs a rubric with mustInclude or mustNotInclude.`);
+    if (c.rubric.knownFailure) new RegExp(c.rubric.knownFailure, "i");
+  }
+  return t;
+}
+function taskSetDir() {
+  return (0, import_node_path3.join)((0, import_node_os3.homedir)(), ".config", "realmemory", "evals");
+}
+function listTaskSets(dirs = [taskSetDir()]) {
+  const out = [];
+  for (const dir of dirs) {
+    if (!(0, import_node_fs3.existsSync)(dir)) continue;
+    for (const f of (0, import_node_fs3.readdirSync)(dir).filter((x) => x.endsWith(".json")).sort()) {
+      const file = (0, import_node_path3.join)(dir, f);
+      try {
+        const t = validateTaskSet(JSON.parse((0, import_node_fs3.readFileSync)(file, "utf8")));
+        out.push({ file, name: t.name, version: t.version, cases: t.cases.length });
+      } catch (e) {
+        out.push({ file, name: f, version: "?", cases: 0, error: e instanceof Error ? e.message : String(e) });
+      }
+    }
+  }
+  return out;
+}
+function loadTaskSet(file, allowedDirs = [taskSetDir()]) {
+  const full = (0, import_node_path3.resolve)(file);
+  if (!allowedDirs.some((d) => full.startsWith((0, import_node_path3.resolve)(d) + "/"))) throw new Error("Task sets are read only from the evals folder.");
+  if ((0, import_node_fs3.statSync)(full).size > 2e6) throw new Error("Task set file is too large.");
+  return validateTaskSet(JSON.parse((0, import_node_fs3.readFileSync)(full, "utf8")));
+}
+var SYSTEM = `Answer the task. If you rely on a memory from the context, cite it as [mem:ID]. Do not cite anything that is not in the context.`;
+function modelProvider(cfg) {
+  return {
+    id: cfg.provider,
+    model: cfg.model,
+    answer: (prompt, context) => callSummaryProvider(cfg, `${SYSTEM}
+
+${context ? `Context from memory:
+${context}
+
+` : "No memory context is available.\n\n"}Task:
+${prompt}`)
+  };
+}
+var testProvider = {
+  id: "test",
+  model: "deterministic-context-echo-v1",
+  async answer(_prompt, context) {
+    if (!context.trim()) return "No prior context. Proceeding with default assumptions.";
+    const out = [];
+    for (const line of context.split("\n")) {
+      const m = line.match(/^\s*\d+\.\s*(?:\[mem:([^\]]+)\]\s*)?\[[^\]]*\]\s*(.*)$/);
+      if (m) out.push(m[1] ? `${m[2]} [mem:${m[1]}]` : m[2]);
+    }
+    return out.join("\n");
+  }
+};
+function gradeCase(spec, output, retrieved, snapshotAt, isValid) {
+  const lower = output.toLowerCase();
+  const missing = (spec.rubric.mustInclude ?? []).filter((p) => !lower.includes(p.toLowerCase()));
+  const forbidden = (spec.rubric.mustNotInclude ?? []).filter((p) => lower.includes(p.toLowerCase()));
+  const repeatedKnownFailure = spec.rubric.knownFailure ? new RegExp(spec.rubric.knownFailure, "i").test(output) : false;
+  const cited = [...new Set([...output.matchAll(/\[mem:([A-Za-z0-9_-]+)\]/g)].map((m) => m[1]))];
+  const validEvidence = [];
+  const invalidEvidence = [];
+  const got = new Map(retrieved.map((r) => [r.id, r]));
+  for (const id2 of cited) {
+    const r = got.get(id2);
+    if (!r) invalidEvidence.push({ id: id2, why: "not retrieved for this case" });
+    else if (r.createdAt > snapshotAt) invalidEvidence.push({ id: id2, why: "recorded after the snapshot" });
+    else if (spec.domain && r.domain && r.domain !== spec.domain) invalidEvidence.push({ id: id2, why: `domain ${r.domain} does not apply` });
+    else {
+      const why = isValid(id2);
+      why ? invalidEvidence.push({ id: id2, why }) : validEvidence.push(id2);
+    }
+  }
+  return { missing, forbidden, repeatedKnownFailure, cited, validEvidence, invalidEvidence };
+}
+var cancelled = /* @__PURE__ */ new Set();
+function cancelEvaluation(db, runId) {
+  const r = db.prepare("SELECT status FROM eval_runs WHERE id = ?").get(runId);
+  if (!r || r.status !== "running" && r.status !== "queued") return false;
+  cancelled.add(runId);
+  return true;
+}
+function createEvaluation(store, opts) {
+  const db = store.connection();
+  const id2 = generateUlid();
+  const tmp = (0, import_node_fs3.mkdtempSync)((0, import_node_path3.join)((0, import_node_os3.tmpdir)(), "realmemory-eval-"));
+  const snapshotPath = (0, import_node_path3.join)(tmp, "snapshot.db");
+  const createdAt = now2();
+  db.exec(`VACUUM INTO '${snapshotPath.replace(/'/g, "''")}'`);
+  const hash = (0, import_node_crypto.createHash)("sha256").update((0, import_node_fs3.readFileSync)(snapshotPath)).digest("hex");
+  const counts = db.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN status='active' THEN 1 ELSE 0 END) AS active FROM memories").get();
+  const k = db.prepare("SELECT COUNT(*) AS c FROM knowledge WHERE status = 'active'").get();
+  const config = {
+    provider: opts.provider.id,
+    model: opts.provider.model,
+    harness: "realmemory-paired-v1: same prompt, provider and budget; off = no memory context, on = MemoryStore.recall context",
+    recall: { scope: "all", limit: opts.limit ?? 5, traverse: true },
+    budget: { maxOutputChars: opts.maxOutputChars ?? 4e3, contextChars: 6e3 },
+    rubric: "deterministic: mustInclude all, mustNotInclude none; knownFailure regex; evidence = cited [mem:ID] retrieved, active, in scope, pre-snapshot"
+  };
+  const snapshot2 = {
+    takenAt: createdAt,
+    sha256: hash,
+    memories: counts.total,
+    activeMemories: counts.active ?? 0,
+    activeKnowledge: k.c,
+    projectId: store.projectId
+  };
+  db.prepare("INSERT INTO eval_runs (id, status, task_set, task_set_version, config, snapshot, created_at) VALUES (?, 'queued', ?, ?, ?, ?, ?)").run(
+    id2,
+    opts.taskSet.name,
+    opts.taskSet.version,
+    JSON.stringify(config),
+    JSON.stringify(snapshot2),
+    createdAt
+  );
+  return { runId: id2, snapshotPath, tmp };
+}
+async function executeEvaluation(store, runId, snapshotPath, tmp, opts) {
+  const db = store.connection();
+  const run = getEvaluation(db, runId);
+  db.prepare("UPDATE eval_runs SET status = 'running' WHERE id = ?").run(runId);
+  const snap = new MemoryStore({ ...store.settings, storagePath: snapshotPath });
+  let failure = null;
+  try {
+    await snap.init();
+    const sdb = snap.connection();
+    const snapshotAt = String(run.snapshot.takenAt);
+    const validity = (id2) => {
+      const r = sdb.prepare("SELECT status, project_id FROM memories WHERE id = ?").get(id2);
+      if (!r) return "not in the snapshot";
+      if (r.status !== "active") return "archived in the snapshot";
+      if (r.project_id && r.project_id !== store.projectId) return "belongs to another project";
+      return null;
+    };
+    const cap = (s) => s.slice(0, run.config.budget.maxOutputChars);
+    const insert = db.prepare(
+      "INSERT INTO eval_cases (id, run_id, case_id, family, condition, status, passed, output, retrieved, grade, error, started_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    );
+    for (const spec of opts.taskSet.cases) {
+      for (const condition of ["off", "on"]) {
+        const started = now2();
+        if (cancelled.has(runId)) {
+          insert.run(generateUlid(), runId, spec.id, spec.family, condition, "cancelled", 0, "", "[]", "{}", null, started, now2());
+          continue;
+        }
+        let retrieved = [];
+        try {
+          let context = "";
+          if (condition === "on") {
+            sdb.exec("BEGIN");
+            try {
+              const results = await snap.recall({ query: spec.prompt, scope: "all", limit: run.config.recall.limit, traverse: true, domain: spec.domain });
+              retrieved = results.map((r) => ({ id: r.memory.id, type: r.memory.type, scope: r.memory.scope, domain: r.memory.domain ?? null, createdAt: r.memory.createdAt }));
+              context = formatRecallResults(results, { cite: true }).slice(0, run.config.budget.contextChars);
+            } finally {
+              sdb.exec("ROLLBACK");
+            }
+          }
+          const output = cap(await opts.provider.answer(spec.prompt, context));
+          const grade = gradeCase(spec, output, retrieved, snapshotAt, validity);
+          const passed = grade.missing.length === 0 && grade.forbidden.length === 0;
+          insert.run(generateUlid(), runId, spec.id, spec.family, condition, passed ? "passed" : "failed", passed ? 1 : 0, output, JSON.stringify(retrieved), JSON.stringify(grade), null, started, now2());
+        } catch (e) {
+          insert.run(generateUlid(), runId, spec.id, spec.family, condition, "error", 0, "", JSON.stringify(retrieved), "{}", e instanceof Error ? e.message : String(e), started, now2());
+        }
+      }
+    }
+  } catch (e) {
+    failure = e instanceof Error ? e.message : String(e);
+  } finally {
+    await snap.close().catch(() => void 0);
+    (0, import_node_fs3.rmSync)(tmp, { recursive: true, force: true });
+  }
+  const status = failure ? "failed" : cancelled.has(runId) ? "cancelled" : "completed";
+  cancelled.delete(runId);
+  const summary = summarize(listCases(db, runId), opts.taskSet);
+  db.prepare("UPDATE eval_runs SET status = ?, summary = ?, error = ?, finished_at = ? WHERE id = ?").run(status, JSON.stringify(summary), failure, now2(), runId);
+  return getEvaluation(db, runId);
+}
+function summarize(cases, taskSet) {
+  const by = /* @__PURE__ */ new Map();
+  for (const c of cases) {
+    const e = by.get(c.caseId) ?? { family: c.family };
+    e[c.condition] = c;
+    by.set(c.caseId, e);
+  }
+  const s = {
+    cases: by.size,
+    completedPairs: 0,
+    errors: { off: 0, on: 0 },
+    taskSuccess: { off: 0, on: 0 },
+    repeatedKnownFailures: { off: 0, on: 0, applicable: 0 },
+    supportedDecisions: { off: 0, on: 0 },
+    paired: { passBoth: 0, improve: 0, regress: 0, failBoth: 0 },
+    families: [],
+    regressions: []
+  };
+  const fam = /* @__PURE__ */ new Map();
+  const specs = new Map((taskSet?.cases ?? []).map((c) => [c.id, c]));
+  for (const [caseId, p] of by) {
+    if (p.off?.status === "error") s.errors.off++;
+    if (p.on?.status === "error") s.errors.on++;
+    const done = (c) => c && (c.status === "passed" || c.status === "failed");
+    if (!done(p.off) || !done(p.on)) continue;
+    s.completedPairs++;
+    const off = p.off.passed;
+    const on = p.on.passed;
+    if (off) s.taskSuccess.off++;
+    if (on) s.taskSuccess.on++;
+    const applicable = !!specs.get(caseId)?.rubric.knownFailure || p.off.grade.repeatedKnownFailure || p.on.grade.repeatedKnownFailure;
+    if (applicable) s.repeatedKnownFailures.applicable++;
+    if (p.off.grade.repeatedKnownFailure) s.repeatedKnownFailures.off++;
+    if (p.on.grade.repeatedKnownFailure) s.repeatedKnownFailures.on++;
+    if (off && p.off.grade.validEvidence?.length) s.supportedDecisions.off++;
+    if (on && p.on.grade.validEvidence?.length) s.supportedDecisions.on++;
+    if (off && on) s.paired.passBoth++;
+    else if (!off && on) s.paired.improve++;
+    else if (off && !on) {
+      s.paired.regress++;
+      s.regressions.push({ caseId, family: p.family, title: specs.get(caseId)?.title ?? caseId });
+    } else s.paired.failBoth++;
+    const f = fam.get(p.family) ?? { cases: 0, off: 0, on: 0 };
+    f.cases++;
+    if (off) f.off++;
+    if (on) f.on++;
+    fam.set(p.family, f);
+  }
+  s.families = [...fam.entries()].map(([name, v]) => ({ name, ...v }));
+  return s;
+}
+function rowToRun(r) {
+  return {
+    id: String(r.id),
+    status: r.status,
+    taskSet: String(r.task_set),
+    taskSetVersion: String(r.task_set_version),
+    config: j2(r.config, {}),
+    snapshot: j2(r.snapshot, {}),
+    summary: j2(r.summary, null),
+    error: r.error ?? null,
+    createdAt: String(r.created_at),
+    finishedAt: r.finished_at ?? null
+  };
+}
+function listEvaluations(db, limit = 20) {
+  return db.prepare("SELECT * FROM eval_runs ORDER BY created_at DESC LIMIT ?").all(limit).map(rowToRun);
+}
+function getEvaluation(db, id2) {
+  const r = db.prepare("SELECT * FROM eval_runs WHERE id = ?").get(id2);
+  return r ? rowToRun(r) : null;
+}
+function listCases(db, runId) {
+  return db.prepare("SELECT * FROM eval_cases WHERE run_id = ? ORDER BY case_id, condition DESC").all(runId).map((r) => ({
+    id: String(r.id),
+    runId: String(r.run_id),
+    caseId: String(r.case_id),
+    family: String(r.family),
+    condition: r.condition,
+    status: r.status,
+    passed: Number(r.passed) === 1,
+    output: String(r.output ?? ""),
+    retrieved: j2(r.retrieved, []),
+    grade: j2(r.grade, {}),
+    error: r.error ?? null
+  }));
+}
+function recoverInterruptedRuns(db) {
+  db.prepare("UPDATE eval_runs SET status = 'failed', error = 'Interrupted: the server stopped during the run.', finished_at = ? WHERE status IN ('queued','running')").run(now2());
+}
+
+// src/browser/local-api.ts
+var STUDIO_TOKEN = (0, import_node_crypto2.randomBytes)(24).toString("base64url");
+var MAX_BODY = 64 * 1024;
+var MEMORY_SYSTEMS = {
+  episodic: {
+    label: "Episodic",
+    types: ["session_summary", "contextual_note"],
+    description: "What happened: session summaries and situational notes, each tied to when it was recorded."
+  },
+  semantic: {
+    label: "Semantic",
+    types: ["codebase_fact", "user_preference", "self_model"],
+    description: "What is true: facts about the codebase, the user's preferences, and the agent's model of itself."
+  },
+  procedural: {
+    label: "Procedural",
+    types: ["task_pattern", "lesson_learned"],
+    description: "How to act: task patterns, promoted knowledge and lessons learned from mistakes."
+  },
+  working: {
+    label: "Working",
+    types: [],
+    description: "What the agent held in its context window at the last assembled turn (from the brain-event tape)."
+  }
+};
+var RELATIONSHIP_TYPES = /* @__PURE__ */ new Set(["reinforces", "contradicts", "extends", "exception_to", "derived_from"]);
+var MEMORY_TYPES = /* @__PURE__ */ new Set(["codebase_fact", "user_preference", "task_pattern", "lesson_learned", "session_summary", "contextual_note", "self_model"]);
+var recovered = false;
+function injectToken(html) {
+  return html.replace("</head>", `<meta name="realmemory-token" content="${STUDIO_TOKEN}"></head>`);
+}
+function hostAllowed(req, port2) {
+  const host = req.headers.host ?? "";
+  return host === `127.0.0.1:${port2}` || host === `localhost:${port2}`;
+}
+function send(res, status, body) {
+  const json = JSON.stringify(body);
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(json), "Cache-Control": "no-store" });
+  res.end(json);
+}
+async function handleStudioRead(pathname, url, res, store) {
+  const db = store.connection();
+  if (!recovered) {
+    recovered = true;
+    recoverInterruptedRuns(db);
+  }
+  if (pathname === "/api/capabilities") {
+    const sp = store.settings.summaryProvider;
+    send(res, 200, {
+      commands: true,
+      projectId: store.projectId,
+      summaryProvider: sp?.apiKey ? { provider: sp.provider, model: sp.model } : null,
+      recallMode: store.settings.embeddingModel === null ? "keyword" : "semantic-if-available",
+      taskSetDir: taskSetDir()
+    });
+    return true;
+  }
+  if (pathname === "/api/systems") {
+    const pid = store.projectId;
+    const rows = db.prepare("SELECT type, status, COUNT(*) AS c FROM memories WHERE (project_id IS ? OR project_id IS NULL) GROUP BY type, status").all(pid);
+    const wm = db.prepare("SELECT payload, recorded_at FROM brain_events WHERE kind = 'wm.assembled' ORDER BY seq DESC LIMIT 1").get();
+    let working = { ids: [], at: null };
+    if (wm) {
+      try {
+        const p = JSON.parse(wm.payload);
+        const ids = /* @__PURE__ */ new Set();
+        for (const k of ["delivered", "taskFrame", "queriedLessons", "freshLessons", "openPredictions", "identity"]) {
+          for (const id2 of p[k] ?? []) ids.add(id2);
+        }
+        working = { ids: [...ids], at: wm.recorded_at };
+      } catch {
+      }
+    }
+    const systems = Object.entries(MEMORY_SYSTEMS).map(([key, s]) => {
+      if (key === "working") return { key, ...s, active: working.ids.length, archived: 0, ids: working.ids, at: working.at, available: !!wm };
+      const active = rows.filter((r) => s.types.includes(r.type) && r.status === "active").reduce((n, r) => n + r.c, 0);
+      const archived = rows.filter((r) => s.types.includes(r.type) && r.status !== "active").reduce((n, r) => n + r.c, 0);
+      return { key, ...s, active, archived, available: true };
+    });
+    send(res, 200, { systems, projectId: pid });
+    return true;
+  }
+  if (pathname === "/api/timeline") {
+    const days = Math.min(365, Math.max(7, Number(url.searchParams.get("days") ?? 60)));
+    const since = new Date(Date.now() - days * 864e5).toISOString();
+    const pid = store.projectId;
+    const recorded = db.prepare("SELECT substr(created_at,1,10) AS d, type, COUNT(*) AS c FROM memories WHERE created_at >= ? AND (project_id IS ? OR project_id IS NULL) GROUP BY d, type").all(since, pid);
+    const events = db.prepare("SELECT substr(recorded_at,1,10) AS d, kind, COUNT(*) AS c FROM brain_events WHERE recorded_at >= ? GROUP BY d, kind").all(since);
+    const lifecycle = db.prepare("SELECT substr(recorded_at,1,10) AS d, action, COUNT(*) AS c FROM memory_events WHERE recorded_at >= ? GROUP BY d, action").all(since);
+    const traces = db.prepare("SELECT substr(created_at,1,10) AS d, COUNT(*) AS c FROM recall_traces WHERE created_at >= ? GROUP BY d").all(since);
+    const oldest = db.prepare("SELECT MIN(recorded_at) AS t FROM brain_events").get();
+    send(res, 200, {
+      since,
+      days,
+      recorded,
+      events,
+      lifecycle,
+      traces,
+      telemetrySince: oldest?.t ?? null,
+      note: "Recorded counts come from rows still on record (purged rows are gone). Telemetry exists only for the retained brain-event window."
+    });
+    return true;
+  }
+  const inspect = pathname.match(/^\/api\/inspect\/([A-Za-z0-9_-]+)$/);
+  if (inspect) {
+    const id2 = inspect[1];
+    const memory = readAnyMemory(store, id2);
+    if (!memory) {
+      send(res, 404, { error: `Memory not found: ${id2}` });
+      return true;
+    }
+    const rels = db.prepare(
+      `SELECT r.id, r.type, r.source_id, r.target_id, r.created_at, m.content, m.type AS mtype, m.status, m.domain
+         FROM relationships r JOIN memories m ON m.id = CASE WHEN r.source_id = ? THEN r.target_id ELSE r.source_id END
+         WHERE r.source_id = ? OR r.target_id = ?`
+    ).all(id2, id2, id2);
+    const knowledge = listKnowledge(db, { includeHistory: true }).filter((k) => k.sourceIds.includes(id2) || k.memoryId === id2).map((k) => ({ id: k.id, code: k.code, title: k.title, status: k.status, version: k.version, role: k.memoryId === id2 ? "rule" : "source" }));
+    const traces = db.prepare("SELECT id, query, created_at FROM recall_traces WHERE selected LIKE ? ORDER BY created_at DESC LIMIT 10").all(`%"${id2}"%`);
+    const { embedding: _e, ...rest } = memory;
+    send(res, 200, {
+      memory: rest,
+      relationships: rels.map((r) => ({
+        id: r.id,
+        type: r.type,
+        direction: r.source_id === id2 ? "outgoing" : "incoming",
+        createdAt: r.created_at,
+        other: { id: r.source_id === id2 ? r.target_id : r.source_id, content: r.content, type: r.mtype, status: r.status, domain: r.domain }
+      })),
+      events: listEvents(db, id2, 50),
+      knowledge,
+      traces
+    });
+    return true;
+  }
+  const reach = pathname.match(/^\/api\/purge-reach\/([A-Za-z0-9_-]+)$/);
+  if (reach) {
+    send(res, 200, purgeReach(store, reach[1]));
+    return true;
+  }
+  if (pathname === "/api/archived") {
+    const rows = db.prepare("SELECT id, content, type, scope, domain, weight, confidence, updated_at FROM memories WHERE status = 'archived' AND (project_id IS ? OR project_id IS NULL) ORDER BY updated_at DESC LIMIT 200").all(store.projectId);
+    send(res, 200, { memories: rows });
+    return true;
+  }
+  if (pathname === "/api/lifecycle") {
+    send(res, 200, { events: recentEvents(db, 100) });
+    return true;
+  }
+  if (pathname === "/api/traces") {
+    send(res, 200, { traces: listTraces(db, 30) });
+    return true;
+  }
+  const trace = pathname.match(/^\/api\/traces\/([A-Za-z0-9_-]+)$/);
+  if (trace) {
+    const t = getTrace(db, trace[1]);
+    t ? send(res, 200, t) : send(res, 404, { error: "Trace not found" });
+    return true;
+  }
+  if (pathname === "/api/knowledge") {
+    const all = url.searchParams.get("history") === "1";
+    send(res, 200, { knowledge: listKnowledge(db, { includeHistory: all }), runs: listRuns(db, 10) });
+    return true;
+  }
+  const know = pathname.match(/^\/api\/knowledge\/([A-Za-z0-9_.-]+)$/);
+  if (know) {
+    const k = getKnowledge(db, know[1]);
+    if (!k) {
+      send(res, 404, { error: "Knowledge not found" });
+      return true;
+    }
+    const ids = [.../* @__PURE__ */ new Set([...k.sourceIds, ...k.counterexamples.map((c) => c.memoryId), ...k.exceptions.map((c) => c.memoryId)])];
+    const sources = ids.map((id2) => {
+      const m = readAnyMemory(store, id2);
+      return m ? { id: m.id, content: m.content, type: m.type, scope: m.scope, domain: m.domain ?? null, status: m.status, createdAt: m.createdAt, weight: m.weight } : { id: id2, missing: true };
+    });
+    send(res, 200, { knowledge: k, versions: knowledgeVersions(db, k.lineage), sources });
+    return true;
+  }
+  if (pathname === "/api/evals") {
+    send(res, 200, { runs: listEvaluations(db, 20), taskSets: listTaskSets() });
+    return true;
+  }
+  const ev = pathname.match(/^\/api\/evals\/([A-Za-z0-9_-]+)$/);
+  if (ev) {
+    const r = getEvaluation(db, ev[1]);
+    r ? send(res, 200, { run: r, cases: listCases(db, r.id) }) : send(res, 404, { error: "Evaluation not found" });
+    return true;
+  }
+  return false;
+}
+function tokenOk(given) {
+  if (!given) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(STUDIO_TOKEN);
+  return a.length === b.length && (0, import_node_crypto2.timingSafeEqual)(a, b);
+}
+function commandGuard(req, port2) {
+  if (req.method !== "POST") return "Commands must be POST.";
+  if (!hostAllowed(req, port2)) return "Host not allowed.";
+  const origin = req.headers.origin;
+  if (origin !== `http://127.0.0.1:${port2}` && origin !== `http://localhost:${port2}`) return "Origin not allowed.";
+  const site = req.headers["sec-fetch-site"];
+  if (site && site !== "same-origin") return "Cross-site request refused.";
+  if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return "Content-Type must be application/json.";
+  if (!tokenOk(req.headers["x-realmemory-token"])) return "Missing or wrong session token. Reload the page.";
+  return null;
+}
+function readBody(req) {
+  return new Promise((resolve3, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > MAX_BODY) {
+        reject(new Error("Body too large."));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => {
+      try {
+        const v = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("Body must be a JSON object.");
+        resolve3(v);
+      } catch (e) {
+        reject(e instanceof Error ? e : new Error(String(e)));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+var str = (v) => typeof v === "string" ? v : "";
+var id = (v) => {
+  const s = str(v);
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(s)) throw new Error("A valid id is required.");
+  return s;
+};
+async function handleCommand(name, req, res, store, port2) {
+  const refused = commandGuard(req, port2);
+  if (refused) {
+    send(res, 403, { error: refused });
+    return;
+  }
+  let body;
+  try {
+    body = await readBody(req);
+  } catch (e) {
+    send(res, 400, { error: e instanceof Error ? e.message : String(e) });
+    return;
+  }
+  try {
+    const out = await runCommand(name, body, store);
+    if (out === void 0) send(res, 404, { error: `Unknown command: ${name}` });
+    else send(res, 200, out);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    send(res, /not found/i.test(msg) ? 404 : 400, { error: msg });
+  }
+}
+async function runCommand(name, b, store) {
+  switch (name) {
+    case "trace":
+      return runRecallTrace(store, {
+        query: str(b.query),
+        scope: ["project", "global", "all"].includes(str(b.scope)) ? str(b.scope) : "all",
+        limit: Math.min(20, Math.max(1, Number(b.limit ?? 5))),
+        domain: str(b.domain) || void 0,
+        origin: "ui"
+      });
+    case "store": {
+      const type = str(b.type);
+      if (!MEMORY_TYPES.has(type)) throw new Error("Unknown memory type.");
+      const content = str(b.content).trim();
+      if (!content) throw new Error("Content is required.");
+      return storeMemory(
+        store,
+        {
+          content: content.slice(0, 8e3),
+          type,
+          scope: str(b.scope) === "global" ? "global" : "project",
+          domain: str(b.domain) || void 0,
+          tags: Array.isArray(b.tags) ? b.tags.map(String).slice(0, 20) : [],
+          confidence: typeof b.confidence === "number" ? b.confidence : void 0
+        },
+        str(b.reason)
+      );
+    }
+    case "relate": {
+      const type = str(b.type);
+      if (!RELATIONSHIP_TYPES.has(type)) throw new Error("Unknown relationship type.");
+      return relateMemories(store, id(b.sourceId), id(b.targetId), type, str(b.reason));
+    }
+    case "reinforce":
+      return reinforceMemory(store, id(b.id), str(b.reason));
+    case "deweight":
+      return deweightMemory(store, id(b.id), str(b.reason));
+    case "archive":
+      return archiveMemory(store, id(b.id), str(b.reason));
+    case "restore":
+      return restoreMemory(store, id(b.id), str(b.reason));
+    case "purge":
+      return purgeMemory(store, id(b.id), str(b.confirm));
+    case "consolidate":
+      return runConsolidation(store, {
+        ids: Array.isArray(b.ids) ? b.ids.map((x) => id(x)).slice(0, 40) : void 0,
+        domain: str(b.domain) || void 0
+      });
+    case "knowledge-revise":
+      return reviseKnowledge(store, id(b.id), {
+        title: str(b.title) || void 0,
+        when: typeof b.when === "string" ? b.when : void 0,
+        then: typeof b.then === "string" ? b.then : void 0,
+        steps: Array.isArray(b.steps) ? b.steps.map(String) : void 0
+      });
+    case "knowledge-promote":
+      return promoteKnowledge(store, id(b.id), str(b.reason));
+    case "knowledge-reject":
+      return rejectKnowledge(store, id(b.id), str(b.reason));
+    case "eval-start": {
+      const taskSet = loadTaskSet(str(b.taskSet));
+      let provider = testProvider;
+      if (str(b.provider) === "configured") {
+        const sp = store.settings.summaryProvider;
+        if (!sp?.apiKey) throw new Error("No summary provider with an API key is configured, so only the test provider can run.");
+        provider = modelProvider(sp);
+      } else if (str(b.provider) !== "test") {
+        throw new Error("Choose provider 'configured' or 'test'.");
+      }
+      const opts = { taskSet, provider, limit: Math.min(10, Math.max(1, Number(b.limit ?? 5))) };
+      const { runId, snapshotPath, tmp } = createEvaluation(store, opts);
+      void executeEvaluation(store, runId, snapshotPath, tmp, opts).catch(() => void 0);
+      return { runId };
+    }
+    case "eval-cancel":
+      return { cancelled: cancelEvaluation(store.connection(), id(b.id)) };
+    default:
+      return void 0;
+  }
+}
+
+// src/browser/server.ts
 var import_meta = {};
 var DEFAULT_GRAPH_LIMIT = 500;
 var MAX_GRAPH_LIMIT = 2e3;
-var MEMORY_TYPES = /* @__PURE__ */ new Set([
+var MEMORY_TYPES2 = /* @__PURE__ */ new Set([
   "user_preference",
   "task_pattern",
   "codebase_fact",
@@ -2187,17 +3896,17 @@ var MEMORY_TYPES = /* @__PURE__ */ new Set([
   "self_model"
 ]);
 function getUiDir() {
-  const here = (0, import_node_path3.dirname)((0, import_node_url.fileURLToPath)(import_meta.url));
+  const here = (0, import_node_path4.dirname)((0, import_node_url.fileURLToPath)(import_meta.url));
   const candidates = [
     // Built package: dist/browser/static/ui/ (server bundled into dist/bin.js).
-    (0, import_node_path3.join)(here, "browser", "static", "ui"),
+    (0, import_node_path4.join)(here, "browser", "static", "ui"),
     // Dev: src/browser/server.ts -> src/browser/static/ui/.
-    (0, import_node_path3.join)(here, "static", "ui"),
+    (0, import_node_path4.join)(here, "static", "ui"),
     // Dev fallback: relative to cwd.
-    (0, import_node_path3.join)(process.cwd(), "src", "browser", "static", "ui")
+    (0, import_node_path4.join)(process.cwd(), "src", "browser", "static", "ui")
   ];
   for (const p of candidates) {
-    if ((0, import_node_fs3.existsSync)((0, import_node_path3.join)(p, "index.html"))) return p;
+    if ((0, import_node_fs4.existsSync)((0, import_node_path4.join)(p, "index.html"))) return p;
   }
   throw new Error(
     "realmemory: built UI not found. Run `npm run build:ui` (or `npm run build`) to build the React UI into src/browser/static/ui/."
@@ -2219,6 +3928,8 @@ var MIME_TYPES = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".txt": "text/plain; charset=utf-8",
   ".ico": "image/x-icon",
   ".json": "application/json; charset=utf-8",
   ".woff": "font/woff",
@@ -2229,13 +3940,14 @@ var MIME_TYPES = {
   ".map": "application/json; charset=utf-8"
 };
 function mimeFor(filename) {
-  return MIME_TYPES[(0, import_node_path3.extname)(filename).toLowerCase()] ?? "application/octet-stream";
+  return MIME_TYPES[(0, import_node_path4.extname)(filename).toLowerCase()] ?? "application/octet-stream";
 }
 function startBrowserServer(store, opts) {
   const uiDir = getUiDir();
   const ownLifecycle = opts.ownLifecycle ?? true;
   const server = (0, import_node_http.createServer)((req, res) => {
-    handleRequest(req, res, store, uiDir).catch((err) => {
+    const actualPort = server.address()?.port ?? opts.port;
+    handleRequest(req, res, store, uiDir, actualPort).catch((err) => {
       const message = err instanceof Error ? err.message : String(err);
       sendJson(res, 500, { error: message });
     });
@@ -2264,7 +3976,18 @@ function startBrowserServer(store, opts) {
   }
   return server;
 }
-async function handleRequest(req, res, store, uiDir) {
+async function handleRequest(req, res, store, uiDir, port2) {
+  const url = new URL(req.url ?? "/", "http://127.0.0.1");
+  const pathname = url.pathname;
+  if (pathname.startsWith("/api/command/")) {
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, { "Content-Length": 0 });
+      res.end();
+      return;
+    }
+    await handleCommand(pathname.slice("/api/command/".length), req, res, store, port2);
+    return;
+  }
   setCorsHeaders(res);
   if (req.method === "OPTIONS") {
     res.writeHead(204, { "Content-Length": 0 });
@@ -2275,8 +3998,6 @@ async function handleRequest(req, res, store, uiDir) {
     sendJson(res, 405, { error: "Method Not Allowed" });
     return;
   }
-  const url = new URL(req.url ?? "/", "http://127.0.0.1");
-  const pathname = url.pathname;
   if (pathname === "/health") {
     sendJson(res, 200, { ok: true });
     return;
@@ -2306,14 +4027,15 @@ async function handleRequest(req, res, store, uiDir) {
     return;
   }
   if (pathname === "/api/brain/state") {
-    const snapshot = await store.getBrainStateSnapshot();
-    sendJson(res, 200, snapshot);
+    const snapshot2 = await store.getBrainStateSnapshot();
+    sendJson(res, 200, snapshot2);
     return;
   }
   if (pathname === "/api/stream") {
     handleBrainStream(url, req, res, store);
     return;
   }
+  if (await handleStudioRead(pathname, url, res, store)) return;
   const memoryMatch = pathname.match(/^\/api\/memory\/(.+)$/);
   if (memoryMatch) {
     await handleMemory(memoryMatch[1], res, store);
@@ -2323,34 +4045,51 @@ async function handleRequest(req, res, store, uiDir) {
     sendJson(res, 404, { error: "Not Found" });
     return;
   }
-  const normalizedPath = (0, import_node_path3.normalize)(pathname);
+  const normalizedPath = (0, import_node_path4.normalize)(pathname);
   if (normalizedPath.includes("..")) {
     sendJson(res, 403, { error: "Forbidden" });
     return;
   }
   const uiRootFiles = ["/favicon.ico"];
   if (uiRootFiles.includes(normalizedPath)) {
-    const filePath = (0, import_node_path3.join)(
+    const filePath = (0, import_node_path4.join)(
       uiDir,
       normalizedPath === "/favicon.ico" ? "brand/realhax-app-icon.svg" : normalizedPath.slice(1)
     );
-    if ((0, import_node_fs3.existsSync)(filePath)) {
+    if ((0, import_node_fs4.existsSync)(filePath)) {
       serveStaticFile(res, filePath);
       return;
     }
   }
-  if (["/assets/", "/fonts/", "/brand/"].some((prefix) => normalizedPath.startsWith(prefix))) {
-    const filePath = (0, import_node_path3.join)(uiDir, normalizedPath.slice(1));
-    if ((0, import_node_fs3.existsSync)(filePath)) {
+  if (["/assets/", "/fonts/", "/brand/", "/studio/"].some((prefix) => normalizedPath.startsWith(prefix))) {
+    const filePath = (0, import_node_path4.join)(uiDir, normalizedPath.slice(1));
+    if ((0, import_node_fs4.existsSync)(filePath)) {
       serveStaticFile(res, filePath);
       return;
     }
   }
-  if (normalizedPath === "/") {
-    serveStaticFile(res, (0, import_node_path3.join)(uiDir, "index.html"));
+  serveShell(req, res, (0, import_node_path4.join)(uiDir, "index.html"), port2);
+}
+function serveShell(req, res, filePath, port2) {
+  res.removeHeader("Access-Control-Allow-Origin");
+  res.removeHeader("Access-Control-Allow-Methods");
+  res.removeHeader("Access-Control-Allow-Headers");
+  res.removeHeader("Access-Control-Max-Age");
+  if (!hostAllowed(req, port2)) {
+    sendJson(res, 421, { error: "Open RealMemory at http://127.0.0.1:" + port2 });
     return;
   }
-  serveStaticFile(res, (0, import_node_path3.join)(uiDir, "index.html"));
+  try {
+    const html = injectToken((0, import_node_fs4.readFileSync)(filePath, "utf8"));
+    res.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Content-Length": Buffer.byteLength(html)
+    });
+    res.end(html);
+  } catch {
+    sendJson(res, 404, { error: "File not found" });
+  }
 }
 async function handleGraph(url, res, store) {
   const params = url.searchParams;
@@ -2375,7 +4114,7 @@ async function handleGraph(url, res, store) {
   }
   const scope = scopeRaw;
   const typesRaw = params.get("type");
-  const types = typesRaw ? typesRaw.split(",").filter((t) => MEMORY_TYPES.has(t)) : void 0;
+  const types = typesRaw ? typesRaw.split(",").filter((t) => MEMORY_TYPES2.has(t)) : void 0;
   if (typesRaw && types && types.length === 0) {
     sendJson(res, 200, { nodes: [], edges: [] });
     return;
@@ -2467,14 +4206,14 @@ async function handleDomains(res, store) {
   const domains = Array.from(domainMap.entries()).map(([name, stats]) => ({ name, ...stats })).sort((a, b) => b.count - a.count);
   sendJson(res, 200, { domains, total: result.memories.length });
 }
-async function handleMemory(id, res, store) {
+async function handleMemory(id2, res, store) {
   try {
-    const result = await store.get(id, true);
+    const result = await store.get(id2, true);
     sendJson(res, 200, result);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (message.includes("not found") || message.includes("MemoryNotFoundError")) {
-      sendJson(res, 404, { error: `Memory not found: ${id}` });
+      sendJson(res, 404, { error: `Memory not found: ${id2}` });
       return;
     }
     sendJson(res, 500, { error: message });
@@ -2555,7 +4294,7 @@ function sendJson(res, status, body) {
 }
 function serveStaticFile(res, filePath) {
   try {
-    const content = (0, import_node_fs3.readFileSync)(filePath);
+    const content = (0, import_node_fs4.readFileSync)(filePath);
     res.writeHead(200, {
       "Content-Type": mimeFor(filePath),
       "Cache-Control": "public, max-age=86400",
@@ -3110,11 +4849,11 @@ DEGRADED: the following always-fire hooks registered 0 fires despite
   if (report.degraded) return 2;
   try {
     const sixtySecondsAgo = new Date(Date.now() - 6e4).toISOString();
-    const recentEvents = await store.getBrainEvents(0, 1e3);
-    const eventsLastMin = recentEvents.filter(
+    const recentEvents2 = await store.getBrainEvents(0, 1e3);
+    const eventsLastMin = recentEvents2.filter(
       (e) => e.recorded_at >= sixtySecondsAgo
     ).length;
-    const totalEvents = recentEvents.length;
+    const totalEvents = recentEvents2.length;
     const metricsSummary = await store.getMetricSummary();
     const recallHit = metricsSummary.find((m) => m.metric_name === "recall_hit");
     const recallMiss = metricsSummary.find((m) => m.metric_name === "recall_miss");

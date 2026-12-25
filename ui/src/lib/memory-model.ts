@@ -61,6 +61,7 @@ export const TYPE_LABEL: Record<MemoryType, string> = {
   lesson_learned: 'Lesson',
   session_summary: 'Session',
   contextual_note: 'Note',
+  self_model: 'Self-model',
 };
 
 export const TYPE_HINT: Record<MemoryType, string> = {
@@ -70,16 +71,22 @@ export const TYPE_HINT: Record<MemoryType, string> = {
   lesson_learned: 'A mistake it will not repeat',
   session_summary: 'What happened in a session',
   contextual_note: 'Background worth keeping',
+  self_model: 'How the agent sees itself',
 };
 
-/** Type colors, tuned to sit on Night/Canvas. Red is reserved for lessons. */
+/**
+ * Type colors from the RealHax palette only (no blue/purple/mint category
+ * colors): a steel-to-bone ramp, with Signal Red reserved for lessons and
+ * Ember for the self-model.
+ */
 export const TYPE_COLOR: Record<MemoryType, string> = {
-  user_preference: '#7fb0ff',
-  task_pattern: '#3ddc84',
-  codebase_fact: '#f5b342',
+  user_preference: '#dce8f8',
+  task_pattern: '#f4f2ee',
+  codebase_fact: '#b8c3c8',
   lesson_learned: '#fa2f4c',
-  session_summary: '#b29bff',
-  contextual_note: '#9ba5a7',
+  session_summary: '#8c979a',
+  contextual_note: '#5f6870',
+  self_model: '#ab2b41',
 };
 
 export const TYPE_ORDER: MemoryType[] = [
@@ -89,6 +96,7 @@ export const TYPE_ORDER: MemoryType[] = [
   'task_pattern',
   'session_summary',
   'contextual_note',
+  'self_model',
 ];
 
 export const EDGE_LABEL: Record<EdgeType, string> = {

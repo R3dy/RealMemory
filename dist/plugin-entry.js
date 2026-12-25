@@ -7,7 +7,7 @@ import {
   recordLandsOutcome,
   resetProbeForSession,
   resolveHostVersion
-} from "./chunk-FL4XBL2B.js";
+} from "./chunk-PF4LM3FY.js";
 import {
   getAffectBias,
   inferDomainFromPath,
@@ -24,8 +24,12 @@ import {
 } from "./chunk-ZV65OZDS.js";
 import {
   MemoryStore,
-  loadConfig
-} from "./chunk-ASX5J2YN.js";
+  buildSummarizationPrompt,
+  callSummaryProvider,
+  formatRecallResults,
+  loadConfig,
+  parseSummarizationResponse
+} from "./chunk-OFJ4UXJU.js";
 import "./chunk-KBPDWWWR.js";
 import {
   loadTraits,
@@ -621,172 +625,6 @@ function consumePrediction(pending, tool, args) {
   return null;
 }
 
-// src/summarize.ts
-var VALID_TYPES = /* @__PURE__ */ new Set([
-  "user_preference",
-  "task_pattern",
-  "codebase_fact",
-  "lesson_learned",
-  "session_summary",
-  "contextual_note"
-]);
-var DEFAULT_CONFIDENCE = 0.5;
-var TYPE_DESCRIPTIONS = {
-  user_preference: "anything the user stated about how they want things done.",
-  task_pattern: "recurring approaches/conventions used or asked for.",
-  codebase_fact: "structural facts discovered about the project.",
-  lesson_learned: 'not just errors: includes "approach X worked well", "Y was a dead end", any hard-won insight.',
-  session_summary: "one summary of what happened, always.",
-  contextual_note: "anything situational worth keeping that doesn't fit above.",
-  self_model: "facts the agent has earned about itself: dispositions, competencies, failure modes (templated from measured state, never LLM-interpreted)."
-};
-function buildSummarizationPrompt(transcript) {
-  const typeLines = Object.keys(TYPE_DESCRIPTIONS).map((t) => `- ${t}: ${TYPE_DESCRIPTIONS[t]}`).join("\n");
-  return [
-    "You are an agent memory curator. Extract durable, reusable memories from",
-    "the coding-session transcript below.",
-    "",
-    "Return ONLY a JSON array. Each element must be an object with exactly these fields:",
-    '- "content": a non-empty, self-contained string describing the durable memory',
-    "  (third person, past tense, no pronouns that need transcript context).",
-    '- "type": exactly one of the six types below.',
-    '- "confidence": a number from 0 to 1 (how sure you are this is worth keeping).',
-    '- "tags": an array of short lowercase keyword strings (may be empty).',
-    "",
-    "The six memory types are:",
-    typeLines,
-    "",
-    "Rules:",
-    '- Always include exactly one entry with type "session_summary".',
-    "- Do not invent facts \u2014 only extract what is actually present in the transcript.",
-    "- Do not emit commentary, markdown, or prose outside the JSON array.",
-    "",
-    "Transcript:",
-    '"""',
-    transcript,
-    '"""'
-  ].join("\n");
-}
-function parseSummarizationResponse(response) {
-  if (typeof response !== "string" || response.trim().length === 0) {
-    return [];
-  }
-  const trimmed = response.trim();
-  let parsed = null;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    parsed = null;
-  }
-  if (parsed === null || !Array.isArray(parsed)) {
-    const fence = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/);
-    if (fence && fence[1]) {
-      try {
-        parsed = JSON.parse(fence[1].trim());
-      } catch {
-        parsed = null;
-      }
-    }
-  }
-  if (parsed === null || !Array.isArray(parsed)) {
-    const first = trimmed.indexOf("[");
-    const last = trimmed.lastIndexOf("]");
-    if (first !== -1 && last > first) {
-      try {
-        parsed = JSON.parse(trimmed.slice(first, last + 1));
-      } catch {
-        parsed = null;
-      }
-    }
-  }
-  if (!Array.isArray(parsed)) return [];
-  const result = [];
-  for (const entry of parsed) {
-    const memory = validateEntry(entry);
-    if (memory) result.push(memory);
-  }
-  return result;
-}
-function validateEntry(entry) {
-  if (!entry || typeof entry !== "object") return null;
-  const obj = entry;
-  if (typeof obj.content !== "string" || obj.content.trim().length === 0) {
-    return null;
-  }
-  if (typeof obj.type !== "string" || !VALID_TYPES.has(obj.type)) {
-    return null;
-  }
-  let confidence = typeof obj.confidence === "number" ? obj.confidence : DEFAULT_CONFIDENCE;
-  if (!Number.isFinite(confidence)) confidence = DEFAULT_CONFIDENCE;
-  confidence = Math.max(0, Math.min(1, confidence));
-  const tags = Array.isArray(obj.tags) ? obj.tags.filter((t) => typeof t === "string") : [];
-  return {
-    content: obj.content.trim(),
-    type: obj.type,
-    confidence,
-    tags
-  };
-}
-async function callSummaryProvider(provider, prompt) {
-  const model = provider.model;
-  const apiKey = provider.apiKey;
-  let url = provider.apiUrl;
-  if (!url) {
-    url = provider.provider === "anthropic" ? "https://api.anthropic.com/v1/messages" : "https://api.openai.com/v1/chat/completions";
-  }
-  const isAnthropic = provider.provider === "anthropic" || url.endsWith("/v1/messages");
-  if (isAnthropic) {
-    const headers2 = {
-      "Content-Type": "application/json",
-      ...apiKey ? { "x-api-key": apiKey, "anthropic-version": "2023-06-01" } : {}
-    };
-    const response2 = await fetch(url, {
-      method: "POST",
-      headers: headers2,
-      body: JSON.stringify({
-        model,
-        max_tokens: 2048,
-        messages: [{ role: "user", content: prompt }]
-      })
-    });
-    if (!response2.ok) {
-      throw new Error(
-        `Summary provider error: ${response2.status} ${response2.statusText}`
-      );
-    }
-    const data2 = await response2.json();
-    const text2 = Array.isArray(data2?.content) ? data2.content.map((c) => c?.text ?? "").join("") : "";
-    if (!text2) {
-      throw new Error("Summary provider returned no text content");
-    }
-    return text2;
-  }
-  const headers = {
-    "Content-Type": "application/json",
-    ...apiKey ? { Authorization: `Bearer ${apiKey}` } : {}
-  };
-  const response = await fetch(url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      model,
-      messages: [{ role: "user", content: prompt }],
-      response_format: { type: "json_object" }
-    })
-  });
-  if (!response.ok) {
-    throw new Error(
-      `Summary provider error: ${response.status} ${response.statusText}`
-    );
-  }
-  const data = await response.json();
-  const text = typeof data?.choices?.[0]?.message?.content === "string" ? data.choices[0].message.content : "";
-  if (!text) {
-    throw new Error("Summary provider returned no text content");
-  }
-  return text;
-}
-
 // src/working-memory.ts
 function emptySlot() {
   return { content: "", memoryIds: [] };
@@ -959,19 +797,6 @@ function safeArgsKey(args) {
   } catch {
     return "";
   }
-}
-function formatRecallResults(results) {
-  if (results.length === 0) return "";
-  const lines = ["## Relevant memories from previous sessions", ""];
-  results.forEach((r, i) => {
-    const m = r.memory;
-    lines.push(`${i + 1}. [${m.type}, weight: ${m.weight.toFixed(2)}] ${m.content}`);
-    if (r.related.length > 0) {
-      const relatedStr = r.related.map((rel) => `"${rel.content}"`).join("; ");
-      lines.push(`   Related: ${relatedStr}`);
-    }
-  });
-  return lines.join("\n");
 }
 function extractUserText(parts) {
   if (!Array.isArray(parts)) return "";

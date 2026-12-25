@@ -102,13 +102,16 @@ describe("browser server — UI serving (issue #46)", () => {
     expect(res.contentType).toContain("image/svg+xml");
   });
 
-  it("GET /fonts/* and /brand/* serve the bundled fonts and brand marks, not the SPA shell", async () => {
-    const font = await request("/fonts/inter-latin-400-normal.woff2");
+  it("GET /fonts/*, /brand/* and /studio/* serve the bundled fonts, brand marks and studio art, not the SPA shell", async () => {
+    const font = await request("/fonts/inter-latin.woff2");
     expect(font.status).toBe(200);
     expect(font.contentType).toContain("font/woff2");
     const icon = await request("/brand/realhax-app-icon.svg");
     expect(icon.status).toBe(200);
     expect(icon.contentType).toContain("image/svg+xml");
+    const art = await request("/studio/brain-anatomy-brand-v3.webp");
+    expect(art.status).toBe(200);
+    expect(art.contentType).toContain("image/webp");
   });
 
   it("GET /health returns 200 with { ok: true } (NOT hijacked by SPA fallback)", async () => {

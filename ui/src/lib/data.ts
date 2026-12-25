@@ -14,7 +14,8 @@ export type MemoryType =
   | 'codebase_fact'
   | 'lesson_learned'
   | 'session_summary'
-  | 'contextual_note';
+  | 'contextual_note'
+  | 'self_model';
 
 export type Scope = 'project' | 'global';
 
@@ -885,6 +886,7 @@ const MEMORY_TYPES: readonly MemoryType[] = [
   'lesson_learned',
   'session_summary',
   'contextual_note',
+  'self_model',
 ];
 const EDGE_TYPES: readonly EdgeType[] = [
   'reinforces',

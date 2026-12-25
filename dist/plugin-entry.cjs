@@ -397,12 +397,114 @@ CREATE TABLE IF NOT EXISTS brain_events (
 CREATE INDEX IF NOT EXISTS idx_brain_events_seq  ON brain_events(seq);
 CREATE INDEX IF NOT EXISTS idx_brain_events_kind ON brain_events(kind);
 `;
+var SCHEMA_V6 = `
+CREATE TABLE IF NOT EXISTS memory_events (
+  seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+  memory_id   TEXT NOT NULL,
+  action      TEXT NOT NULL,
+  reason      TEXT,
+  actor       TEXT NOT NULL DEFAULT 'ui',
+  detail      TEXT NOT NULL DEFAULT '{}',
+  recorded_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memory_events_memory ON memory_events(memory_id);
+
+CREATE TABLE IF NOT EXISTS recall_traces (
+  id             TEXT PRIMARY KEY,
+  query          TEXT NOT NULL,
+  scope          TEXT NOT NULL,
+  project_id     TEXT,
+  origin         TEXT NOT NULL DEFAULT 'ui',
+  mode           TEXT NOT NULL,
+  eligible_count INTEGER NOT NULL DEFAULT 0,
+  threshold      REAL,
+  limit_n        INTEGER,
+  candidates     TEXT NOT NULL DEFAULT '[]',
+  selected       TEXT NOT NULL DEFAULT '[]',
+  related        TEXT NOT NULL DEFAULT '[]',
+  context        TEXT NOT NULL DEFAULT '',
+  side_effects   TEXT NOT NULL DEFAULT '{}',
+  created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_recall_traces_created ON recall_traces(created_at);
+
+CREATE TABLE IF NOT EXISTS consolidation_runs (
+  id          TEXT PRIMARY KEY,
+  scope       TEXT NOT NULL DEFAULT '{}',
+  status      TEXT NOT NULL,
+  method      TEXT NOT NULL,
+  summary     TEXT NOT NULL DEFAULT '{}',
+  error       TEXT,
+  created_at  TEXT NOT NULL,
+  finished_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS knowledge (
+  id              TEXT PRIMARY KEY,
+  code            TEXT NOT NULL,
+  lineage         TEXT NOT NULL,
+  version         INTEGER NOT NULL DEFAULT 1,
+  status          TEXT NOT NULL DEFAULT 'candidate',
+  kind            TEXT NOT NULL DEFAULT 'procedural',
+  title           TEXT NOT NULL,
+  pattern         TEXT NOT NULL DEFAULT '',
+  when_text       TEXT NOT NULL DEFAULT '',
+  then_text       TEXT NOT NULL DEFAULT '',
+  steps           TEXT NOT NULL DEFAULT '[]',
+  scope           TEXT NOT NULL DEFAULT 'project',
+  project_id      TEXT,
+  domain          TEXT,
+  source_ids      TEXT NOT NULL DEFAULT '[]',
+  evidence        TEXT NOT NULL DEFAULT '[]',
+  counterexamples TEXT NOT NULL DEFAULT '[]',
+  exceptions      TEXT NOT NULL DEFAULT '[]',
+  issues          TEXT NOT NULL DEFAULT '[]',
+  memory_id       TEXT,
+  run_id          TEXT,
+  supersedes      TEXT,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_knowledge_lineage ON knowledge(lineage);
+CREATE INDEX IF NOT EXISTS idx_knowledge_status ON knowledge(status);
+
+CREATE TABLE IF NOT EXISTS eval_runs (
+  id               TEXT PRIMARY KEY,
+  status           TEXT NOT NULL,
+  task_set         TEXT NOT NULL,
+  task_set_version TEXT NOT NULL,
+  config           TEXT NOT NULL DEFAULT '{}',
+  snapshot         TEXT NOT NULL DEFAULT '{}',
+  summary          TEXT NOT NULL DEFAULT '{}',
+  error            TEXT,
+  created_at       TEXT NOT NULL,
+  finished_at      TEXT
+);
+
+CREATE TABLE IF NOT EXISTS eval_cases (
+  id          TEXT PRIMARY KEY,
+  run_id      TEXT NOT NULL,
+  case_id     TEXT NOT NULL,
+  family      TEXT NOT NULL,
+  condition   TEXT NOT NULL,
+  status      TEXT NOT NULL,
+  passed      INTEGER,
+  output      TEXT,
+  retrieved   TEXT NOT NULL DEFAULT '[]',
+  grade       TEXT NOT NULL DEFAULT '{}',
+  error       TEXT,
+  started_at  TEXT,
+  finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_eval_cases_run ON eval_cases(run_id);
+`;
 var MIGRATIONS = {
   1: SCHEMA_V1,
   2: SCHEMA_V2,
   3: SCHEMA_V3,
   4: SCHEMA_V4,
-  5: SCHEMA_V5
+  5: SCHEMA_V5,
+  6: SCHEMA_V6
 };
 function runMigrations(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS schema_version (
@@ -1290,6 +1392,13 @@ var MemoryStore = class {
     const traverse = query.traverse ?? true;
     const { whereSql, params } = this.buildRecallFilter(query);
     const countRow = db.prepare(`SELECT COUNT(*) AS c FROM memories WHERE ${whereSql}`).get(...params);
+    if (query.trace) {
+      query.trace.eligible = countRow?.c ?? 0;
+      query.trace.threshold = threshold;
+      query.trace.limit = limit;
+      query.trace.mode = this.embeddingProvider ? "semantic" : "keyword";
+      query.trace.candidates = [];
+    }
     if ((countRow?.c ?? 0) === 0) return [];
     if (this.embeddingProvider) {
       return await this.recallSemantic(query, whereSql, params, limit, threshold, maxRelated, traverse);
@@ -1364,6 +1473,15 @@ var MemoryStore = class {
       const fb = b.relevance * b.row.weight;
       return fb - fa;
     });
+    if (query.trace) {
+      query.trace.candidates = scored.slice(0, 25).map((c) => ({
+        id: c.row.id,
+        relevance: c.relevance,
+        weight: c.row.weight,
+        score: c.relevance * c.row.weight,
+        matchedBy: c.matchedBy
+      }));
+    }
     const top = scored.slice(0, limit);
     if (top.length === 0) return [];
     return this.finalizeRecallResults(top, query.query, traverse, maxRelated);
@@ -1399,6 +1517,15 @@ var MemoryStore = class {
       const fb = b.relevance * b.row.weight;
       return fb - fa;
     });
+    if (query.trace) {
+      query.trace.candidates = scored.slice(0, 25).map((c) => ({
+        id: c.row.id,
+        relevance: c.relevance,
+        weight: c.row.weight,
+        score: c.relevance * c.row.weight,
+        matchedBy: c.matchedBy
+      }));
+    }
     const top = scored.slice(0, limit);
     if (top.length === 0) return [];
     return this.finalizeRecallResults(top, query.query, traverse, maxRelated);
@@ -2269,6 +2396,22 @@ var MemoryStore = class {
       this.db = null;
     }
   }
+  /**
+   * The open database connection, for the companion modules that keep their
+   * own tables in the same store (lifecycle audit, recall traces, knowledge,
+   * evaluation). Throws if the store is not initialized.
+   */
+  connection() {
+    return this.requireDb();
+  }
+  /** The project this store is bound to (null = global only). */
+  get projectId() {
+    return this.config.projectId ?? null;
+  }
+  /** The resolved store configuration (read-only view). */
+  get settings() {
+    return this.config;
+  }
   requireDb() {
     if (!this.db) {
       throw new MemoryStoreError("MemoryStore is not initialized. Call init() first.");
@@ -3103,6 +3246,21 @@ async function checkSentinelLanded(store, probe, fetchTranscript) {
   );
 }
 
+// src/recall-format.ts
+function formatRecallResults(results, opts = {}) {
+  if (results.length === 0) return "";
+  const lines = ["## Relevant memories from previous sessions", ""];
+  results.forEach((r, i) => {
+    const m = r.memory;
+    lines.push(`${i + 1}. ${opts.cite ? `[mem:${m.id}] ` : ""}[${m.type}, weight: ${m.weight.toFixed(2)}] ${m.content}`);
+    if (r.related.length > 0) {
+      const relatedStr = r.related.map((rel) => `"${rel.content}"`).join("; ");
+      lines.push(`   Related: ${relatedStr}`);
+    }
+  });
+  return lines.join("\n");
+}
+
 // src/reflex.ts
 var REFLEX_WEIGHT_FLOOR = 0.3;
 var REFLEX_RULE_CAP = 100;
@@ -3723,19 +3881,6 @@ function safeArgsKey(args) {
   } catch {
     return "";
   }
-}
-function formatRecallResults(results) {
-  if (results.length === 0) return "";
-  const lines = ["## Relevant memories from previous sessions", ""];
-  results.forEach((r, i) => {
-    const m = r.memory;
-    lines.push(`${i + 1}. [${m.type}, weight: ${m.weight.toFixed(2)}] ${m.content}`);
-    if (r.related.length > 0) {
-      const relatedStr = r.related.map((rel) => `"${rel.content}"`).join("; ");
-      lines.push(`   Related: ${relatedStr}`);
-    }
-  });
-  return lines.join("\n");
 }
 function extractUserText(parts) {
   if (!Array.isArray(parts)) return "";

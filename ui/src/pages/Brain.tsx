@@ -34,10 +34,10 @@ const STAGES = [
 const STAGE_COLOR: Record<string, string> = {
   Perceive: '#cdd7dc',
   Recall: '#fa2f4c',
-  Predict: '#7fb0ff',
-  Reflex: '#f5b342',
-  Learn: '#3ddc84',
-  Sleep: '#b29bff',
+  Predict: '#dce8f8',
+  Reflex: '#ab2b41',
+  Learn: '#f4f2ee',
+  Sleep: '#8c979a',
   Focus: '#929aa6',
   Event: '#929aa6',
 };
@@ -196,7 +196,7 @@ function ContextWindow({ ev }: { ev?: BrainEvent }) {
         </div>
         <div className="mt-3 flex items-center gap-3">
           <div className="rm-meter h-[6px] flex-1">
-            <span style={{ width: `${pct * 100}%`, background: pct > 0.9 ? '#f5b342' : '#fa2f4c' }} />
+            <span style={{ width: `${pct * 100}%`, background: pct > 0.9 ? '#ab2b41' : '#fa2f4c' }} />
           </div>
           <span className="rm-mono shrink-0 text-[11.5px] text-dim">
             ~{used} / {budget} tokens

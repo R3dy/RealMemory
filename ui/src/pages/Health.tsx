@@ -153,7 +153,7 @@ export default function Health() {
             <p className="mt-1 text-[13px] text-dim">Rules learned from past mistakes, checked before every tool call.</p>
             <Bars
               rows={[
-                { label: 'Warned', value: h.reflex.fire, color: '#f5b342' },
+                { label: 'Warned', value: h.reflex.fire, color: '#ab2b41' },
                 { label: 'Rewrote the call', value: h.reflex.rewrite, color: '#cdd7dc' },
                 { label: 'Blocked', value: h.reflex.block, color: '#fa2f4c' },
                 { label: 'Overridden by the agent', value: h.reflex.override, color: '#4d5761' },

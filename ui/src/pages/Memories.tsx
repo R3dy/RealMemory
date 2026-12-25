@@ -91,7 +91,7 @@ export default function Memories() {
           <button type="button" onClick={() => navigate('/memories')} className="rm-btn rm-btn-quiet h-9 px-2">
             <ArrowLeft size={16} /> Library
           </button>
-          <Link to={`/?m=${selected.id}`} className="rm-btn rm-btn-quiet ml-auto h-9 px-2 text-[13px]">
+          <Link to={`/atlas?m=${selected.id}`} className="rm-btn rm-btn-quiet ml-auto h-9 px-2 text-[13px]">
             <BrainCircuit size={14} /> In the cortex
           </Link>
         </div>
@@ -207,7 +207,7 @@ export default function Memories() {
           <div className="mx-auto max-w-[780px] px-8 pb-20 pt-10 xl:px-12">
             <div className="mb-8 flex items-center gap-2">
               <p className="rm-label">Memory {list.findIndex((m) => m.id === selected.id) + 1 || '–'} of {list.length}</p>
-              <Link to={`/?m=${selected.id}`} className="rm-btn ml-auto h-9 text-[12.5px]">
+              <Link to={`/atlas?m=${selected.id}`} className="rm-btn ml-auto h-9 text-[12.5px]">
                 <BrainCircuit size={14} /> Show in the cortex
               </Link>
             </div>

@@ -229,12 +229,30 @@ function firstSentence(s: string, max = 160): string {
   return out.length > max ? `${out.slice(0, max - 1)}…` : out;
 }
 
+const IMPERATIVE = /^(always|never|avoid|check|confirm|do|don't|ensure|give|keep|make|prefer|rehearse|run|set|take|test|use|verify|wait)\b/i;
+
+/** The first sentence, in source order, that reads as an instruction. */
+function instruction(rows: SourceRow[]): string | null {
+  for (const r of rows) {
+    for (const sentence of r.content.replace(/\s+/g, " ").match(/[^.!?]+[.!?]?/g) ?? []) {
+      const t = sentence.trim();
+      if (IMPERATIVE.test(t)) return t.length > 220 ? `${t.slice(0, 219)}…` : t;
+    }
+  }
+  return null;
+}
+
 /** Deterministic synthesis from the sources' own words; no model involved. */
-function heuristicDraft(group: SourceRow[]): Draft {
+const RULE_TYPES = ["task_pattern", "lesson_learned", "codebase_fact"];
+
+function heuristicDraft(group: SourceRow[], avoid: Set<string> = new Set()): Draft {
   const freq = new Map<string, number>();
   for (const r of group) for (const w of new Set([...words(r.content), ...j<string[]>(r.tags, [])])) freq.set(w, (freq.get(w) ?? 0) + 1);
   const shared = [...freq.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).map(([w]) => w);
-  const top = [...group].sort((a, b) => b.weight - a.weight);
+  // The rule comes from the strongest lesson or pattern; exceptions and
+  // counterexamples stay out of it (they are listed separately).
+  const rank = (r: SourceRow) => (avoid.has(r.id) ? 2 : RULE_TYPES.includes(r.type) ? 0 : 1);
+  const top = [...group].sort((a, b) => rank(a) - rank(b) || b.weight - a.weight);
   const domain = group[0].domain ?? "general";
   const terms = shared.slice(0, 3);
   const title = terms.length ? `${capitalize(domain)}: ${terms.join(", ")}` : `${capitalize(domain)} pattern`;
@@ -242,8 +260,8 @@ function heuristicDraft(group: SourceRow[]): Draft {
     title,
     pattern: `${group.length} experiences in ${domain} share ${terms.length ? terms.join(", ") : "a domain but few common terms"}.`,
     when: terms.length ? `Work in ${domain} that involves ${terms.join(" or ")}.` : `Work in ${domain}.`,
-    then: firstSentence(top[0].content, 220),
-    steps: top.slice(1, 4).map((r) => firstSentence(r.content)),
+    then: instruction(top.filter((r) => !avoid.has(r.id))) ?? firstSentence(top[0].content, 220),
+    steps: top.slice(1, 4).filter((r) => !avoid.has(r.id)).map((r) => firstSentence(r.content)),
     evidence: group.map((r) => {
       const overlap = words(r.content).filter((w) => terms.includes(w));
       return {
@@ -287,18 +305,24 @@ function linked(db: DbConnection, ids: string[], type: string): EvidenceNote[] {
   const ph = ids.map(() => "?").join(",");
   const rows = db
     .prepare(
-      `SELECT r.source_id, r.target_id, m.content, m.id AS mid FROM relationships r JOIN memories m ON m.id = CASE WHEN r.source_id IN (${ph}) THEN r.target_id ELSE r.source_id END
-       WHERE r.type = ? AND (r.source_id IN (${ph}) OR r.target_id IN (${ph})) AND m.status = 'active'`,
+      `SELECT r.source_id, r.target_id FROM relationships r
+       WHERE r.type = ? AND (r.source_id IN (${ph}) OR r.target_id IN (${ph}))`,
     )
-    .all(...ids, type, ...ids, ...ids) as Array<Record<string, string>>;
+    .all(type, ...ids, ...ids) as Array<{ source_id: string; target_id: string }>;
   const seen = new Set<string>();
   const out: EvidenceNote[] = [];
+  const read = db.prepare("SELECT id, content FROM memories WHERE id = ? AND status = 'active'");
   for (const r of rows) {
-    const key = `${r.mid}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const anchor = ids.includes(r.source_id) ? r.source_id : r.target_id;
-    out.push({ memoryId: r.mid, role: type === "contradicts" ? "counterexample" : "exception", note: `${firstSentence(r.content, 140)} (linked to ${anchor} by ${type})` });
+    // exception_to points from the exception to the rule it qualifies, so the
+    // exception is always the source. contradicts is symmetric: report the end
+    // outside the group when there is one.
+    const mid = type === "exception_to" ? r.source_id : ids.includes(r.source_id) && !ids.includes(r.target_id) ? r.target_id : r.source_id;
+    const anchor = mid === r.source_id ? r.target_id : r.source_id;
+    if (seen.has(mid)) continue;
+    const m = read.get(mid) as { id: string; content: string } | undefined;
+    if (!m) continue;
+    seen.add(mid);
+    out.push({ memoryId: mid, role: type === "contradicts" ? "counterexample" : "exception", note: `${firstSentence(m.content, 140)} (linked to ${anchor} by ${type})` });
   }
   return out;
 }
@@ -343,12 +367,11 @@ export async function runConsolidation(store: MemoryStore, req: ConsolidationReq
     const existing = listKnowledge(db).filter((k) => ["candidate", "active", "needs_review"].includes(k.status));
     for (const group of groups) {
       const ids = group.map((g) => g.id);
-      let draft = await modelDraft(store, group).catch(() => null);
-      const drafted = draft ? method : "heuristic";
-      if (!draft) draft = heuristicDraft(group);
-
       const counterexamples = linked(db, ids, "contradicts");
       const exceptions = linked(db, ids, "exception_to");
+      let draft = await modelDraft(store, group).catch(() => null);
+      const drafted = draft ? method : "heuristic";
+      if (!draft) draft = heuristicDraft(group, new Set([...counterexamples, ...exceptions].map((e) => e.memoryId)));
       const issues: string[] = [];
       if (group.length < MIN_SUPPORT) issues.push(`Only ${group.length} supporting experiences; ${MIN_SUPPORT} or more are needed before this counts as established.`);
       if (counterexamples.length) issues.push(`${counterexamples.length} contradicting experience${counterexamples.length > 1 ? "s" : ""} found.`);

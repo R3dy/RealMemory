@@ -32,7 +32,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
       .filter(([d]) => !needle || d.includes(needle))
       .sort((a, b) => b[1] - a[1])
       .slice(0, needle ? 4 : 3)
-      .map(([d, n]) => ({ kind: 'domain', id: d, title: d, sub: `${n} memories · show in the cortex` }));
+      .map(([d, n]) => ({ kind: 'domain', id: d, title: d, sub: `${n} memories · show in the atlas` }));
     const memItems: Item[] = memories
       .filter((m) => {
         if (!needle) return m.status === 'active';
@@ -57,7 +57,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
     if (!it) return;
     onClose();
     if (it.kind === 'memory') navigate(`/memories/${it.id}`);
-    else if (it.kind === 'domain') navigate(`/?domain=${encodeURIComponent(it.id)}`);
+    else if (it.kind === 'domain') navigate(`/atlas?domain=${encodeURIComponent(it.id)}`);
     else navigate(it.id);
   };
 
