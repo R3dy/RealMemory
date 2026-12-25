@@ -160,6 +160,12 @@ interface RecallQuery {
     /** Filter by domain (e.g. "aws", "testing"). */
     domain?: string;
     traverse?: boolean;
+    /**
+     * True when nobody asked for these memories: automatic injection, or an
+     * internal similarity lookup. A passive recall leaves access counts and
+     * weights alone, because being shown is not evidence of being useful.
+     */
+    passive?: boolean;
 }
 /**
  * A single recalled memory with its relevance score and related memories.

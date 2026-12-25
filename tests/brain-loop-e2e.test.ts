@@ -151,7 +151,7 @@ describe("brain-loop E2E — correction turn through get_metrics", () => {
       expect(correction.type).toBe("lesson_learned");
       expect(correction.tags).toContain("correction");
       expect(correction.tags).toContain("auto-brain-loop");
-      expect(correction.confidence).toBe(0.6);
+      expect(correction.confidence).toBe(0.8);
 
       // A derived_from edge links the correction to the user_preference.
       const rels = await assertStore.getRelationshipsForNodes([correction.id]);

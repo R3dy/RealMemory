@@ -284,7 +284,11 @@ export function validateConfig(config: MemoryStoreConfig): void {
 
 function readJsonFile(path: string): Record<string, unknown> {
   const content = readFileSync(path, "utf-8");
-  // Strip JSONC comments (// ...) for .json config files.
-  const stripped = content.replace(/\/\/.*$/gm, "");
+  // Strip JSONC comments (// ...) for .json config files. Strings are matched
+  // first and kept: a "//" inside one is a URL, and cutting it there made the
+  // whole file invalid, so every setting in it was silently ignored.
+  const stripped = content.replace(/"(?:[^"\\]|\\.)*"|\/\/.*$/gm, (m) =>
+    m.startsWith('"') ? m : "",
+  );
   return JSON.parse(stripped) as Record<string, unknown>;
 }

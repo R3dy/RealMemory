@@ -6,20 +6,22 @@ import { MemoryStore } from "./store";
 import { printDoctorTable } from "./hook-probe";
 import { parseResetScope, resetTraits, TRAITS_META_KEY } from "./traits";
 import { resetAffect } from "./affect";
+import { cleanNoise } from "./clean-noise";
 
 /**
- * Parse the --ui / --port / --no-browser / --doctor / --reset-self flags from
- * argv. Returns whether the browser UI mode was requested, the resolved port,
- * whether the side-channel auto-start is defeated, whether the doctor
- * diagnostic mode was requested, and whether the --reset-self one-shot was
- * requested (and with which scope). Unknown flags are ignored (the CLI has no
+ * Parse the --ui / --port / --no-browser / --doctor / --reset-self /
+ * --clean-noise flags from argv. Returns whether the browser UI mode was
+ * requested, the resolved port, whether the side-channel auto-start is
+ * defeated, whether the doctor diagnostic mode was requested, whether the
+ * --reset-self one-shot was requested (and with which scope), and whether
+ * --clean-noise was requested (a dry run unless --apply is also given). Unknown flags are ignored (the CLI has no
  * general-purpose arg parser — hand-rolled parsing adds zero deps, per
  * ADR-003's minimalism).
  *
  * --ui still wins over --no-browser: the combination starts the standalone
  * browser regardless (a nonsensical combo, tolerated without an error because
- * the CLI has no arg-validation surface). --doctor and --reset-self are each
- * mutually exclusive with all other modes (one-shots that load the store,
+ * the CLI has no arg-validation surface). --doctor, --reset-self and
+ * --clean-noise are each mutually exclusive with all other modes (one-shots that load the store,
  * act, and exit).
  */
 function parseArgs(argv: string[]): {
@@ -28,12 +30,15 @@ function parseArgs(argv: string[]): {
   noBrowser: boolean;
   doctor: boolean;
   resetSelf: ReturnType<typeof parseResetScope>;
+  cleanNoise: { apply: boolean } | null;
 } {
   let ui = false;
   let port = 9333;
   let noBrowser = false;
   let doctor = false;
   let resetSelf: ReturnType<typeof parseResetScope> = null;
+  let clean = false;
+  let apply = false;
   for (const a of argv.slice(2)) {
     if (a === "--ui") {
       ui = true;
@@ -48,16 +53,20 @@ function parseArgs(argv: string[]): {
       noBrowser = true;
     } else if (a === "--doctor") {
       doctor = true;
+    } else if (a === "--clean-noise") {
+      clean = true;
+    } else if (a === "--apply") {
+      apply = true;
     }
   }
   // --reset-self is parsed separately (it understands scoped sub-flags).
   resetSelf = parseResetScope(argv);
-  return { ui, port, noBrowser, doctor, resetSelf };
+  return { ui, port, noBrowser, doctor, resetSelf, cleanNoise: clean ? { apply } : null };
 }
 
 export { parseArgs };
 
-const { ui, port, noBrowser, doctor, resetSelf } = parseArgs(process.argv);
+const { ui, port, noBrowser, doctor, resetSelf, cleanNoise: cleanNoiseMode } = parseArgs(process.argv);
 
 // --reset-self: one-shot reset of synthetic-self state to baseline. Gate 1 of
 // Phase 10 — lands BEFORE the drift rule. Mutually exclusive with all other
@@ -134,6 +143,25 @@ if (resetSelf) {
     .catch((err: unknown) => {
       console.error(
         `realmemory reset-self: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      process.exit(1);
+    });
+} else if (cleanNoiseMode) {
+  // --clean-noise: one-shot. Lists the rows older versions wrote for ordinary
+  // events, and archives them with --apply. No embeddings are needed, so the
+  // model is not loaded.
+  const config = { ...loadConfig(), embeddingModel: null };
+  const store = new MemoryStore(config);
+  store
+    .init()
+    .then(() => cleanNoise(store, { ...cleanNoiseMode, dbPath: config.storagePath }))
+    .then(() => store.close())
+    .then(() => {
+      process.exit(0);
+    })
+    .catch((err: unknown) => {
+      console.error(
+        `realmemory clean-noise: ${err instanceof Error ? err.message : String(err)}`,
       );
       process.exit(1);
     });

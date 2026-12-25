@@ -158,15 +158,21 @@ describe("session.idle delta evaluation (C1 fix)", () => {
 
 /* --------------- tool.execute.after -> classify -> evaluateDelta ------------- */
 
-describe("tool capture -> tool_outcome delta (C2 integration)", () => {
-  it("classifies a followup message as tool_outcome, stores it on idle, then clears the capture", async () => {
+describe("tool capture -> tool_outcome (C2 integration)", () => {
+  it("stores the failure once and nothing for the turns that follow", async () => {
     const logSpy = vi.fn().mockResolvedValue(undefined);
     const { ctx } = makeContext({ logSpy });
 
     const hooks = await realmemoryPlugin(ctx);
     const storeSpy = vi.spyOn(MemoryStore.prototype, "store");
+    const metricSpy = vi.spyOn(MemoryStore.prototype, "recordMetric");
+    const say = (text: string) =>
+      (hooks["chat.message"] as ChatMessageArgs)(
+        { sessionID: "s1" },
+        { message: { role: "user", id: "m1" }, parts: [{ type: "text", text }] },
+      );
 
-    // 1. Bash error -> auto-capture store() + lastToolCapture set (detached).
+    // 1. Bash error -> one lesson + lastToolCapture set (detached).
     await (hooks["tool.execute.after"] as ToolAfterArgs)(
       { tool: "bash" },
       { args: { command: "npm run build" }, output: "error: module not found" },
@@ -175,50 +181,26 @@ describe("tool capture -> tool_outcome delta (C2 integration)", () => {
       timeout: 3000,
       interval: 20,
     });
+    expect((storeSpy.mock.calls[0][0] as StoreInput).type).toBe("lesson_learned");
 
-    // 2. Next user message: no keywords, but a tool ran -> tool_outcome.
-    await (hooks["chat.message"] as ChatMessageArgs)(
-      { sessionID: "s1" },
-      {
-        message: { role: "user", id: "m1" },
-        parts: [{ type: "text", text: "please continue" }],
-      },
-    );
-
-    // 3. session.idle -> evaluateDelta stores a tool_outcome lesson_learned,
-    //    after resolving, the caller clears lastToolCapture. The Phase 9
-    //    self-episode also fires (tool-mix row from the captured tool call —
-    //    fixed in Phase 11: the capture is snapshotted BEFORE the clear, so
-    //    recordSelfEpisode actually receives it).
+    // 2. A follow-up with no keywords is classified as tool_outcome. The turn
+    //    is evaluated, but "a tool ran" is not stored, nor is a self_model row
+    //    saying the agent used bash.
+    await say("please continue");
     await (hooks.event as EventArgs)({ event: { type: "session.idle" } });
-    await vi.waitFor(() => expect(storeSpy).toHaveBeenCalledTimes(3), {
-      timeout: 3000,
-      interval: 20,
-    });
-
-    const deltaInput = storeSpy.mock.calls[1][0] as StoreInput;
-    expect(deltaInput.type).toBe("lesson_learned");
-    expect(deltaInput.content).toContain("Tool outcome (bash): error");
-    expect(deltaInput.tags).toContain("tool_outcome");
-
-    // The 3rd call is the Phase 9 self-episode tool-mix row.
-    const selfInput = storeSpy.mock.calls[2][0] as StoreInput;
-    expect(selfInput.type).toBe("self_model");
-    expect(selfInput.content).toContain("I used bash");
-
-    // 4. C2: the capture was cleared — a generic followup turn stores nothing.
-    await new Promise((r) => setTimeout(r, 50));
-    await (hooks["chat.message"] as ChatMessageArgs)(
-      { sessionID: "s1" },
-      {
-        message: { role: "user", id: "m2" },
-        parts: [{ type: "text", text: "hello there" }],
-      },
+    await vi.waitFor(
+      () => expect(metricSpy).toHaveBeenCalledWith("preference_compliance", 1.0),
+      { timeout: 3000, interval: 20 },
     );
+    await new Promise((r) => setTimeout(r, 100));
+    expect(storeSpy).toHaveBeenCalledTimes(1);
+
+    await say("hello there");
     await (hooks.event as EventArgs)({ event: { type: "session.idle" } });
     await new Promise((r) => setTimeout(r, 150));
-    expect(storeSpy).toHaveBeenCalledTimes(3);
+    expect(storeSpy).toHaveBeenCalledTimes(1);
     storeSpy.mockRestore();
+    metricSpy.mockRestore();
   });
 });
 

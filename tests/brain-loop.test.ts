@@ -120,8 +120,8 @@ describe("isHighSignal", () => {
     expect(isHighSignal("preference")).toBe(true);
   });
 
-  it("returns true for tool_outcome", () => {
-    expect(isHighSignal("tool_outcome")).toBe(true);
+  it("returns false for tool_outcome", () => {
+    expect(isHighSignal("tool_outcome")).toBe(false);
   });
 
   it("returns false for generic", () => {
@@ -198,7 +198,7 @@ describe("evaluateDelta", () => {
     expect(storedCalls[0].content).toBe("User corrected the agent: no, use postgres not mysql");
     expect(storedCalls[0].type).toBe("lesson_learned");
     expect(storedCalls[0].scope).toBe("project");
-    expect(storedCalls[0].confidence).toBe(0.6);
+    expect(storedCalls[0].confidence).toBe(0.8);
     expect(storedCalls[0].tags).toEqual(["correction", "auto-brain-loop"]);
     expect(storedCalls[0].metadata).toEqual({ intent: "correction", source: "evaluateDelta" });
   });
@@ -212,8 +212,8 @@ describe("evaluateDelta", () => {
     expect(storedCalls[0].confidence).toBe(0.6);
   });
 
-  it("with a tool_outcome stores the literal tool template (error branch)", async () => {
-    const { mock, store, storedCalls } = makeMockStore();
+  it("with a tool_outcome stores nothing", async () => {
+    const { mock, store } = makeMockStore();
     await evaluateDelta(
       mock,
       makeState({
@@ -223,11 +223,7 @@ describe("evaluateDelta", () => {
       "please continue",
       "",
     );
-    expect(store).toHaveBeenCalledTimes(1);
-    expect(storedCalls[0].content).toBe(
-      "Tool outcome (bash): error — npm run build",
-    );
-    expect(storedCalls[0].type).toBe("lesson_learned");
+    expect(store).not.toHaveBeenCalled();
   });
 
   it("with a repetition stores a task_pattern", async () => {

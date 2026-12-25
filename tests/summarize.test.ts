@@ -50,6 +50,16 @@ const SAMPLE_TRANSCRIPT = [
   },
 ];
 
+/** The shape OpenCode's `client.session.messages()` resolves to. */
+function sdkMessages(messages: Array<{ role: string; content: string }>) {
+  return {
+    data: messages.map((m) => ({
+      info: { role: m.role },
+      parts: [{ type: "step-start" }, { type: "text", text: m.content }],
+    })),
+  };
+}
+
 const SAMPLE_MEMORIES = [
   {
     content: "The user wants all code kept under src/.",
@@ -103,11 +113,11 @@ function makeContext(opts?: {
   writeFileSync(join(cfgDir, "config.json"), JSON.stringify(projectConfig));
 
   const logSpy = opts?.logSpy ?? vi.fn().mockResolvedValue(undefined);
-  const messagesMock = opts?.messagesMock ?? vi.fn().mockResolvedValue([]);
+  const messagesMock = opts?.messagesMock ?? vi.fn().mockResolvedValue({ data: [] });
 
   const ctx: OpenCodePluginContext = {
     project: { path: projectDir, name: "test-project" },
-    client: { app: { log: logSpy }, messages: messagesMock },
+    client: { app: { log: logSpy }, session: { messages: messagesMock } },
     $: {},
     directory: projectDir,
     worktree: projectDir,
@@ -349,7 +359,7 @@ describe("callSummaryProvider", () => {
 describe("session.idle auto-summarization hook", () => {
   it("stores extracted memories end-to-end when configured", async () => {
     const logSpy = vi.fn().mockResolvedValue(undefined);
-    const messagesMock = vi.fn().mockResolvedValue(SAMPLE_TRANSCRIPT);
+    const messagesMock = vi.fn().mockResolvedValue(sdkMessages(SAMPLE_TRANSCRIPT));
     const fetchMock = vi.fn().mockResolvedValue(
       mockJsonResponse({
         choices: [{ message: { content: JSON.stringify(SAMPLE_MEMORIES) } }],
@@ -381,7 +391,7 @@ describe("session.idle auto-summarization hook", () => {
       });
       expect(storedCalls.length).toBe(1);
     });
-    expect(messagesMock).toHaveBeenCalledWith({ params: { id: "sess-abc" } });
+    expect(messagesMock).toHaveBeenCalledWith({ path: { id: "sess-abc" } });
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     // Verify the memories landed in the store with the right types + tags.
@@ -445,11 +455,56 @@ describe("session.idle auto-summarization hook", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("summarizes a session once, then only what is new, even across restarts", async () => {
+    const logSpy = vi.fn().mockResolvedValue(undefined);
+    const messages = [...SAMPLE_TRANSCRIPT];
+    const messagesMock = vi.fn().mockImplementation(async () => sdkMessages(messages));
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(async () => mockJsonResponse({ choices: [{ message: { content: "[]" } }] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { ctx } = makeContext({
+      autoSummarize: true,
+      summaryProvider: { provider: "openai", model: "m", apiKey: "k" },
+      logSpy,
+      messagesMock,
+    });
+    type Idle = (arg: {
+      event: { type: string; properties: { sessionID: string } };
+    }) => Promise<void>;
+    const idle = async (hooks: Awaited<ReturnType<typeof realmemoryPlugin>>) => {
+      await (hooks.event as Idle)({
+        event: { type: "session.idle", properties: { sessionID: "sess-long" } },
+      });
+      await new Promise((r) => setTimeout(r, 200));
+    };
+
+    // OpenCode reports idle after every turn.
+    const hooks = await realmemoryPlugin(ctx);
+    await idle(hooks);
+    await idle(hooks);
+    messages.push({ role: "user", content: "One more small question." });
+    await idle(hooks);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Resuming the session in a new process must not start over.
+    const resumed = await realmemoryPlugin(ctx);
+    await idle(resumed);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    for (let i = 0; i < 10; i++) messages.push({ role: "user", content: `New message number ${i}.` });
+    await idle(resumed);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const prompt = String((fetchMock.mock.calls[1][1] as { body: string }).body);
+    expect(prompt).toContain("New message number 9");
+    expect(prompt).not.toContain("project skeleton");
+  });
+
   it("makes no LLM call for a transcript with too few messages", async () => {
     const logSpy = vi.fn().mockResolvedValue(undefined);
     const messagesMock = vi
       .fn()
-      .mockResolvedValue([{ role: "user", content: "hi" }]);
+      .mockResolvedValue(sdkMessages([{ role: "user", content: "hi" }]));
     const fetchMock = vi.fn().mockResolvedValue(mockJsonResponse({ choices: [] }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -477,7 +532,7 @@ describe("session.idle auto-summarization hook", () => {
 
   it("handles a malformed LLM response without crashing (logged)", async () => {
     const logSpy = vi.fn().mockResolvedValue(undefined);
-    const messagesMock = vi.fn().mockResolvedValue(SAMPLE_TRANSCRIPT);
+    const messagesMock = vi.fn().mockResolvedValue(sdkMessages(SAMPLE_TRANSCRIPT));
     const fetchMock = vi.fn().mockResolvedValue(
       mockJsonResponse({ choices: [{ message: { content: "total garbage" } }] }),
     );
@@ -510,7 +565,7 @@ describe("session.idle auto-summarization hook", () => {
 
   it("logs and continues when the provider call throws (HTTP error)", async () => {
     const logSpy = vi.fn().mockResolvedValue(undefined);
-    const messagesMock = vi.fn().mockResolvedValue(SAMPLE_TRANSCRIPT);
+    const messagesMock = vi.fn().mockResolvedValue(sdkMessages(SAMPLE_TRANSCRIPT));
     const fetchMock = vi
       .fn()
       .mockResolvedValue(mockJsonResponse({ error: "boom" }, false, 500));
@@ -544,7 +599,7 @@ describe("session.idle auto-summarization hook", () => {
 
   it("is non-blocking: the event handler returns before the slow LLM call", async () => {
     const logSpy = vi.fn().mockResolvedValue(undefined);
-    const messagesMock = vi.fn().mockResolvedValue(SAMPLE_TRANSCRIPT);
+    const messagesMock = vi.fn().mockResolvedValue(sdkMessages(SAMPLE_TRANSCRIPT));
     const fetchMock = vi.fn().mockImplementation(async () => {
       await new Promise((r) => setTimeout(r, 300));
       return mockJsonResponse({ choices: [{ message: { content: "[]" } }] });

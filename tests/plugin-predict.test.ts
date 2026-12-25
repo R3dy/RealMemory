@@ -142,7 +142,7 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe("tool.execute.before — Phase 2 predict + stash", () => {
-  it("stashes a prediction for a no-match call (uncertain default)", async () => {
+  it("stashes a prediction for a no-match call (default success rate)", async () => {
     const { ctx } = makeContext();
     const hooks = await realmemoryPlugin(ctx);
 
@@ -164,8 +164,8 @@ describe("tool.execute.before — Phase 2 predict + stash", () => {
     before({ tool: "bash", args: { command: "echo hello" } }, {});
     after({ tool: "bash", args: { command: "echo hello" } }, { output: "hello" });
 
-    // Wait briefly for the detached after-hook work to settle (no encode expected
-    // — uncertain default at success → surprise 0.5 → med bin → encode).
+    // Wait briefly for the detached after-hook work to settle (no encode
+    // expected: a success was predicted).
     await new Promise((r) => setTimeout(r, 200));
     // The test passing without throwing is the assertion — the round-trip works.
   });
@@ -198,7 +198,7 @@ describe("tool.execute.before — Phase 2 predict + stash", () => {
 // ---------------------------------------------------------------------------
 
 describe("tool.execute.after — Phase 2 compare + encode", () => {
-  it("encodes a lesson on high surprise (success predicted failure)", async () => {
+  it("encodes one lesson when a call that should work fails", async () => {
     const { ctx, dbPath } = makeContext();
     const hooks = await realmemoryPlugin(ctx);
 
@@ -225,7 +225,7 @@ describe("tool.execute.after — Phase 2 compare + encode", () => {
     // reads state.reflexCache. We can't set it directly, so we trigger
     // session.created to build it (but that requires a full session event).
     // Instead, test the encode path directly: before with no cache (no match →
-    // uncertain default), after with error → surprise 0.5 → med → encode.
+    // default success rate), after with error → surprise 0.85 → high → encode.
     const before = hooks["tool.execute.before"] as (
       input: { tool: string; args?: Record<string, unknown> },
       output: { args?: Record<string, unknown> },
@@ -235,9 +235,9 @@ describe("tool.execute.after — Phase 2 compare + encode", () => {
       output: { args?: Record<string, unknown>; output?: unknown },
     ) => void;
 
-    // No-match call → uncertain default (willSucceed: true, confidence: 0.5).
+    // No-match call → default success rate (willSucceed: true, confidence: 0.85).
     before({ tool: "bash", args: { command: "npm test" } }, {});
-    // Error outcome → surprise = |0 - 0.5| = 0.5 → med bin → shouldEncode (0.5 >= 0.2).
+    // Error outcome → surprise = |0 - 0.85| = 0.85 → high bin → encode.
     after({ tool: "bash", args: { command: "npm test" } }, { output: "Error: tests failed" });
 
     await waitForCount(
@@ -251,11 +251,14 @@ describe("tool.execute.after — Phase 2 compare + encode", () => {
       m.tags?.includes("prediction-error") ?? false,
     );
     expect(encoded).toHaveLength(1);
-    // Confidence is 0.4 + 0.4 * surprise (0.5) = 0.6, but maybeRelate may
-    // boost it via a reinforces edge (+10% of (1 - current)). Check >= 0.6.
-    expect(encoded[0].confidence).toBeGreaterThanOrEqual(0.6);
+    // Confidence is 0.4 + 0.4 * surprise. Resembling other lessons adds nothing.
+    expect(encoded[0].confidence).toBeCloseTo(0.74, 2);
+    expect(encoded[0].reinforcementCount).toBe(0);
+    // The error text and the surprise live on one row, not two.
+    expect(encoded[0].content).toBe("Command failed: npm test → Error: tests failed");
+    expect(encoded[0].tags).toContain("bash-error");
     expect(encoded[0].metadata.source).toBe("prediction-error");
-    expect(encoded[0].metadata.surprise).toBeCloseTo(0.5, 2);
+    expect(encoded[0].metadata.surprise).toBeCloseTo(0.85, 2);
   });
 
   it("does NOT encode on low surprise (prediction matches actual)", async () => {
@@ -271,17 +274,11 @@ describe("tool.execute.after — Phase 2 compare + encode", () => {
       output: { args?: Record<string, unknown>; output?: unknown },
     ) => void;
 
-    // No-match → uncertain default (willSucceed: true, confidence: 0.5).
     before({ tool: "bash", args: { command: "echo success" } }, {});
-    // Success outcome → surprise = |1 - 0.5| = 0.5 → med → encode.
-    // For a true low-surprise case, we need surprise < 0.2. That requires
-    // a matched rule at high confidence predicting failure, and an actual failure.
-    // Without a cache, the uncertain default always gives surprise 0.5.
-    // So test the "no encode when predictionError off" path instead:
+    // Expected success, observed success → surprise = 0.15 → below 0.2.
     after({ tool: "bash", args: { command: "echo success" } }, { output: "success" });
     await new Promise((r) => setTimeout(r, 300));
-    // 0.5 surprise → encode happens. This test verifies the encode path works;
-    // the low-surprise-no-encode path is covered by the unit tests (shouldEncode < 0.2).
+    expect(await getMemories(dbPath, deriveProjectId(ctx.directory))).toHaveLength(0);
   });
 
   it("prediction fires even when autoCapture is false (C2 dual gate)", async () => {
@@ -301,7 +298,7 @@ describe("tool.execute.after — Phase 2 compare + encode", () => {
     before({ tool: "bash", args: { command: "failing-cmd" } }, {});
     after({ tool: "bash", args: { command: "failing-cmd" } }, { output: "error: not found" });
 
-    // Prediction-error encode should fire (surprise 0.5 → med → encode).
+    // Prediction-error encode should fire (surprise 0.85 → encode).
     await waitForCount(
       dbPath,
       deriveProjectId(ctx.directory),
@@ -369,11 +366,13 @@ describe("interleaved same-tool calls (C4)", () => {
 
     await new Promise((r) => setTimeout(r, 500));
 
-    // Both predictions consumed → 2 prediction-error encodes (each surprise 0.5).
+    // Only B failed, so only B is encoded, and it was judged against its own
+    // prediction.
     const encoded = await getMemories(dbPath, deriveProjectId(ctx.directory), (m) =>
       m.tags?.includes("prediction-error") ?? false,
     );
-    expect(encoded).toHaveLength(2);
+    expect(encoded).toHaveLength(1);
+    expect(encoded[0].metadata.command).toBe("rm -rf /tmp");
   });
 });
 

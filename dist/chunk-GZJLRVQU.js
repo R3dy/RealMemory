@@ -40,7 +40,7 @@ function classifyIntent(userText, _assistantText, recentUserTexts, lastToolCaptu
   return "generic";
 }
 function isHighSignal(intent) {
-  return intent === "correction" || intent === "repetition" || intent === "preference" || intent === "tool_outcome";
+  return intent === "correction" || intent === "repetition" || intent === "preference";
 }
 function dynamicLimit(intent) {
   switch (intent) {
@@ -56,7 +56,7 @@ function dynamicLimit(intent) {
       return 3;
   }
 }
-function buildContent(intent, userText, lastToolCapture) {
+function buildContent(intent, userText) {
   switch (intent) {
     case "correction":
       return "User corrected the agent: " + userText.slice(0, 200);
@@ -64,9 +64,6 @@ function buildContent(intent, userText, lastToolCapture) {
       return "Repeated request: " + userText.slice(0, 200);
     case "preference":
       return "User preference: " + userText.slice(0, 200);
-    case "tool_outcome":
-      if (!lastToolCapture) return "Tool outcome: (no capture)";
-      return "Tool outcome (" + lastToolCapture.tool + "): " + (lastToolCapture.isError ? "error" : "success") + " \u2014 " + (lastToolCapture.command || lastToolCapture.filePath || "").slice(0, 120);
     default:
       return "";
   }
@@ -74,7 +71,6 @@ function buildContent(intent, userText, lastToolCapture) {
 function intentToType(intent) {
   switch (intent) {
     case "correction":
-    case "tool_outcome":
       return "lesson_learned";
     case "repetition":
       return "task_pattern";
@@ -88,17 +84,21 @@ async function evaluateDelta(store, state, userText, assistantText) {
   if (userText === null || userText === "") return;
   if (state.lastUserIntent === null) return;
   const intent = state.lastUserIntent;
+  if (state.lastInjectedMemoryIds && state.lastInjectedMemoryIds.length > 0) {
+    await store.recordMetric(assistantText ? "recall_hit" : "recall_miss", 1);
+  }
   if (!isHighSignal(intent)) {
     await store.recordMetric("preference_compliance", 1);
     return;
   }
-  const content = buildContent(intent, userText, state.lastToolCapture);
+  const content = buildContent(intent, userText);
   const type = intentToType(intent);
   const stored = await store.store({
     content,
     type,
     scope: "project",
-    confidence: intent === "correction" || intent === "preference" ? 0.6 : 0.5,
+    // A correction is maximal prediction error (synthetic-brain §4.5): 0.4 + 0.4 * 1.0.
+    confidence: intent === "correction" ? 0.8 : intent === "preference" ? 0.6 : 0.5,
     tags: [intent, "auto-brain-loop"],
     concise: true,
     metadata: { intent, source: "evaluateDelta" }
@@ -114,13 +114,6 @@ async function evaluateDelta(store, state, userText, assistantText) {
   }
   if (intent === "correction") {
     await store.recordMetric("correction_stored", 1);
-  }
-  if (state.lastInjectedMemoryIds && state.lastInjectedMemoryIds.length > 0) {
-    if (assistantText && assistantText.length > 0) {
-      await store.recordMetric("recall_hit", 1);
-    } else {
-      await store.recordMetric("recall_miss", 1);
-    }
   }
 }
 

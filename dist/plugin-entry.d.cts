@@ -26,8 +26,8 @@ interface OpenCodePluginContext {
  * then returns the hook handlers:
  *   - `event` — auto-recall on `session.created` (staged for injection),
  *     auto-summarize on `session.idle`
- *   - `tool.execute.after` — auto-capture learnings (file reads on config/schema
- *     files become `codebase_fact`s; bash errors become `lesson_learned`s);
+ *   - `tool.execute.after` — learn from failures (a failed call becomes one
+ *     `lesson_learned`; the same call succeeding later weakens it);
  *     fire-and-forget so a slow write never blocks the tool loop
  *   - `chat.message` — auto-recall on user messages, formatted results staged
  *     for injection and deduplicated against memories already delivered this

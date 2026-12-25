@@ -1,6 +1,6 @@
 import { MemoryStoreConfig, Memory, RecallQuery, RecallResult } from './types.cjs';
 export { ForgetResult, ListQuery, ListResult, MemoryCategory, MemoryMetadata, MemoryScope, MemorySource, MemoryType, MemoryWithRelations, Relationship, RelationshipEdge, RelationshipInput, RelationshipType, SearchQuery, SearchResult, StoreInput, SummaryProviderConfig, UpdatePatch } from './types.cjs';
-import { M as MemoryStore } from './store-C7A06i_s.cjs';
+import { M as MemoryStore } from './store-DGKW551w.cjs';
 export { McpToolHandler, createMcpTools, startMcpServer } from './mcp-server.cjs';
 import '@modelcontextprotocol/sdk/types.js';
 
@@ -15,7 +15,7 @@ import '@modelcontextprotocol/sdk/types.js';
  * The drift-guard test (tests/version-single-source.test.ts) asserts this
  * value matches package.json.version and ui/package.json.version.
  */
-declare const VERSION = "0.20.2";
+declare const VERSION = "0.21.0";
 
 /** Thrown when a feature is referenced but not yet implemented. */
 declare class NotImplementedError extends Error {
@@ -219,7 +219,11 @@ interface BrainLoopState {
  * - generic: none of the above.
  */
 declare function classifyIntent(userText: string, _assistantText: string, recentUserTexts: string[], lastToolCapture: ToolCapture | null): Intent;
-/** Whether an intent warrants storing a delta memory. */
+/**
+ * Whether an intent warrants storing a delta memory. `tool_outcome` does not:
+ * "a tool ran" is not worth remembering, and the plugin already keeps one
+ * lesson per failed call.
+ */
 declare function isHighSignal(intent: Intent): boolean;
 /** Dynamic recall limit based on intent. Higher for correction/preference. */
 declare function dynamicLimit(intent: Intent): number;

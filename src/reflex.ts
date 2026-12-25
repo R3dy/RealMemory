@@ -14,6 +14,7 @@
 
 import type { Memory, SearchQuery, SearchResult } from "./types";
 import type { MemoryStore } from "./store";
+import { classifyNoise, isObservedFailure } from "./noise";
 import { getAffectBias, type AffectState } from "./affect";
 
 // ---------------------------------------------------------------------------
@@ -88,8 +89,12 @@ export const AROUSAL_WINDOW = 5;
 /** Maximum preferences entries. */
 export const PREFERENCES_CAP = 10;
 
-/** Search limit when building the cache. */
+/** Search page size when building the cache. */
 const SEARCH_LIMIT = 200;
+
+/** Pages to read before giving up. Databases from before v0.21 can hold hundreds
+ *  of high-weight noise rows that would otherwise hide every real lesson. */
+const MAX_SEARCH_PAGES = 10;
 
 /** Maximum note length (chars). */
 const NOTE_MAX_LENGTH = 120;
@@ -122,13 +127,21 @@ export function emptyReflexCache(): ReflexCache {
  *
  * Only `lesson_learned` memories become rules. `user_preference` memories go
  * into the `preferences` array (handled by buildReflexCache, not here).
+ * "It worked" rows from older versions never do: a rule predicts failure.
+ *
+ * A lesson the agent or user wrote matches any call containing its command. A
+ * lesson the plugin recorded by watching a call fail only says that *that exact
+ * call* failed, so it matches only that call. Otherwise one failed `ls` would
+ * warn on every command with "ls" in it.
  */
 export function compileRule(memory: Memory): ReflexRule | null {
   if (memory.type !== "lesson_learned") return null;
+  if (classifyNoise(memory) !== null) return null;
 
   const metadata = (memory.metadata ?? {}) as Record<string, unknown>;
   const command = typeof metadata.command === "string" ? metadata.command : null;
   const filePath = typeof metadata.filePath === "string" ? metadata.filePath : null;
+  const observed = isObservedFailure(memory);
 
   // Extract a matcher from the memory's metadata.
   let matcher: RegExp | ((call: ToolCall) => boolean) | null = null;
@@ -142,17 +155,20 @@ export function compileRule(memory: Memory): ReflexRule | null {
       if (call.tool !== "bash") return false;
       const callCommand = (call.args as { command?: unknown })?.command;
       if (typeof callCommand !== "string") return false;
-      return callCommand.includes(cmdSubstring);
+      return observed ? callCommand.trim() === command.trim() : callCommand.includes(cmdSubstring);
     };
   } else if (filePath) {
-    toolName = "read";
-    // Read tool: match when the call's filePath includes the stored path substring.
+    // File tools: match when the call's filePath includes the stored path
+    // substring. An observed failure belongs to the tool that failed: a failed
+    // edit says nothing about reading the same file.
+    const fileTool = observed && typeof metadata.tool === "string" ? metadata.tool : "read";
+    toolName = fileTool;
     const pathSubstring = filePath.slice(0, 200);
     matcher = (call: ToolCall): boolean => {
-      if (call.tool !== "read") return false;
+      if (call.tool !== fileTool) return false;
       const callFilePath = (call.args as { filePath?: unknown })?.filePath;
       if (typeof callFilePath !== "string") return false;
-      return callFilePath.includes(pathSubstring);
+      return observed ? callFilePath === filePath : callFilePath.includes(pathSubstring);
     };
   }
 
@@ -219,14 +235,21 @@ export async function buildReflexCache(
     limit: SEARCH_LIMIT,
   };
 
-  const results: SearchResult = await store.search(query);
+  const allMemories: Memory[] = [];
+  let usable = 0;
+  for (let page = 0; page < MAX_SEARCH_PAGES && usable < SEARCH_LIMIT; page++) {
+    const { memories } = await store.search({ ...query, offset: page * SEARCH_LIMIT });
+    const real = memories.filter((m) => classifyNoise(m) === null);
+    allMemories.push(...real);
+    usable += real.length;
+    if (memories.length < SEARCH_LIMIT) break;
+  }
 
   // Synthetic-self Phase 11: recall bias. For each domain with negative
   // valence, lower the effective weight floor (getAffectBias is negative for
   // negative valence) so caution rules in that domain surface earlier. Bounded
   // — one extra search per negative-valence domain (typically 0-2). Optional
   // `affect` param: absent → no-op (backward compat). See §4 Phase 11.
-  const allMemories: Memory[] = [...results.memories];
   const seenIds = new Set(allMemories.map((m) => m.id));
   if (affect) {
     for (const [domain, af] of Object.entries(affect)) {
@@ -302,6 +325,20 @@ export function matchCall(cache: ReflexCache | null, call: ToolCall): ReflexRule
   }
 
   return null;
+}
+
+/**
+ * Bring the cache in line with a lesson whose weight just changed: replace its
+ * rule, add one, or drop it once the weight is below the floor. This is how a
+ * command that starts working again stops being warned about mid-session.
+ *
+ * Deliberative path only, like {@link addRule}.
+ */
+export function refreshRule(cache: ReflexCache, memory: Memory): void {
+  cache.rules = cache.rules.filter((r) => r.memoryId !== memory.id);
+  if (memory.weight < REFLEX_WEIGHT_FLOOR) return;
+  const rule = compileRule(memory);
+  if (rule) addRule(cache, rule);
 }
 
 /**

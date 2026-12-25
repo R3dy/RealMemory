@@ -38,11 +38,21 @@ describe("predictOutcome", () => {
     expect(pred.sourceMemoryId).toBe("mem-123");
   });
 
-  it("returns the uncertain default for no match (null rule)", () => {
+  it("expects success at the default rate for no match (null rule)", () => {
     const pred = predictOutcome(null);
     expect(pred.willSucceed).toBe(true);
-    expect(pred.confidence).toBe(0.5);
+    expect(pred.confidence).toBe(0.85);
     expect(pred.sourceMemoryId).toBeNull();
+    // The point of the default: an ordinary success is not worth a memory.
+    expect(shouldEncode(computeSurprise(pred, { success: true }))).toBe(false);
+    expect(shouldEncode(computeSurprise(pred, { success: false }))).toBe(true);
+  });
+
+  it("follows the learned rate, predicting failure for something that mostly fails", () => {
+    expect(predictOutcome(null, 0.95)).toEqual({ willSucceed: true, confidence: 0.95, sourceMemoryId: null });
+    const flaky = predictOutcome(null, 0.2);
+    expect(flaky.willSucceed).toBe(false);
+    expect(flaky.confidence).toBeCloseTo(0.8);
   });
 
   it("is a pure function — no side effects, <5ms", () => {
@@ -204,21 +214,18 @@ describe("describe", () => {
     const s = describeCall(
       { tool: "bash", args: { command: "rm -rf /tmp" } },
       { success: false },
+      { willSucceed: true, confidence: 0.85, sourceMemoryId: null },
     );
-    expect(s).toContain("bash");
-    expect(s).toContain("failure");
-    expect(s).toContain("error");
-    expect(s).toContain("rm -rf /tmp");
+    expect(s).toBe("Prediction error (bash): expected success, observed error — rm -rf /tmp");
   });
 
   it("includes filePath when no command", () => {
     const s = describeCall(
       { tool: "read", args: { filePath: "/etc/config" } },
       { success: true },
+      { willSucceed: false, confidence: 0.8, sourceMemoryId: "m1" },
     );
-    expect(s).toContain("read");
-    expect(s).toContain("success");
-    expect(s).toContain("/etc/config");
+    expect(s).toBe("Prediction error (read): expected failure, observed success — /etc/config");
   });
 
   it("truncates long commands to 200 chars", () => {
@@ -226,6 +233,7 @@ describe("describe", () => {
     const s = describeCall(
       { tool: "bash", args: { command: longCmd } },
       { success: false },
+      { willSucceed: true, confidence: 0.85, sourceMemoryId: null },
     );
     // The command portion should be truncated (the total string includes
     // the prefix, so check the command substring is <= 200 chars).

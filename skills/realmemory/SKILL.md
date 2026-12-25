@@ -26,9 +26,11 @@ Call `store_memory` when you notice any of these — the durable, non-obvious st
 1. **A user correction or preference stated in conversation** — "actually, use tabs", "always run the formatter before committing", "I prefer X over Y".
 2. **A non-obvious codebase fact you had to work to discover** — something that took a grep, a stack trace, or a doc dive to find. Not the obvious structure; the hard-won detail.
 3. **A decision plus its rationale** — "we chose SQLite over Postgres because this is a single-user local tool" (store the *why*, not just the what).
-4. **An approach that worked well** — a command sequence, a debugging path, a pattern that solved a problem. Not just failures.
+4. **An approach that worked well** — a command sequence, a debugging path, a pattern that solved a problem. Not just failures, but not routine success either: a passing test run or a clean build is not a memory.
 
-Leave trivial or already-obvious facts alone — every stored memory costs future context when recalled. When in doubt, error toward capturing the ones on this list.
+Before storing, ask: **would knowing this change what a future session does?** If not, don't store it. Every memory costs context when it is recalled, and a store full of routine facts buries the ones that matter. When in doubt, leave it out. The exception is something the user told you directly: always keep that.
+
+Failed commands are already recorded by the plugin. Store one yourself only to add what the error text doesn't say: the cause, or the fix.
 
 ## Prefer reinforce over re-storing (no duplicates)
 

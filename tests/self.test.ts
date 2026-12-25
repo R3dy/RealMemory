@@ -31,10 +31,8 @@ describe("self (synthetic-self Phase 9)", () => {
       sessionId: "sess-1",
       lastUserText: "no, use pnpm not npm",
       lastUserIntent: "correction",
-      lastToolCapture: { tool: "bash", isError: false, command: "pnpm test" },
       lastPredictionOutcome: null,
       lastBlock: null,
-      reflexCache: { rules: new Array(5), arousal: 0.3 },
       injectedMemoryIds: new Set(),
       lastInjectedMemoryIds: null,
       config: { brain: { selfModel: true } },
@@ -100,30 +98,10 @@ describe("self (synthetic-self Phase 9)", () => {
       expect(surpriseRow).toBeDefined();
     });
 
-    it("writes a tool-mix episode when lastToolCapture is set", async () => {
-      const count = await recordSelfEpisode(store, baseState);
-      expect(count).toBeGreaterThan(0);
-      const results = await store.search({
-        types: ["self_model" as MemoryType],
-        scope: "all",
-      });
-      const toolRow = results.memories.find((m) =>
-        m.content.includes("I used bash"),
-      );
-      expect(toolRow).toBeDefined();
-    });
-
-    it("writes a reflex-state episode when reflexCache has rules", async () => {
-      const count = await recordSelfEpisode(store, baseState);
-      expect(count).toBeGreaterThan(0);
-      const results = await store.search({
-        types: ["self_model" as MemoryType],
-        scope: "all",
-      });
-      const reflexRow = results.memories.find((m) =>
-        m.content.includes("reflex rules cached"),
-      );
-      expect(reflexRow).toBeDefined();
+    it("writes nothing for a turn without an override, surprise or correction", async () => {
+      const ordinary = { ...baseState, lastUserIntent: "generic" as const };
+      expect(await recordSelfEpisode(store, ordinary)).toBe(0);
+      expect(await store.count()).toBe(0);
     });
 
     it("does not write a surprise episode when surprise < 0.5", async () => {

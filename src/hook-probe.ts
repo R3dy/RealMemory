@@ -659,6 +659,8 @@ export async function printDoctorTable(
       stdout.write(" — no recall data yet (run a session with injected memories)");
     } else if (recallHitRate === 0 && missCount > 0) {
       stdout.write(" — WARNING: recall_miss > 0 but recall_hit = 0 (dead-metric signature?)");
+    } else {
+      stdout.write(" — replies that followed a recall, not proof the memories were used");
     }
     stdout.write("\n");
     stdout.write("dropped/flush-lag:      plugin-process-only (see /brain LIVE badge)\n");

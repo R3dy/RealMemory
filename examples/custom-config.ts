@@ -37,7 +37,7 @@ async function main(): Promise<void> {
     // Surface up to 5 related memories per result (default 3).
     maxRelatedPerMemory: 5,
 
-    // Auto-capture from tool runs (the plugin sets this; the library leaves
+    // Keep a lesson when a command fails (the plugin reads this; the library leaves
     // it on by default for consistency).
     autoCapture: true,
   });

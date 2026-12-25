@@ -35,8 +35,7 @@ import {
   buildReflexCache,
   matchCall,
   emptyReflexCache,
-  addRule,
-  compileRule,
+  refreshRule,
   decideAction,
   decrementRuleConfidence,
   matchTool,
@@ -64,6 +63,14 @@ import {
   type Prediction,
   type Outcome,
 } from "./predict";
+import {
+  emptyOutcomeStats,
+  hasFailedBefore,
+  recordOutcome,
+  successRate,
+  syncOutcomeStats,
+  type OutcomeStats,
+} from "./outcomes";
 import {
   buildSummarizationPrompt,
   callSummaryProvider,
@@ -122,6 +129,10 @@ interface PluginState {
    *  Set in tool.execute.before (reflex path), consumed+deleted in tool.execute.after
    *  (deliberative path). Swept on session.idle to prevent leaks. */
   pendingPredictions: Map<string, Prediction>;
+  /** Synthetic-purpose Phase 15: learned success rates, read by the reflex path. */
+  outcomeStats: OutcomeStats;
+  /** Messages already sent to the summarizer, by session ID. Saved in `meta`. */
+  summarizedUpTo: Map<string, number>;
   /** Monotonic counter for synthesizing call IDs (OpenCode provides none). */
   predictionCounter: number;
   /** Outcome of the most-recently-consumed prediction (same pattern as
@@ -225,10 +236,9 @@ export function formatRecallResults(results: RecallResult[]): string {
 }
 
 /**
-/**
- * Extract the user's typed text from a `chat.message` hook's `output.parts`
- * array. Text parts carry `type: "text"` and a `text` field; synthetic and
- * ignored parts are skipped so only the user's own input drives recall.
+ * Extract the typed text from an OpenCode message's `parts` array. Text parts
+ * carry `type: "text"` and a `text` field; synthetic and ignored parts are
+ * skipped so only the user's own input drives recall.
  */
 export function extractUserText(parts: unknown[]): string {
   if (!Array.isArray(parts)) return "";
@@ -251,70 +261,100 @@ export function extractUserText(parts: unknown[]): string {
     .trim();
 }
 
-/**
- * Extract a plain-text representation from a message's `content` field. The
- * OpenCode SDK message content may be a plain string or an array of typed
- * parts (e.g. `{ type: "text", text: "..." }`); this defensively handles both
- * and returns "" when nothing usable is found.
- */
-function extractMessageText(content: unknown): string {
-  if (typeof content === "string") return content.trim();
-  if (Array.isArray(content)) {
-    return content
-      .map((part) => {
-        if (typeof part === "string") return part;
-        if (part && typeof part === "object") {
-          const p = part as { text?: unknown };
-          if (typeof p.text === "string") return p.text;
-        }
-        return "";
-      })
-      .join("\n")
-      .trim();
-  }
-  return "";
+/** One message of a session, reduced to the text a person or the model wrote. */
+interface SessionMessage {
+  role: string;
+  text: string;
 }
 
 /**
- * Fetch a finished session's transcript through the OpenCode client, joined as
- * `"role: content"` lines. The client is loosely typed here, so any mismatch
- * (missing `messages` method, unexpected payload shape, or an error from the
- * client itself) results in `null` — the caller treats that as "skip".
+ * Fetch a session's messages through the OpenCode client, keeping those with
+ * text. Tool calls and synthetic parts are dropped.
  *
- * Returns `null` when the client is unavailable or the transcript is too thin
- * to summarize (< 3 messages or < 100 characters).
+ * The client returns `{ data: [{ info: { role }, parts }] }`. Returns `null`
+ * when the client has no such method, the call fails, or the payload has
+ * another shape — the caller treats that as "skip".
  */
-async function fetchSessionTranscript(
+async function fetchSessionMessages(
   ctx: OpenCodePluginContext,
   sessionID: string,
-): Promise<string | null> {
+): Promise<SessionMessage[] | null> {
   const client = ctx.client as {
-    messages?: (args: { params: { id: string } }) => Promise<unknown[]>;
+    session?: {
+      messages?: (args: { path: { id: string } }) => Promise<{ data?: unknown } | undefined>;
+    };
   };
-  if (typeof client?.messages !== "function") return null;
+  if (typeof client?.session?.messages !== "function") return null;
 
-  let messages: unknown[];
+  let data: unknown;
   try {
-    messages = await client.messages({ params: { id: sessionID } });
+    // Called as a method: the SDK reads its HTTP client from `this`.
+    data = (await client.session.messages({ path: { id: sessionID } }))?.data;
   } catch {
     return null;
   }
-  if (!Array.isArray(messages)) return null;
+  if (!Array.isArray(data)) return null;
 
-  const lines: string[] = [];
-  for (const msg of messages) {
-    if (!msg || typeof msg !== "object") continue;
-    const m = msg as { role?: string; content?: unknown };
-    const role = typeof m.role === "string" ? m.role : "unknown";
-    const text = extractMessageText(m.content);
-    if (text) lines.push(`${role}: ${text}`);
+  const messages: SessionMessage[] = [];
+  for (const item of data as Array<{ info?: { role?: unknown }; parts?: unknown } | null>) {
+    const text = extractUserText(Array.isArray(item?.parts) ? item.parts : []);
+    if (!text) continue;
+    const role = item?.info?.role;
+    messages.push({ role: typeof role === "string" ? role : "unknown", text });
   }
-
-  if (lines.length < 3) return null;
-  const transcript = lines.join("\n");
-  if (transcript.length < 100) return null;
-  return transcript;
+  return messages;
 }
+
+/** Join messages as `"role: text"` lines. */
+function formatTranscript(messages: SessionMessage[]): string {
+  return messages.map((m) => `${m.role}: ${m.text}`).join("\n");
+}
+
+/** Whether a transcript is worth an LLM call (>= 3 messages, >= 100 characters). */
+function isSubstantive(messages: SessionMessage[]): boolean {
+  return messages.length >= 3 && formatTranscript(messages).length >= 100;
+}
+
+/**
+ * `session.idle` fires after every turn, not once at the end. After the first
+ * summary, wait for this many new messages before paying for another.
+ */
+const RESUMMARIZE_AFTER_MESSAGES = 10;
+
+/** Meta key and size cap for {@link loadSummarizedUpTo}. */
+const SUMMARIZED_META_KEY = "summarized:v1";
+const MAX_SUMMARIZED_SESSIONS = 200;
+
+async function readSummarized(store: MemoryStore): Promise<Map<string, number>> {
+  try {
+    const raw = await store.getMeta(SUMMARIZED_META_KEY);
+    const entries = Object.entries(JSON.parse(raw ?? "{}") as Record<string, unknown>);
+    return new Map(entries.filter((e): e is [string, number] => typeof e[1] === "number"));
+  } catch {
+    return new Map();
+  }
+}
+
+/** How many of a session's messages earlier processes already summarized. */
+async function loadSummarizedUpTo(store: MemoryStore, sessionID: string): Promise<number> {
+  return (await readSummarized(store)).get(sessionID) ?? 0;
+}
+
+/** Remember it across restarts, so resuming a session doesn't start over. */
+async function saveSummarizedUpTo(store: MemoryStore, sessionID: string, count: number): Promise<void> {
+  const all = await readSummarized(store);
+  all.delete(sessionID); // re-insert last: insertion order doubles as recency
+  all.set(sessionID, count);
+  const recent = [...all].slice(-MAX_SUMMARIZED_SESSIONS);
+  await store.setMeta(SUMMARIZED_META_KEY, JSON.stringify(Object.fromEntries(recent)));
+}
+
+/**
+ * How much confidence a failure lesson keeps when the same call then succeeds.
+ * A once-seen failure drops below the reflex floor after one success; a
+ * repeatedly confirmed one takes two.
+ */
+const EXTINCTION_FACTOR = 0.6;
 
 /**
  * OpenCode plugin entry point. Initializes a MemoryStore on first use (with
@@ -322,8 +362,8 @@ async function fetchSessionTranscript(
  * then returns the hook handlers:
  *   - `event` — auto-recall on `session.created` (staged for injection),
  *     auto-summarize on `session.idle`
- *   - `tool.execute.after` — auto-capture learnings (file reads on config/schema
- *     files become `codebase_fact`s; bash errors become `lesson_learned`s);
+ *   - `tool.execute.after` — learn from failures (a failed call becomes one
+ *     `lesson_learned`; the same call succeeding later weakens it);
  *     fire-and-forget so a slow write never blocks the tool loop
  *   - `chat.message` — auto-recall on user messages, formatted results staged
  *     for injection and deduplicated against memories already delivered this
@@ -360,6 +400,8 @@ export default async function realmemoryPlugin(
     reflexCache: emptyReflexCache(),
     pendingWarnNote: null,
     pendingPredictions: new Map(),
+    outcomeStats: emptyOutcomeStats(),
+    summarizedUpTo: new Map(),
     predictionCounter: 0,
     lastPredictionOutcome: null,
     lastBlock: null,
@@ -383,6 +425,8 @@ export default async function realmemoryPlugin(
       state.initPromise = (async () => {
         const store = new MemoryStore(state.config as MemoryStoreConfig);
         await store.init();
+        // Load learned success rates before anything is judged against them.
+        await syncOutcomeStats(store, state.outcomeStats, state.config?.projectId).catch(() => {});
         state.store = store;
         state.initialized = true;
         return store;
@@ -446,7 +490,11 @@ export default async function realmemoryPlugin(
     }) => {
       if (event.type === "session.created") {
         // Phase 0 probe: reset probe state + capture sessionId BEFORE any config gate.
-        const sid = (event as { properties?: { sessionID?: string } })?.properties?.sessionID;
+        // Newer hosts send `properties.sessionID`; the published event type only
+        // promises `properties.info.id`.
+        const created = (event as { properties?: { sessionID?: string; info?: { id?: string } } })
+          ?.properties;
+        const sid = created?.sessionID ?? created?.info?.id;
         if (sid) {
           resetProbeForSession(state.probe, sid);
           state.sessionId = sid;
@@ -466,6 +514,7 @@ export default async function realmemoryPlugin(
             threshold:
               (state.config as { recallThreshold?: number }).recallThreshold || 0.3,
             traverse: true,
+            passive: true,
           });
           // Mark these as delivered so we don't re-inject them later, and
           // stage them in the working-memory taskFrame slot.
@@ -651,7 +700,14 @@ export default async function realmemoryPlugin(
                 await checkSentinelLanded(
                   store,
                   state.probe,
-                  () => fetchSessionTranscript(ctx, idleSid),
+                  async () => {
+                    const messages = await fetchSessionMessages(ctx, idleSid);
+                    // One line per message: the check looks for lines starting
+                    // with "system:", which user text can contain.
+                    return messages && messages
+                      .map((m) => `${m.role}: ${m.text.replace(/\n/g, " ")}`)
+                      .join("\n");
+                  },
                 );
               } catch {
                 // Fire-safe.
@@ -659,6 +715,11 @@ export default async function realmemoryPlugin(
             })().catch(() => {});
           }
         }
+
+        // Persist learned success rates (detached).
+        void getStore()
+          .then((store) => syncOutcomeStats(store, state.outcomeStats, state.config?.projectId))
+          .catch(() => {});
 
         // C1 fix (PRIMARY trigger): per-turn delta evaluation on session.idle.
         // Runs BEFORE the LLM summarization. Detached (INV-017).
@@ -669,30 +730,12 @@ export default async function realmemoryPlugin(
           } else {
             void (async () => {
               const store = await getStore();
-              // Synthetic-self Phase 8 (Story A51.2): fix dead recall_hit_rate.
-              // Previously passed assistantText="" making recall_hit unreachable
-              // (brain-loop.ts always recorded recall_miss). Now fetch the real
-              // last assistant text from the session transcript so the overlap
-              // test in evaluateDelta can fire. fetchSessionTranscript already
-              // exists (line 264) and is already called at idle for the sentinel.
+              // The last assistant reply, for the recall_hit metric.
               let assistantText = "";
               const idleSid2 = (event as { properties?: { sessionID?: string } })?.properties?.sessionID;
               if (idleSid2) {
-                try {
-                  const transcript = await fetchSessionTranscript(ctx, idleSid2);
-                  if (transcript) {
-                    // Extract the last assistant line ("assistant: ...").
-                    const lines = transcript.split("\n");
-                    for (let i = lines.length - 1; i >= 0; i--) {
-                      if (lines[i]!.startsWith("assistant:")) {
-                        assistantText = lines[i]!.slice("assistant:".length).trim();
-                        break;
-                      }
-                    }
-                  }
-                } catch {
-                  // Transcript fetch failure is non-fatal — recall_hit degrades to recall_miss (correct behavior).
-                }
+                const messages = await fetchSessionMessages(ctx, idleSid2);
+                assistantText = messages?.filter((m) => m.role === "assistant").pop()?.text ?? "";
               }
               await evaluateDelta(
                 store,
@@ -701,8 +744,8 @@ export default async function realmemoryPlugin(
                 assistantText,
               );
               // C2 fix: clear lastToolCapture AFTER evaluateDelta completes.
-              // Capture for the self-episode + affect blocks (which run after
-              // the clear and need the tool capture for domain inference).
+              // Capture for the affect block (which runs after the clear and
+              // needs the tool capture for domain inference).
               const lastTcForPostDelta = state.lastToolCapture;
               state.lastToolCapture = null;
               // Synthetic-self Phase 8: flush the brain event ring (detached).
@@ -715,12 +758,8 @@ export default async function realmemoryPlugin(
                   sessionId: state.sessionId ?? undefined,
                   lastUserText: state.lastUserText,
                   lastUserIntent: state.lastUserIntent,
-                  lastToolCapture: lastTcForPostDelta,
                   lastPredictionOutcome: state.lastPredictionOutcome,
                   lastBlock: state.lastBlock,
-                  reflexCache: state.reflexCache
-                    ? { rules: state.reflexCache.rules, arousal: state.reflexCache.arousal }
-                    : null,
                   injectedMemoryIds: state.injectedMemoryIds,
                   lastInjectedMemoryIds: state.lastInjectedMemoryIds,
                   config: state.config as { brain?: { selfModel?: boolean } },
@@ -912,18 +951,34 @@ export default async function realmemoryPlugin(
             try {
               const store = await getStore();
               const provider = config.summaryProvider!;
-              const transcript = await fetchSessionTranscript(ctx, sessionID);
-              if (!transcript) {
+              const messages = (await fetchSessionMessages(ctx, sessionID)) ?? [];
+              const alreadyDone =
+                state.summarizedUpTo.get(sessionID) ?? (await loadSummarizedUpTo(store, sessionID));
+              const fresh = messages.slice(alreadyDone);
+              if (!isSubstantive(fresh)) {
                 await log(
                   "info",
                   "Session idle — summarization skipped (no substantive transcript)",
                 );
                 return;
               }
-              const response = await callSummaryProvider(
-                provider,
-                buildSummarizationPrompt(transcript),
-              );
+              if (alreadyDone > 0 && fresh.length < RESUMMARIZE_AFTER_MESSAGES) {
+                await log("debug", "Session idle — summarization skipped (too little is new)");
+                return;
+              }
+              // Claimed before the call so an overlapping idle can't repeat it.
+              state.summarizedUpTo.set(sessionID, messages.length);
+              let response: string;
+              try {
+                response = await callSummaryProvider(
+                  provider,
+                  buildSummarizationPrompt(formatTranscript(fresh)),
+                );
+              } catch (error) {
+                state.summarizedUpTo.set(sessionID, alreadyDone); // retry next time
+                throw error;
+              }
+              await saveSummarizedUpTo(store, sessionID, messages.length);
               const memories = parseSummarizationResponse(response);
               if (memories.length === 0) {
                 await log("info", "Session idle — LLM returned no parseable memories");
@@ -965,7 +1020,7 @@ export default async function realmemoryPlugin(
     // overwrites pendingInjection). The transform hook delivers both.
     //
     // Synthetic-brain Phase 2: predict + stash. Runs for BOTH match and
-    // no-match calls (the uncertain default is the issue's headline behavior).
+    // no-match calls (no match → the learned success rate, an in-RAM lookup).
     // Gated ONLY on brain.predictionError !== false, independent of the
     // reflex/inhibition gates — a user who turns off warn notes still gets
     // prediction-error learning.
@@ -998,6 +1053,7 @@ export default async function realmemoryPlugin(
       // Uses UNTRUNCATED argsKey (R1-C3) — hashArgs truncates at 200 chars.
       const currentArgs = input.args ?? output.args ?? {};
       const currentArgsKey = safeArgsKey(currentArgs);
+      const expectedRate = successRate(state.outcomeStats, { tool: input.tool, args: currentArgs });
 
       if (state.lastBlock && state.lastBlock.tool === input.tool && state.lastBlock.argsKey === currentArgsKey) {
         // Override: the model retried the blocked call (the "exception").
@@ -1034,7 +1090,7 @@ export default async function realmemoryPlugin(
           const rule = cache && cache.rules.length > 0
             ? matchCall(cache, { tool: input.tool, args: currentArgs })
             : null;
-          const prediction = predictOutcome(rule);
+          const prediction = predictOutcome(rule, expectedRate);
           const callId = `${input.tool}:${hashArgs(currentArgs)}:${state.predictionCounter++}`;
           state.pendingPredictions.set(callId, prediction);
           // Synthetic-self Phase 8: emit predict.made (observation-only).
@@ -1095,7 +1151,7 @@ export default async function realmemoryPlugin(
         // overridden; if so, the outcome is classified). This must happen
         // BEFORE the throw.
         if (brainConfig.brain?.predictionError !== false) {
-          const prediction = predictOutcome(rule);
+          const prediction = predictOutcome(rule, expectedRate);
           const callId = `${input.tool}:${hashArgs(currentArgs)}:${state.predictionCounter++}`;
           state.pendingPredictions.set(callId, prediction);
           emit(
@@ -1184,7 +1240,7 @@ export default async function realmemoryPlugin(
       // is about the call as proposed — for rewrite, the ORIGINAL args, not
       // the corrected ones).
       if (brainConfig.brain?.predictionError !== false) {
-        const prediction = predictOutcome(rule); // null-safe
+        const prediction = predictOutcome(rule, expectedRate); // null-safe
         const callId = `${input.tool}:${hashArgs(input.args ?? output.args)}:${state.predictionCounter++}`;
         state.pendingPredictions.set(callId, prediction);
         // Synthetic-self Phase 8: emit predict.made (normal path — observation-only).
@@ -1196,14 +1252,15 @@ export default async function realmemoryPlugin(
       }
     },
 
-    // On tool execution: auto-capture learnings (if enabled, default true) +
+    // On tool execution: learn from failures (auto-capture, default true) +
     // synthetic-brain Phase 2: prediction error (surprise-driven encoding).
+    // An ordinary success writes nothing.
     // Non-blocking: the handler resolves immediately and all store work (DB
     // init + write) runs on a detached promise, so a slow write never blocks
     // the tool loop. Errors are logged, never thrown out of the handler.
     "tool.execute.after": (
       input: { tool: string; args?: Record<string, unknown> },
-      output: { args?: Record<string, unknown>; output?: unknown },
+      output: { args?: Record<string, unknown>; output?: unknown; metadata?: unknown },
     ) => {
       // Phase 0 probe: record fire before any config gate.
       recordHookFired(getStore, state.probe, "tool.execute.after");
@@ -1228,92 +1285,43 @@ export default async function realmemoryPlugin(
           const store = await getStore();
           // Accept args from either position: the real OpenCode runtime passes
           // them on `input.args`; older callers/tests used `output.args`.
-          const args = input?.args ?? output?.args ?? {};
+          const args: Record<string, unknown> = input?.args ?? output?.args ?? {};
+          const command = typeof args.command === "string" ? args.command : null;
+          const filePath = typeof args.filePath === "string" ? args.filePath : null;
+          const call = { tool: input.tool, args };
+          const text = String(output?.output ?? "");
+          const exit = (output?.metadata as { exit?: unknown } | undefined)?.exit;
+          const actual = classifyOutcome(input.tool, output?.output, isErrorResult, {
+            exit: typeof exit === "number" ? exit : null,
+            command: command ?? undefined,
+          });
 
-          // ----- Legacy auto-capture (Phase 1 + Epic #3) -----
-          // Gated on autoCapture !== false (its original behavior). Coexists
-          // with the prediction-error block below — both may fire on the same
-          // call (coexistence is explicit in the issue; a future phase may
-          // retire the legacy paths once prediction error proves out).
-          if (captureConfig?.autoCapture !== false) {
-            // Read tool on config/schema/route files -> codebase_fact.
-            if (input.tool === "read") {
-              const filePath = (args as { filePath?: string })?.filePath || "";
-              if (isConfigOrSchemaFile(filePath)) {
-                const stored = await store.store({
-                  content: `Read ${filePath}`,
-                  type: "codebase_fact",
-                  scope: "project",
-                  confidence: 0.3,
-                  tags: ["auto-captured", "file-read"],
-                  metadata: { source: "tool.execute.after", tool: "read", filePath },
-                });
-                if ((state.config as { autoRelate?: boolean }).autoRelate !== false) {
-                  void store.maybeRelate(stored.id, stored.content, stored.type).catch(() => {});
-                }
-                // Synthetic-self Phase 8: emit encode.stored (observation-only).
-                emit(
-                  "encode.stored",
-                  { memoryId: stored.id, type: "codebase_fact", tool: "read", filePath },
-                  state.sessionId ?? undefined,
-                );
-                await log("debug", `Auto-captured codebase_fact for ${filePath}`);
-                // Brain-loop capture: remember the tool outcome this turn so
-                // classifyIntent can see it on the next user message.
-                state.lastToolCapture = {
-                  tool: input.tool,
-                  filePath,
-                  isError: isErrorResult(String(output?.output ?? "")),
-                  timestamp: Date.now(),
-                };
-              }
-            }
+          const autoCapture = captureConfig?.autoCapture !== false;
+          const predictionError = brainConfig.brain?.predictionError !== false;
+          const reflexEnabled =
+            (state.config as { brain?: { reflex?: boolean } }).brain?.reflex !== false;
 
-            // Bash tool on errors -> lesson_learned.
-            if (input.tool === "bash") {
-              const command = (args as { command?: string })?.command || "";
-              const result = String(output?.output ?? "");
-              if (isErrorResult(result)) {
-                const stored = await store.store({
-                  content: `Command failed: ${command.slice(0, 200)} → ${result.slice(0, 200)}`,
-                  type: "lesson_learned",
-                  scope: "project",
-                  confidence: 0.4,
-                  tags: ["auto-captured", "bash-error"],
-                  metadata: {
-                    source: "tool.execute.after",
-                    tool: "bash",
-                    command,
-                    severity: "medium",
-                  },
-                });
-                if ((state.config as { autoRelate?: boolean }).autoRelate !== false) {
-                  void store.maybeRelate(stored.id, stored.content, stored.type).catch(() => {});
-                }
-                // Synthetic-self Phase 8: emit encode.stored (bash error, observation-only).
-                emit(
-                  "encode.stored",
-                  { memoryId: stored.id, type: "lesson_learned", tool: "bash", command },
-                  state.sessionId ?? undefined,
-                );
-                await log("debug", "Auto-captured lesson_learned from bash error");
-                // Brain-loop capture: remember the tool outcome this turn so
-                // classifyIntent can see it on the next user message.
-                state.lastToolCapture = {
-                  tool: input.tool,
-                  command,
-                  isError: isErrorResult(result),
-                  timestamp: Date.now(),
-                };
-              }
-            }
-            // Write/Edit -> no capture (too noisy).
+          // Brain-loop capture: remember the tool outcome this turn so
+          // classifyIntent can see it on the next user message. In RAM only.
+          const isConfigRead =
+            input.tool === "read" && filePath !== null && isConfigOrSchemaFile(filePath);
+          if (autoCapture && (isConfigRead || (input.tool === "bash" && !actual.success))) {
+            state.lastToolCapture = {
+              tool: input.tool,
+              ...(command !== null ? { command } : {}),
+              ...(filePath !== null ? { filePath } : {}),
+              isError: !actual.success,
+              timestamp: Date.now(),
+            };
           }
 
-          // ----- Synthetic-brain Phase 2: prediction error -----
+          // ----- Synthetic-brain Phase 2: compare with the prediction -----
           // Deliberative path (detached — INV-017). Gated on
           // brain.predictionError !== false, independent of autoCapture.
-          if (brainConfig.brain?.predictionError !== false) {
+          let prediction: Prediction | null = null;
+          let surprise = 0;
+          const failedBefore = hasFailedBefore(state.outcomeStats, call);
+          if (predictionError) {
             // C4: match the EXACT call via the full tool:argsHash: prefix.
             // tool.execute.after receives the same args as tool.execute.before,
             // so a full-prefix match disambiguates interleaved same-tool calls.
@@ -1324,10 +1332,9 @@ export default async function realmemoryPlugin(
               input.args ?? output?.args,
             );
             if (callId) {
-              const prediction = state.pendingPredictions.get(callId)!;
+              prediction = state.pendingPredictions.get(callId)!;
               state.pendingPredictions.delete(callId);
-              const actual = classifyOutcome(input.tool, output?.output, isErrorResult);
-              const surprise = computeSurprise(prediction, actual);
+              surprise = computeSurprise(prediction, actual);
               const bin = surpriseBin(surprise);
               // Synthetic-self Phase 8: emit predict.resolved (observation-only).
               emit(
@@ -1340,86 +1347,126 @@ export default async function realmemoryPlugin(
                 1,
                 state.sessionId ?? undefined,
               );
+            }
+            recordOutcome(state.outcomeStats, call, actual.success);
+          }
 
-              let encodedMemoryId: string | null = null;
-              if (shouldEncode(surprise)) {
-                // Surprising: encode a new lesson_learned with salience
-                // proportional to surprise (§4.5).
-                const m = await store.store({
-                  content: describe({ tool: input.tool, args }, actual),
-                  type: "lesson_learned",
-                  scope: "project",
-                  confidence: 0.4 + 0.4 * surprise,
-                  tags: ["prediction-error"],
-                  metadata: {
-                    surprise,
-                    predicted: prediction,
-                    source: "prediction-error",
-                    tool: input.tool,
-                    command: (args as { command?: string })?.command ?? null,
-                    filePath: (args as { filePath?: string })?.filePath ?? null,
-                  },
-                });
-                encodedMemoryId = m.id;
-                if ((state.config as { autoRelate?: boolean }).autoRelate !== false) {
-                  void store.maybeRelate(m.id, m.content, m.type).catch(() => {});
-                }
-                // Synthetic-self Phase 8: emit encode.stored (prediction-error encode, observation-only).
-                emit(
-                  "encode.stored",
-                  { memoryId: m.id, type: "lesson_learned", tool: input.tool, surprise },
-                  state.sessionId ?? undefined,
-                );
-                // Strong surprise → immediate reflex on the next call.
-                if (surprise > 0.7 && state.reflexCache) {
-                  const newRule = compileRule(m);
-                  if (newRule) addRule(state.reflexCache, newRule);
-                }
-                await log("debug", `Prediction error: encoded lesson (surprise=${surprise.toFixed(2)}, bin=${bin})`);
-              } else if (prediction.sourceMemoryId) {
-                // Low surprise: cheaply reinforce the rule that produced the
-                // prediction (INV-018 — explicit reinforcement, no new row).
-                await store
-                  .update(prediction.sourceMemoryId, { reinforce: true })
-                  .catch(() => {});
-                // Synthetic-self Phase 8: emit encode.reinforced (observation-only).
+          const encode = prediction !== null && shouldEncode(surprise);
+          let encodedMemoryId: string | null = null;
+          let weakened = 0;
+
+          if (!actual.success) {
+            // ----- Failure: one lesson per call that failed -----
+            // Auto-capture keeps the error text of failed shell commands;
+            // prediction error covers every tool and sets the salience (§4.5).
+            const capture = autoCapture && input.tool === "bash";
+            if (capture || encode) {
+              const confidence = encode ? 0.4 + 0.4 * surprise : 0.4;
+              const [known] = await store.findFailureLessons({ tool: input.tool, command, filePath });
+              const lesson = known
+                ? await store.update(known.id, {
+                    reinforce: true,
+                    confidence: Math.max(known.confidence, confidence),
+                  })
+                : await store.store({
+                    content: capture
+                      ? `Command failed: ${(command ?? "").slice(0, 200)} → ${text.slice(0, 200)}`
+                      : describe(call, actual, prediction!),
+                    type: "lesson_learned",
+                    scope: "project",
+                    confidence,
+                    tags: [
+                      ...(capture ? ["auto-captured", "bash-error"] : []),
+                      ...(encode ? ["prediction-error"] : []),
+                    ],
+                    metadata: {
+                      source: encode ? "prediction-error" : "tool.execute.after",
+                      tool: input.tool,
+                      command,
+                      filePath,
+                      ...(capture ? { severity: "medium" } : {}),
+                      ...(encode ? { surprise, predicted: prediction } : {}),
+                    },
+                  });
+              if (encode) encodedMemoryId = lesson.id;
+              if (!known && (state.config as { autoRelate?: boolean }).autoRelate !== false) {
+                void store.maybeRelate(lesson.id, lesson.content, lesson.type).catch(() => {});
+              }
+              // Synthetic-self Phase 8: observation-only.
+              if (known) {
                 emit(
                   "encode.reinforced",
-                  { memoryId: prediction.sourceMemoryId, tool: input.tool },
+                  { memoryId: lesson.id, tool: input.tool },
+                  state.sessionId ?? undefined,
+                );
+              } else {
+                emit(
+                  "encode.stored",
+                  { memoryId: lesson.id, type: "lesson_learned", tool: input.tool, ...(command ? { command } : {}), surprise },
                   state.sessionId ?? undefined,
                 );
               }
+              // Strong surprise → immediate reflex on the next call. A rule
+              // already in the cache picks up its new weight.
+              const cached = state.reflexCache?.rules.some((r) => r.memoryId === lesson.id);
+              if (reflexEnabled && state.reflexCache && (surprise > 0.7 || cached)) {
+                refreshRule(state.reflexCache, lesson);
+              }
+              await log("debug", `Failure lesson ${known ? "reinforced" : "stored"} (surprise=${surprise.toFixed(2)})`);
+            }
+            if (prediction?.sourceMemoryId && !encode && prediction.sourceMemoryId !== encodedMemoryId) {
+              // Low surprise: cheaply reinforce the rule that produced the
+              // prediction (INV-018 — explicit reinforcement, no new row).
+              await store
+                .update(prediction.sourceMemoryId, { reinforce: true })
+                .catch(() => {});
+              // Synthetic-self Phase 8: emit encode.reinforced (observation-only).
+              emit(
+                "encode.reinforced",
+                { memoryId: prediction.sourceMemoryId, tool: input.tool },
+                state.sessionId ?? undefined,
+              );
+            }
+          } else if (prediction && (prediction.sourceMemoryId || failedBefore)) {
+            // ----- Success after failure: extinction -----
+            // The lesson said this exact call fails, and it just didn't. Lessons
+            // the agent or user wrote are left alone: `rm -rf` succeeding does
+            // not make it safe.
+            for (const lesson of await store.findFailureLessons({ tool: input.tool, command, filePath })) {
+              const weaker = await store.update(lesson.id, {
+                confidence: lesson.confidence * EXTINCTION_FACTOR,
+              });
+              if (state.reflexCache) refreshRule(state.reflexCache, weaker);
+              weakened++;
+            }
+            if (weakened > 0) {
+              await store.recordMetric("lesson_weakened", weakened, state.sessionId ?? undefined);
+            }
+          }
 
-              // C3: record the outcome for the next turn's correction path.
-              // Even when the after-hook already encoded (encodedMemoryId !=
-              // null), the correction path reinforces THAT row rather than
-              // storing a second one (double-encode avoidance).
-              state.lastPredictionOutcome = {
-                prediction,
-                actual,
-                surprise,
-                encodedMemoryId,
+          if (prediction) {
+            // C3: record the outcome for the next turn's correction path.
+            state.lastPredictionOutcome = { prediction, actual, surprise, encodedMemoryId };
+
+            // ----- Synthetic-brain Phase 3: stage freshLessons + openPredictions -----
+            // C4 fix: freshLessons is a separate sub-slot (assignment, NOT prepend).
+            // Same-turn overwrite is intended — two surprising outcomes in one turn
+            // leave only the last. The earlier ones are encoded by Phase 2 and surface
+            // via queriedLessons on later turns. Do NOT "fix" into an append.
+            if (encodedMemoryId) {
+              state.workingMemory.freshLessons = {
+                content: `- ${describe(call, actual, prediction)}`,
+                memoryIds: [encodedMemoryId],
               };
-
-              // ----- Synthetic-brain Phase 3: stage freshLessons + openPredictions -----
-              // C4 fix: freshLessons is a separate sub-slot (assignment, NOT prepend).
-              // Same-turn overwrite is intended — two surprising outcomes in one turn
-              // leave only the last. The earlier ones are encoded by Phase 2 and surface
-              // via queriedLessons on later turns. Do NOT "fix" into an append.
-              if (shouldEncode(surprise) && encodedMemoryId) {
-                state.workingMemory.freshLessons = {
-                  content: `- ${describe({ tool: input.tool, args }, actual)}`,
-                  memoryIds: [encodedMemoryId],
-                };
-              }
-              // C5 fix / 2-C1 fix: stage openPredictions for delivery on the NEXT
-              // transform (consume-and-clear at the transform, NOT at chat.message).
-              if (surprise >= 0.2) {
-                state.workingMemory.openPredictions = {
-                  content: `**Prediction error** (${input.tool}): expected ${actual.success ? "failure" : "success"}, observed ${actual.success ? "success" : "error"} (surprise=${surprise.toFixed(2)})`,
-                  memoryIds: encodedMemoryId ? [encodedMemoryId] : [],
-                };
-              }
+            }
+            // C5 fix / 2-C1 fix: stage openPredictions for delivery on the NEXT
+            // transform (consume-and-clear at the transform, NOT at chat.message).
+            // Only a wrong prediction is worth telling the agent about.
+            if (prediction.willSucceed !== actual.success && (encodedMemoryId || weakened > 0)) {
+              state.workingMemory.openPredictions = {
+                content: `**Prediction error** (${input.tool}): expected ${prediction.willSucceed ? "success" : "failure"}, observed ${actual.success ? "success" : "error"} (surprise=${surprise.toFixed(2)})`,
+                memoryIds: encodedMemoryId ? [encodedMemoryId] : [],
+              };
             }
           }
         } catch (error) {
@@ -1503,52 +1550,19 @@ export default async function realmemoryPlugin(
         void (async () => {
           try {
             const store = await getStore();
+            // The last call failed and was encoded: the correction raises that
+            // lesson to max salience. Either way the correction itself is stored
+            // once, by evaluateDelta on session.idle.
             if (outcome.encodedMemoryId) {
-              // C3 double-encode avoidance: the after-hook already encoded
-              // this event at surprise >= 0.2. The correction raises it to
-              // max salience — reinforce + upgrade that row rather than
-              // storing a second one (contents would differ only in the
-              // surprise field; INV-018 dedup would NOT merge them).
               await store
                 .update(outcome.encodedMemoryId, {
                   reinforce: true,
                   confidence: 0.8, // 0.4 + 0.4 * 1.0
                 })
                 .catch(() => {});
-              await store.recordMetric(
-                "prediction_error:high",
-                1,
-                state.sessionId ?? undefined,
-              );
-            } else {
-              // After-hook did not encode (surprise < 0.2, or low-surprise
-              // reinforce branch). Encode the max-salience lesson now.
-              const m = await store.store({
-                content: `User correction (max prediction error): ${content.slice(0, 200)}`,
-                type: "lesson_learned",
-                scope: "project",
-                confidence: 0.8, // 0.4 + 0.4 * 1.0
-                tags: ["prediction-error", "user-correction"],
-                metadata: {
-                  surprise: 1.0,
-                  predicted: outcome.prediction,
-                  actual: outcome.actual,
-                  source: "prediction-error",
-                  intent: "correction",
-                },
-              });
-              void store.maybeRelate(m.id, m.content, m.type).catch(() => {});
-              await store.recordMetric(
-                "prediction_error:high",
-                1,
-                state.sessionId ?? undefined,
-              );
-              if (state.reflexCache) {
-                const newRule = compileRule(m);
-                if (newRule) addRule(state.reflexCache, newRule);
-              }
             }
-            await log("debug", "Prediction error: user correction encoded at max salience");
+            await store.recordMetric("prediction_error:high", 1, state.sessionId ?? undefined);
+            await log("debug", "Prediction error: user correction recorded");
           } catch (error) {
             await log(
               "error",
@@ -1571,6 +1585,7 @@ export default async function realmemoryPlugin(
             limit: recallLimit,
             threshold: config.recallThreshold || 0.3,
             traverse: true,
+            passive: true,
           });
 
           // Deduplicate: skip memories already delivered this compaction window.

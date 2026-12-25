@@ -17,6 +17,7 @@
  * See `docs/architecture/synthetic-brain.md` §4.5 for the design.
  */
 
+import { DEFAULT_SUCCESS_RATE } from "./outcomes";
 import type { ReflexRule, ToolCall } from "./reflex";
 
 // ---------------------------------------------------------------------------
@@ -30,7 +31,7 @@ export interface Prediction {
   /** 0..1 — confidence in the prediction. */
   confidence: number;
   /** The memory that produced this prediction (the matched reflex rule's
-   *  source memory), or null for the uncertain default (no matching rule). */
+   *  source memory), or null when it came from the learned success rate. */
   sourceMemoryId: string | null;
 }
 
@@ -49,12 +50,17 @@ export interface Outcome {
  * Reflex path — pure function of `matchedRule` only. No DB, no I/O, no LLM.
  * A matching reflex rule (compiled from a `lesson_learned` memory) predicts
  * FAILURE — the rule exists because something went wrong before, so the prior
- * belief is that it will go wrong again. No match → the uncertain default
- * (the world mostly works): `{ willSucceed: true, confidence: 0.5 }`.
+ * belief is that it will go wrong again. No match → the learned success rate
+ * for this kind of call (`successRate` in outcomes.ts). A fixed 0.5 here made
+ * every ordinary success look surprising (synthetic-purpose Phase 15).
  *
  * @param matchedRule the rule returned by `matchCall` (Phase 1), or null.
+ * @param expectedRate probability (0..1) that this kind of call succeeds.
  */
-export function predictOutcome(matchedRule: ReflexRule | null): Prediction {
+export function predictOutcome(
+  matchedRule: ReflexRule | null,
+  expectedRate: number = DEFAULT_SUCCESS_RATE,
+): Prediction {
   if (matchedRule) {
     return {
       willSucceed: false,
@@ -62,9 +68,10 @@ export function predictOutcome(matchedRule: ReflexRule | null): Prediction {
       sourceMemoryId: matchedRule.memoryId,
     };
   }
+  const willSucceed = expectedRate >= 0.5;
   return {
-    willSucceed: true,
-    confidence: 0.5,
+    willSucceed,
+    confidence: willSucceed ? expectedRate : 1 - expectedRate,
     sourceMemoryId: null,
   };
 }
@@ -73,34 +80,62 @@ export function predictOutcome(matchedRule: ReflexRule | null): Prediction {
 // Deliberative-path: classify + compare + decide
 // ---------------------------------------------------------------------------
 
+/** Programs whose exit code 1 means "no match" or "differs", not "broken". */
+const EXIT_ONE_IS_AN_ANSWER = /^(?:e?grep|fgrep|rg|ag|diff|cmp|test|\[|\[\[|which|pgrep|git\s+(?:diff|grep))(?:\s|$)/;
+
+/** What the host reports about a finished shell command. */
+export interface ShellResult {
+  /** Process exit code, or null/undefined when the host does not report one. */
+  exit?: number | null;
+  command?: string;
+}
+
+/**
+ * Whether a non-zero exit is an answer rather than a failure: `grep` finding
+ * nothing, or exit 1 with no output at all (which leaves nothing to learn).
+ */
+function exitIsAnswer(exit: number, output: string, command: string): boolean {
+  if (exit !== 1) return false;
+  if (/^(?:\(no output\))?$/.test(output.trim())) return true;
+  // The exit code is the last command's: after the final &&, ||, ; or pipe.
+  const last = command.trim().split(/\s*(?:&&|\|\||;|\||\n)\s*/).pop() ?? "";
+  return EXIT_ONE_IS_AN_ANSWER.test(last);
+}
+
 /**
  * Classify the actual outcome of a tool call. Dumb — no LLM, no embedding.
  *
- * For `bash`: `success = !isErrorResult(String(output))` — reuses the single
- * existing error-detection heuristic (injected, not re-implemented).
- * For other tools: success unless the output is an Error or a string
- * containing `error:` (defensive — most tools return structured output that
- * doesn't surface errors as bare strings).
+ * For `bash`: the exit code decides when the host reports one. The text
+ * heuristic (`isErrorResult`, injected) is only the fallback, because it reads
+ * "906 passed, 0 failed" as a failure.
+ * For other tools: success unless the output is an Error or a string that
+ * *starts* with `error:`. Matching it anywhere flagged every read of a file
+ * containing that text, and OpenCode does not call the after-hook for a failed
+ * built-in tool anyway.
  *
  * @param tool the tool name (e.g. "bash", "read", "write").
  * @param output the raw tool output.
  * @param isErrorResult the existing error-detection heuristic from plugin.ts.
+ * @param shell exit code and command, for `bash`.
  */
 export function classifyOutcome(
   tool: string,
   output: unknown,
   isErrorResult: (s: string) => boolean,
+  shell: ShellResult = {},
 ): Outcome {
-  // bash: delegate to the existing heuristic.
   if (tool === "bash") {
-    return { success: !isErrorResult(String(output ?? "")) };
+    const text = String(output ?? "");
+    if (typeof shell.exit === "number") {
+      return { success: shell.exit === 0 || exitIsAnswer(shell.exit, text, shell.command ?? "") };
+    }
+    return { success: !isErrorResult(text) };
   }
   // Error instance → failure (defensive).
   if (output instanceof Error) {
     return { success: false };
   }
-  // String containing error markers → failure (defensive).
-  if (typeof output === "string" && /error:/i.test(output)) {
+  if (typeof output === "string" && /^\s*error:/i.test(output)) {
     return { success: false };
   }
   // Default: success.
@@ -128,6 +163,9 @@ export function computeSurprise(prediction: Prediction, actual: Outcome): number
  * Whether the surprise is high enough to encode a new lesson_learned row.
  * Pure threshold: surprise >= 0.2 → encode. Below 0.2 → cheaply reinforce the
  * source memory instead (no new row, INV-018).
+ *
+ * The caller only encodes *failures*: a surprising success weakens the lesson
+ * it disproves instead of becoming a lesson of its own.
  */
 export function shouldEncode(surprise: number): boolean {
   return surprise >= 0.2;
@@ -148,13 +186,15 @@ export function surpriseBin(surprise: number): "low" | "med" | "high" {
  * Build a human-readable content string for an encoded lesson. Dumb — no LLM.
  * Shape: `"Prediction error (<tool>): expected <success|failure>, observed
  * <success|error> — <command or filePath>"`. Command/path truncated to 200
- * chars (matching the existing bash-error capture style).
+ * chars (matching the existing bash-error capture style). "Expected" is what
+ * was actually predicted; it used to be derived from the outcome, so the text
+ * always claimed there was no surprise.
  */
-export function describe(call: ToolCall, actual: Outcome): string {
+export function describe(call: ToolCall, actual: Outcome, prediction: Prediction): string {
   const args = (call.args ?? {}) as { command?: string; filePath?: string };
   const detail = args.command ?? args.filePath ?? "";
   const detailTrunc = detail.slice(0, 200);
-  const expected = actual.success ? "success" : "failure";
+  const expected = prediction.willSucceed ? "success" : "failure";
   const observed = actual.success ? "success" : "error";
   const suffix = detailTrunc ? ` — ${detailTrunc}` : "";
   return `Prediction error (${call.tool}): expected ${expected}, observed ${observed}${suffix}`;

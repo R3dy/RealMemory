@@ -37,7 +37,6 @@ export interface SelfEpisodeState {
   sessionId?: string;
   lastUserText: string | null;
   lastUserIntent: string | null;
-  lastToolCapture: { tool: string; isError: boolean; command?: string; filePath?: string } | null;
   lastPredictionOutcome: {
     prediction: { willSucceed: boolean; confidence: number };
     actual: { success: boolean };
@@ -45,7 +44,6 @@ export interface SelfEpisodeState {
     encodedMemoryId: string | null;
   } | null;
   lastBlock: { tool: string; memoryId: string; confidence: number } | null;
-  reflexCache: { rules: unknown[]; arousal: number } | null;
   injectedMemoryIds: Set<string>;
   lastInjectedMemoryIds: string[] | null;
   config: {
@@ -140,53 +138,9 @@ export async function recordSelfEpisode(
     }
   }
 
-  // 4. Tool mix disposition: "I reach for [tool] frequently"
-  if (state.lastToolCapture) {
-    const tc = state.lastToolCapture;
-    const isError = tc.isError ? "with errors" : "successfully";
-    const content = `I used ${tc.tool} ${isError} this session${tc.command ? ` (${tc.command.slice(0, 60)})` : tc.filePath ? ` (${tc.filePath})` : ""}.`;
-    try {
-      await store.store({
-        content,
-        type: "self_model",
-        scope: "project",
-        confidence: 0.3,
-        tags: ["self-episode", "tool-mix"],
-        metadata: {
-          category: "disposition",
-          tool: tc.tool,
-          isError: tc.isError,
-          source: "recordSelfEpisode",
-        } as Record<string, unknown>,
-      });
-      written++;
-    } catch {
-      // Fire-safe.
-    }
-  }
-
-  // 5. Reflex cache size: "I have N rules cached"
-  if (state.reflexCache && state.reflexCache.rules.length > 0) {
-    const content = `I have ${state.reflexCache.rules.length} reflex rules cached (arousal ${state.reflexCache.arousal.toFixed(2)}).`;
-    try {
-      await store.store({
-        content,
-        type: "self_model",
-        scope: "project",
-        confidence: 0.3,
-        tags: ["self-episode", "reflex-state"],
-        metadata: {
-          category: "disposition",
-          ruleCount: state.reflexCache.rules.length,
-          arousal: state.reflexCache.arousal,
-          source: "recordSelfEpisode",
-        } as Record<string, unknown>,
-      });
-      written++;
-    } catch {
-      // Fire-safe.
-    }
-  }
+  // Tool usage and reflex-cache size are deliberately not recorded: "I used
+  // bash" and "I have 26 rules cached" describe a moment, not a disposition,
+  // and they crowded real rows out of the identity block.
 
   return written;
 }

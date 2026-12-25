@@ -1,6 +1,6 @@
 # Synthetic Purpose — memory weighted by what the agent is for
 
-**Status:** design blueprint (not yet implemented)
+**Status:** Phase 15 implemented in v0.21.0. Phases 16–21 are a design blueprint, not yet implemented
 **Builds on:** `synthetic-brain.md` (Phases 0–7, shipped) and `synthetic-self.md` (Phases 8–11
 shipped; 12–14 not built)
 **Code state analyzed:** `main` @ `c136c17` (v0.20.2)
@@ -26,8 +26,8 @@ it means for that purpose.
 - **Agents are first-class records.** A memory is a shared, neutral observation. Its weight is one
   agent's opinion of it, stored separately per agent.
 
-Phase 15 needs no LLM, no schema change and no purpose. It should ship first: it fixes measured
-defects that would poison everything built on top.
+Phase 15 needs no LLM, no schema change and no purpose. It shipped first (v0.21.0), because it fixes
+measured defects that would poison everything built on top.
 
 ---
 
@@ -49,9 +49,7 @@ Default configuration, local embeddings on. The workload is synthetic; method in
 
 The last row means three shipped features cannot work on a real host: auto-summarization,
 `recall_hit` (always a miss), and the hook probe's "landed" check. Outcome judging needs transcripts
-too, so this is a prerequisite. It was checked against `@opencode-ai/sdk` 1.0.0 and 1.19.6, not
-against a running OpenCode. `realmemory-mcp --doctor` will confirm it on a real install: it prints a
-"dead-metric signature" warning next to `recall_hit_rate`.
+too, so this is a prerequisite. Confirmed on a running OpenCode 1.19.6 (see "Phase 15 as built").
 
 **One constant shows how much is recoverable.** Changing that 0.5 to 0.85 and rerunning the same
 workload gave **18 rows instead of 118**, 0 "it worked" lessons, and 9 reflex rules instead of 100.
@@ -493,6 +491,38 @@ on one machine. Stable IDs and append-only logs are chosen here so that sync is 
 9. Add `realmemory-mcp --clean-noise`: a dry run by default that lists rows matching the old
    templates exactly, and archives (never deletes) them with `--apply`.
 
+### Phase 15 as built
+
+All nine items shipped in v0.21.0. The §1 workload, rerun:
+
+| | Before | After |
+|---|---|---|
+| Rows (embeddings / keyword-only) | 118 / 175 | **5 / 5** |
+| "It worked" lessons | 102 / 119 | **0 / 0** |
+| Reinforcements (embeddings) | 757 | **1** |
+| Highest weight | 1.00 (an "it worked" row) | 0.45 (`npm run build`, which failed twice) |
+| Reflex rule for `npm test` | warns, predicts failure | **none** |
+
+The five rows are the five distinct commands that failed. Four have faded below the reflex floor,
+because those commands later succeeded.
+
+Running the plugin inside OpenCode 1.19.6 against a scripted model showed things the SDK types did
+not. The same three sessions left 15 rows on v0.20.2 and 1 on v0.21.0. Fixes beyond the nine items:
+
+- **Exit codes.** The host reports `metadata.exit` for shell calls. Text matching had called "906
+  passed, 0 failed" a failure. Exit 1 from `grep`, `diff` and similar is an answer, not a failure.
+- **Failed reads are invisible.** `tool.execute.after` does not fire for a failed `read`, so every
+  stored "read … observed error" was a false alarm from a file containing `error:`.
+- **Config files with a URL were ignored.** The `//` comment stripper cut inside strings, which made
+  the whole file invalid. This would have broken any local-model endpoint from §15.
+- **Summaries need a budget.** `session.idle` fires after every turn, so working transcripts would
+  have meant one model call per turn. Sessions are summarized at 3 messages, then every 10 new ones.
+- **Automatic `reinforces` edges** gave a new memory up to three reinforcements for resembling its
+  neighbors. They now link without adding confidence.
+
+Still open, for Phase 16: `recall_hit` only means the assistant replied after memories were shown. It
+says nothing about whether they were used.
+
 ### Evals
 
 | Phase | Passes when |
@@ -552,7 +582,7 @@ on one machine. Stable IDs and append-only logs are chosen here so that sync is 
 
 ## 15. Decisions needed
 
-1. **Phase 15 now, on its own?** Recommended. It does not depend on anything else here.
+1. ~~**Phase 15 now, on its own?**~~ Done in v0.21.0.
 2. **The local model endpoint** for appraisal and merging: which server and model.
 3. **The §10 bar.** Set it before seeing results.
 4. **Shared brain across machines:** a real near-term need, or later? It decides whether Phase 16

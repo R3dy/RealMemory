@@ -1,4 +1,4 @@
-import { MemoryStoreConfig, StoreInput, Memory, MemoryWithRelations, ListQuery, ListResult, ForgetResult, MemoryType, RecallQuery, RecallResult, SearchQuery, SearchResult, RelationshipType, Relationship, UpdatePatch } from './types.cjs';
+import { MemoryStoreConfig, StoreInput, Memory, MemoryWithRelations, ListQuery, ListResult, ForgetResult, MemoryType, RecallQuery, RecallResult, SearchQuery, SearchResult, RelationshipType, Relationship, UpdatePatch } from './types.js';
 
 /**
  * Synthetic-brain Phase 6: schema formation (episodic-to-semantic consolidation).
@@ -26,6 +26,29 @@ interface ConsolidationCandidate {
     domain: string | null;
     embedding: Float32Array | null;
 }
+
+/**
+ * Noise rows (synthetic-purpose Phase 15).
+ *
+ * Until v0.21 the plugin wrote several kinds of row that carry no information:
+ * "it worked" lessons, `Read <file>` facts, and per-turn state dumps. Nothing
+ * writes them any more, but existing databases are full of them. This module is
+ * the single definition of what counts as one, shared by:
+ *   - `compileRule` (a noise row must never become a reflex rule),
+ *   - `getConsolidationCandidates` (or a permanent task_pattern),
+ *   - `realmemory-mcp --clean-noise` (which archives them).
+ *
+ * Matching is on the exact old templates, anchored at the start of the content
+ * and tied to the memory type (plus the old tag where one was always written).
+ * A row whose text was edited by hand no longer matches and is left alone.
+ *
+ * Pure functions, no I/O.
+ *
+ * See `docs/architecture/synthetic-purpose.md` §12, Phase 15.
+ */
+
+/** Which old template a noise row came from. */
+type NoiseKind = "observed-success" | "false-alarm" | "file-read" | "tool-outcome" | "tool-mix" | "reflex-state";
 
 /**
  * The core persistent-memory store. Backed by SQLite (with full-text and
@@ -148,11 +171,36 @@ declare class MemoryStore {
      */
     archiveByType(type: MemoryType): Promise<number>;
     /**
+     * Active lessons the plugin recorded when this exact call failed before, in
+     * this project. Exact match on the command (or, for file tools, the path) and
+     * the tool. Similarity can't do this job: "npm test failed" and "npm test
+     * worked" score 0.97 against each other.
+     */
+    findFailureLessons(call: {
+        tool: string;
+        command?: string | null;
+        filePath?: string | null;
+    }): Promise<Memory[]>;
+    /**
+     * Every active noise row in the database, across all projects, highest weight
+     * first. See `noise.ts` for what counts. Read-only.
+     */
+    findNoise(): Promise<Array<{
+        memory: Memory;
+        kind: NoiseKind;
+    }>>;
+    /**
+     * Archive the given memories in one transaction, recording `archivedBy` in
+     * each row's metadata so the batch can be found and restored. Never deletes,
+     * and leaves relationships in place. Returns the number of rows archived.
+     */
+    archiveMany(ids: string[], archivedBy: string): Promise<number>;
+    /**
      * Recall memories relevant to a natural-language query. Uses semantic
      * (cosine-similarity) recall when an embedding provider is available, and
      * falls back to FTS5 keyword (bm25) recall otherwise. Results are ranked by
      * `relevance × storedWeight`, their `accessCount` is bumped and weight
-     * recomputed, and one-hop related memories are attached when `traverse` is
+     * recomputed (skipped when `passive` is set), and one-hop related memories are attached when `traverse` is
      * true (default). Applies scope/type/tag filters and a relevance threshold.
      */
     recall(query: RecallQuery): Promise<RecallResult[]>;
@@ -176,7 +224,8 @@ declare class MemoryStore {
     private recallKeyword;
     /**
      * Shared post-processing: build RecallResult objects, bump access_count +
-     * recompute weight, and optionally traverse one-hop relationships.
+     * recompute weight (unless the recall was passive), and optionally traverse
+     * one-hop relationships.
      */
     private finalizeRecallResults;
     /**
@@ -205,7 +254,9 @@ declare class MemoryStore {
      * confidence by 10% of its current value. Both recompute the affected
      * memory's weight. The other types are structural only.
      */
-    relate(sourceId: string, targetId: string, type: RelationshipType): Promise<Relationship>;
+    relate(sourceId: string, targetId: string, type: RelationshipType, opts?: {
+        automatic?: boolean;
+    }): Promise<Relationship>;
     /**
      * Automatically create relationship edges from a memory to its semantically
      * similar peers. Capped at maxRelatedPerMemory per call. Idempotent (catches
@@ -226,7 +277,9 @@ declare class MemoryStore {
      * consolidation pass (`consolidate.ts`). Bounded scan: at most 1000
      * most-recently-touched. Memories with an existing `derived_from` edge
      * to a `task_pattern` are excluded (idempotency — they've already been
-     * consolidated). Fire-safe — returns empty array on error.
+     * consolidated). Noise rows from older versions are excluded too, or they
+     * would be promoted to permanent rules. Fire-safe — returns empty array on
+     * error.
      */
     getConsolidationCandidates(): Promise<ConsolidationCandidate[]>;
     /**

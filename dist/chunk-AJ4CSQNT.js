@@ -1,6 +1,6 @@
 import {
   generateUlid
-} from "./chunk-ASX5J2YN.js";
+} from "./chunk-ZC4CWNN5.js";
 
 // src/system-prompt.ts
 function appendToSystemLast(system, block) {
@@ -378,6 +378,8 @@ DEGRADED: the following always-fire hooks registered 0 fires despite
       stdout.write(" \u2014 no recall data yet (run a session with injected memories)");
     } else if (recallHitRate === 0 && missCount > 0) {
       stdout.write(" \u2014 WARNING: recall_miss > 0 but recall_hit = 0 (dead-metric signature?)");
+    } else {
+      stdout.write(" \u2014 replies that followed a recall, not proof the memories were used");
     }
     stdout.write("\n");
     stdout.write("dropped/flush-lag:      plugin-process-only (see /brain LIVE badge)\n");

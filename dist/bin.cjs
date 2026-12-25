@@ -532,7 +532,10 @@ function validateConfig(config) {
 }
 function readJsonFile(path) {
   const content = (0, import_node_fs.readFileSync)(path, "utf-8");
-  const stripped = content.replace(/\/\/.*$/gm, "");
+  const stripped = content.replace(
+    /"(?:[^"\\]|\\.)*"|\/\/.*$/gm,
+    (m) => m.startsWith('"') ? m : ""
+  );
   return JSON.parse(stripped);
 }
 
@@ -637,6 +640,45 @@ function embeddingFromBuffer(buf) {
 function embeddingToBuffer(vec) {
   return Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength);
 }
+
+// src/noise.ts
+var NOISE_LABELS = {
+  "observed-success": '"it worked" lessons',
+  "false-alarm": 'false alarms (file text contained "error:")',
+  "file-read": '"Read <file>" facts',
+  "tool-outcome": '"Tool outcome" rows',
+  "tool-mix": '"I used <tool>" rows',
+  "reflex-state": '"I have N reflex rules" rows'
+};
+var LESSON_TYPES = /* @__PURE__ */ new Set(["lesson_learned", "task_pattern"]);
+function classifyNoise(memory) {
+  const { content, type, tags } = memory;
+  if (LESSON_TYPES.has(type)) {
+    if (/^Prediction error \([^)]*\): expected success, observed success(?: — |$)/.test(content)) {
+      return "observed-success";
+    }
+    if (/^Prediction error \((?:read|grep|glob)\): expected failure, observed error(?: — |$)/.test(content)) {
+      return "false-alarm";
+    }
+    if (/^Tool outcome(?: \([^)]*\): (?:error|success) — |: \(no capture\)$)/.test(content)) {
+      return "tool-outcome";
+    }
+    return null;
+  }
+  if (type === "codebase_fact") {
+    return tags.includes("file-read") && tags.includes("auto-captured") && /^Read \S/.test(content) ? "file-read" : null;
+  }
+  if (type === "self_model") {
+    if (tags.includes("tool-mix") && /^I used \S+ (?:successfully|with errors) this session/.test(content)) {
+      return "tool-mix";
+    }
+    if (tags.includes("reflex-state") && /^I have \d+ reflex rules cached \(arousal /.test(content)) {
+      return "reflex-state";
+    }
+  }
+  return null;
+}
+var OBSERVED_FAILURE_SOURCES = ["prediction-error", "tool.execute.after"];
 
 // src/store.ts
 var DEFAULT_STORAGE_PATH = (0, import_node_path2.resolve)(
@@ -957,6 +999,7 @@ var MemoryStore = class {
           if (!embedding) continue;
           const sim = cosineSimilarity(vec, embedding);
           if (sim > bestSim) {
+            if (sim >= threshold && classifyNoise(rowToMemory(row)) !== null) continue;
             bestSim = sim;
             best = row;
           }
@@ -985,6 +1028,7 @@ var MemoryStore = class {
       const relevance = rawScores[i] / maxRaw;
       if (relevance < DUPLICATE_KEYWORD_RELEVANCE) continue;
       if (tokenOverlap(content, candidates[i].content) < DUPLICATE_TOKEN_OVERLAP) continue;
+      if (classifyNoise(rowToMemory(candidates[i])) !== null) continue;
       return candidates[i];
     }
     return null;
@@ -1164,11 +1208,79 @@ var MemoryStore = class {
     return info.changes ?? 0;
   }
   /**
+   * Active lessons the plugin recorded when this exact call failed before, in
+   * this project. Exact match on the command (or, for file tools, the path) and
+   * the tool. Similarity can't do this job: "npm test failed" and "npm test
+   * worked" score 0.97 against each other.
+   */
+  async findFailureLessons(call) {
+    const db = this.requireDb();
+    const [path, value] = call.command ? ["$.command", call.command] : ["$.filePath", call.filePath];
+    if (!value) return [];
+    const sources = OBSERVED_FAILURE_SOURCES.map(() => "?").join(", ");
+    const rows = db.prepare(
+      `SELECT * FROM memories
+         WHERE status = 'active' AND type = 'lesson_learned' AND project_id IS ?
+           AND json_valid(metadata)
+           AND json_extract(metadata, '$.source') IN (${sources})
+           AND json_extract(metadata, '$.tool') = ?
+           AND json_extract(metadata, ?) = ?
+         ORDER BY weight DESC`
+    ).all(
+      this.config.projectId ?? null,
+      ...OBSERVED_FAILURE_SOURCES,
+      call.tool,
+      path,
+      value
+    );
+    return rows.map(rowToMemory).filter((m) => classifyNoise(m) === null);
+  }
+  /**
+   * Every active noise row in the database, across all projects, highest weight
+   * first. See `noise.ts` for what counts. Read-only.
+   */
+  async findNoise() {
+    const db = this.requireDb();
+    const rows = db.prepare("SELECT * FROM memories WHERE status = 'active' ORDER BY weight DESC").all();
+    const found = [];
+    for (const row of rows) {
+      const memory = rowToMemory(row);
+      const kind = classifyNoise(memory);
+      if (kind) found.push({ memory, kind });
+    }
+    return found;
+  }
+  /**
+   * Archive the given memories in one transaction, recording `archivedBy` in
+   * each row's metadata so the batch can be found and restored. Never deletes,
+   * and leaves relationships in place. Returns the number of rows archived.
+   */
+  async archiveMany(ids, archivedBy) {
+    const db = this.requireDb();
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const stmt = db.prepare(
+      `UPDATE memories
+       SET status = 'archived', updated_at = ?,
+           metadata = json_set(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END, '$.archivedBy', ?)
+       WHERE id = ? AND status = 'active'`
+    );
+    let archived = 0;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const id of ids) archived += stmt.run(now, archivedBy, id).changes ?? 0;
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+    return archived;
+  }
+  /**
    * Recall memories relevant to a natural-language query. Uses semantic
    * (cosine-similarity) recall when an embedding provider is available, and
    * falls back to FTS5 keyword (bm25) recall otherwise. Results are ranked by
    * `relevance × storedWeight`, their `accessCount` is bumped and weight
-   * recomputed, and one-hop related memories are attached when `traverse` is
+   * recomputed (skipped when `passive` is set), and one-hop related memories are attached when `traverse` is
    * true (default). Applies scope/type/tag filters and a relevance threshold.
    */
   async recall(query) {
@@ -1255,7 +1367,7 @@ var MemoryStore = class {
     });
     const top = scored.slice(0, limit);
     if (top.length === 0) return [];
-    return this.finalizeRecallResults(top, query.query, traverse, maxRelated);
+    return this.finalizeRecallResults(top, query, traverse, maxRelated);
   }
   /**
    * Keyword-only recall: FTS5 bm25 scoring with weight-weighted ranking.
@@ -1290,13 +1402,14 @@ var MemoryStore = class {
     });
     const top = scored.slice(0, limit);
     if (top.length === 0) return [];
-    return this.finalizeRecallResults(top, query.query, traverse, maxRelated);
+    return this.finalizeRecallResults(top, query, traverse, maxRelated);
   }
   /**
    * Shared post-processing: build RecallResult objects, bump access_count +
-   * recompute weight, and optionally traverse one-hop relationships.
+   * recompute weight (unless the recall was passive), and optionally traverse
+   * one-hop relationships.
    */
-  async finalizeRecallResults(scored, _queryText, traverse, maxRelated) {
+  async finalizeRecallResults(scored, query, traverse, maxRelated) {
     const db = this.requireDb();
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const bumpStmt = db.prepare(
@@ -1305,6 +1418,11 @@ var MemoryStore = class {
     const results = [];
     const resultIds = /* @__PURE__ */ new Set();
     for (const { row, relevance, matchedBy } of scored) {
+      if (query.passive) {
+        resultIds.add(row.id);
+        results.push({ memory: rowToMemory(row), score: relevance * row.weight, matchedBy, related: [] });
+        continue;
+      }
       const newWeight = computeWeight(
         {
           createdAt: row.created_at,
@@ -1453,7 +1571,7 @@ var MemoryStore = class {
    * confidence by 10% of its current value. Both recompute the affected
    * memory's weight. The other types are structural only.
    */
-  async relate(sourceId, targetId, type) {
+  async relate(sourceId, targetId, type, opts = {}) {
     const db = this.requireDb();
     const sourceRow = db.prepare("SELECT id FROM memories WHERE id = ? AND status = 'active'").get(sourceId);
     if (!sourceRow) {
@@ -1478,7 +1596,7 @@ var MemoryStore = class {
       `INSERT INTO relationships (id, source_id, target_id, type, created_at)
        VALUES (?, ?, ?, ?, ?)`
     ).run(relId, sourceId, targetId, type, now);
-    if (type === "reinforces") {
+    if (type === "reinforces" && !opts.automatic) {
       const src = db.prepare(
         "SELECT created_at, access_count, reinforcement_count, confidence FROM memories WHERE id = ?"
       ).get(sourceId);
@@ -1542,7 +1660,9 @@ var MemoryStore = class {
         limit: maxEdges + 1,
         // +1 in case the source is in results (we exclude it)
         threshold: this.config.recallThreshold ?? 0.3,
-        traverse: false
+        traverse: false,
+        passive: true
+        // looking for neighbors is not a use of them
       });
       for (const result of results) {
         if (edgesCreated >= maxEdges) break;
@@ -1556,7 +1676,7 @@ var MemoryStore = class {
           edgeType = "reinforces";
         }
         try {
-          await this.relate(memoryId, candidate.id, edgeType);
+          await this.relate(memoryId, candidate.id, edgeType, { automatic: true });
           edgesCreated++;
         } catch (error) {
           if (error instanceof DuplicateRelationshipError || error instanceof MemoryNotFoundError) {
@@ -1582,8 +1702,15 @@ var MemoryStore = class {
       const rows = this.db.prepare(
         "SELECT id, content, type, weight, tags FROM memories WHERE status = 'active' ORDER BY updated_at DESC LIMIT 1000"
       ).all();
+      const real = rows.filter((r) => {
+        try {
+          return classifyNoise({ ...r, tags: JSON.parse(r.tags) }) === null;
+        } catch {
+          return true;
+        }
+      });
       const byType = /* @__PURE__ */ new Map();
-      for (const row of rows) {
+      for (const row of real) {
         if (!byType.has(row.type)) byType.set(row.type, []);
         byType.get(row.type).push({ id: row.id, content: row.content, weight: row.weight });
       }
@@ -1620,7 +1747,9 @@ var MemoryStore = class {
    * consolidation pass (`consolidate.ts`). Bounded scan: at most 1000
    * most-recently-touched. Memories with an existing `derived_from` edge
    * to a `task_pattern` are excluded (idempotency — they've already been
-   * consolidated). Fire-safe — returns empty array on error.
+   * consolidated). Noise rows from older versions are excluded too, or they
+   * would be promoted to permanent rules. Fire-safe — returns empty array on
+   * error.
    */
   async getConsolidationCandidates() {
     if (!this.db) return [];
@@ -1630,7 +1759,7 @@ var MemoryStore = class {
       ).all();
       const consolidated = /* @__PURE__ */ new Set();
       const consolidateStmt = this.db.prepare(
-        "SELECT r.source_id FROM relationships r JOIN memories m ON m.id = r.target_id WHERE r.type = 'derived_from' AND m.type = 'task_pattern' AND r.source_id = ? LIMIT 1"
+        "SELECT r.source_id FROM relationships r JOIN memories m ON m.id = r.target_id WHERE r.type = 'derived_from' AND m.type = 'task_pattern' AND m.status = 'active' AND r.source_id = ? LIMIT 1"
       );
       for (const row of rows) {
         const existing = consolidateStmt.get(row.id);
@@ -1646,7 +1775,7 @@ var MemoryStore = class {
         tags: JSON.parse(r.tags),
         domain: r.domain,
         embedding: embeddingFromBuffer(r.embedding)
-      }));
+      })).filter((c) => classifyNoise(c) === null);
     } catch {
       return [];
     }
@@ -2167,7 +2296,7 @@ var MemoryStore = class {
 };
 
 // src/version.ts
-var VERSION = "0.20.2";
+var VERSION = "0.21.0";
 
 // src/browser/server.ts
 var import_node_http = require("http");
@@ -3135,6 +3264,8 @@ DEGRADED: the following always-fire hooks registered 0 fires despite
       stdout.write(" \u2014 no recall data yet (run a session with injected memories)");
     } else if (recallHitRate === 0 && missCount > 0) {
       stdout.write(" \u2014 WARNING: recall_miss > 0 but recall_hit = 0 (dead-metric signature?)");
+    } else {
+      stdout.write(" \u2014 replies that followed a recall, not proof the memories were used");
     }
     stdout.write("\n");
     stdout.write("dropped/flush-lag:      plugin-process-only (see /brain LIVE badge)\n");
@@ -3194,6 +3325,43 @@ async function resetAffect(store) {
   return empty;
 }
 
+// src/clean-noise.ts
+var CLEAN_NOISE_MARK = "clean-noise";
+var EXAMPLES_PER_KIND = 3;
+async function cleanNoise(store, opts) {
+  const write = opts.write ?? ((line) => console.log(line));
+  if (opts.dbPath) write(`Database: ${opts.dbPath}`);
+  const total = await store.count();
+  const noise = await store.findNoise();
+  if (noise.length === 0) {
+    write(`No noise found in ${total} active memories.`);
+    return { found: 0, archived: 0 };
+  }
+  const percent = Math.round(100 * noise.length / total);
+  write(`${noise.length} of ${total} active memories (${percent}%) are noise written by older versions:`);
+  const byKind = /* @__PURE__ */ new Map();
+  for (const n of noise) byKind.set(n.kind, [...byKind.get(n.kind) ?? [], n]);
+  for (const [kind, rows] of [...byKind].sort((a, b) => b[1].length - a[1].length)) {
+    write("");
+    write(`  ${rows.length} \xD7 ${NOISE_LABELS[kind]}`);
+    for (const { memory } of rows.slice(0, EXAMPLES_PER_KIND)) {
+      write(`      [${memory.weight.toFixed(2)}] ${memory.content.replace(/\s+/g, " ").slice(0, 100)}`);
+    }
+    if (rows.length > EXAMPLES_PER_KIND) write(`      \u2026 and ${rows.length - EXAMPLES_PER_KIND} more`);
+  }
+  write("");
+  if (!opts.apply) {
+    write("Dry run: nothing was changed. Re-run with --clean-noise --apply to archive these rows.");
+    return { found: noise.length, archived: 0 };
+  }
+  const archived = await store.archiveMany(noise.map((n) => n.memory.id), CLEAN_NOISE_MARK);
+  write(`Archived ${archived} rows. ${total - archived} active memories remain. Nothing was deleted; to undo:`);
+  write(
+    `  sqlite3 ${opts.dbPath ?? "<database>"} "UPDATE memories SET status='active' WHERE status='archived' AND json_extract(metadata,'$.archivedBy')='${CLEAN_NOISE_MARK}'"`
+  );
+  return { found: noise.length, archived };
+}
+
 // src/bin.ts
 function parseArgs(argv) {
   let ui2 = false;
@@ -3201,6 +3369,8 @@ function parseArgs(argv) {
   let noBrowser2 = false;
   let doctor2 = false;
   let resetSelf2 = null;
+  let clean = false;
+  let apply = false;
   for (const a of argv.slice(2)) {
     if (a === "--ui") {
       ui2 = true;
@@ -3215,12 +3385,16 @@ function parseArgs(argv) {
       noBrowser2 = true;
     } else if (a === "--doctor") {
       doctor2 = true;
+    } else if (a === "--clean-noise") {
+      clean = true;
+    } else if (a === "--apply") {
+      apply = true;
     }
   }
   resetSelf2 = parseResetScope(argv);
-  return { ui: ui2, port: port2, noBrowser: noBrowser2, doctor: doctor2, resetSelf: resetSelf2 };
+  return { ui: ui2, port: port2, noBrowser: noBrowser2, doctor: doctor2, resetSelf: resetSelf2, cleanNoise: clean ? { apply } : null };
 }
-var { ui, port, noBrowser, doctor, resetSelf } = parseArgs(process.argv);
+var { ui, port, noBrowser, doctor, resetSelf, cleanNoise: cleanNoiseMode } = parseArgs(process.argv);
 if (resetSelf) {
   const config = loadConfig();
   const store = new MemoryStore(config);
@@ -3281,6 +3455,17 @@ if (resetSelf) {
   }).catch((err) => {
     console.error(
       `realmemory reset-self: ${err instanceof Error ? err.message : String(err)}`
+    );
+    process.exit(1);
+  });
+} else if (cleanNoiseMode) {
+  const config = { ...loadConfig(), embeddingModel: null };
+  const store = new MemoryStore(config);
+  store.init().then(() => cleanNoise(store, { ...cleanNoiseMode, dbPath: config.storagePath })).then(() => store.close()).then(() => {
+    process.exit(0);
+  }).catch((err) => {
+    console.error(
+      `realmemory clean-noise: ${err instanceof Error ? err.message : String(err)}`
     );
     process.exit(1);
   });

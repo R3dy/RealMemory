@@ -386,39 +386,31 @@ describe("session.idle event", () => {
 /* --------------------- tool.execute.after auto-capture -------------------- */
 
 describe("tool.execute.after hook", () => {
-  it("captures codebase_fact when read tool targets a config file", async () => {
+  it("does not store a row for reading a config file", async () => {
     const logSpy = vi.fn().mockResolvedValue(undefined);
     const { ctx, dbPath } = makeContext({ logSpy });
 
     const hooks = await realmemoryPlugin(ctx);
-    await (
-      hooks["tool.execute.after"] as (
-        input: { tool: string },
-        output: { args?: Record<string, unknown>; output?: unknown },
-      ) => Promise<void>
-    )(
+    const after = hooks["tool.execute.after"] as (
+      input: { tool: string },
+      output: { args?: Record<string, unknown>; output?: unknown },
+    ) => Promise<void>;
+    await after(
       { tool: "read" },
       { args: { filePath: "/repo/package.json" }, output: "file contents" },
     );
+    // A failure stored afterwards proves the detached write path ran.
+    await after({ tool: "bash" }, { args: { command: "make" }, output: "error: no makefile" });
+    await waitForCaptured(dbPath, deriveProjectId(ctx.directory), "lesson_learned", 1);
 
-    // The hook resolves before the detached write lands — poll for the capture.
-    await waitForCaptured(dbPath, deriveProjectId(ctx.directory), "codebase_fact", 1);
-
-    // Verify the memory was stored in the DB.
     const verifyStore = new MemoryStore({
       storagePath: dbPath,
       projectId: deriveProjectId(ctx.directory),
       embeddingModel: null,
     });
     await verifyStore.init();
-    const list = await verifyStore.list({ scope: "all", limit: 50 });
+    expect(await verifyStore.count()).toBe(1);
     await verifyStore.close();
-
-    const facts = list.memories.filter((m) => m.type === "codebase_fact");
-    expect(facts.length).toBe(1);
-    expect(facts[0].content).toContain("package.json");
-    expect(facts[0].tags).toContain("auto-captured");
-    expect(facts[0].tags).toContain("file-read");
   });
 
   it("does NOT capture when read tool targets a non-config file", async () => {
@@ -767,8 +759,8 @@ describe("lazy initialization", () => {
         output: { args?: Record<string, unknown>; output?: unknown },
       ) => Promise<void>
     )(
-      { tool: "read" },
-      { args: { filePath: "/repo/package.json" }, output: "contents" },
+      { tool: "bash" },
+      { args: { command: "build package" }, output: "error: failed" },
     );
     await (
       hooks["tool.execute.after"] as (
@@ -776,12 +768,12 @@ describe("lazy initialization", () => {
         output: { args?: Record<string, unknown>; output?: unknown },
       ) => Promise<void>
     )(
-      { tool: "read" },
-      { args: { filePath: "/repo/tsconfig.json" }, output: "contents" },
+      { tool: "bash" },
+      { args: { command: "build tsconfig" }, output: "error: failed" },
     );
 
     // Both captures should land in the same DB.
-    await waitForCaptured(dbPath, deriveProjectId(ctx.directory), "codebase_fact", 2);
+    await waitForCaptured(dbPath, deriveProjectId(ctx.directory), "lesson_learned", 2);
 
     const verifyStore = new MemoryStore({
       storagePath: dbPath,
@@ -792,8 +784,8 @@ describe("lazy initialization", () => {
     const list = await verifyStore.list({ scope: "all", limit: 50 });
     await verifyStore.close();
 
-    const facts = list.memories.filter((m) => m.type === "codebase_fact");
-    expect(facts.length).toBe(2);
+    const lessons = list.memories.filter((m) => m.type === "lesson_learned");
+    expect(lessons.length).toBe(2);
   });
 });
 
@@ -1052,18 +1044,18 @@ describe("non-blocking hooks", () => {
             output: { args?: Record<string, unknown>; output?: unknown },
           ) => Promise<void>
         )(
-          { tool: "read" },
-          { args: { filePath: `/repo/db/migration_${i}.sql` }, output: "contents" },
+          { tool: "bash" },
+          { args: { command: `run migration_${i}` }, output: "error: failed" },
         ),
       );
     }
     await Promise.all(calls);
 
-    // Distinct config files -> 10 distinct codebase_fact rows, none dropped.
+    // Distinct failing commands -> 10 distinct lessons, none dropped.
     await waitForCaptured(
       dbPath,
       deriveProjectId(ctx.directory),
-      "codebase_fact",
+      "lesson_learned",
       10,
       5000,
     );

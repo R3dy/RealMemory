@@ -88,9 +88,13 @@ export function classifyIntent(
   return "generic";
 }
 
-/** Whether an intent warrants storing a delta memory. */
+/**
+ * Whether an intent warrants storing a delta memory. `tool_outcome` does not:
+ * "a tool ran" is not worth remembering, and the plugin already keeps one
+ * lesson per failed call.
+ */
 export function isHighSignal(intent: Intent): boolean {
-  return intent === "correction" || intent === "repetition" || intent === "preference" || intent === "tool_outcome";
+  return intent === "correction" || intent === "repetition" || intent === "preference";
 }
 
 /** Dynamic recall limit based on intent. Higher for correction/preference. */
@@ -110,7 +114,7 @@ export function dynamicLimit(intent: Intent): number {
 }
 
 /** Content template per intent (C3 fix — literal, zero-interpretation). */
-function buildContent(intent: Intent, userText: string, lastToolCapture: ToolCapture | null): string {
+function buildContent(intent: Intent, userText: string): string {
   switch (intent) {
     case "correction":
       return "User corrected the agent: " + userText.slice(0, 200);
@@ -118,9 +122,6 @@ function buildContent(intent: Intent, userText: string, lastToolCapture: ToolCap
       return "Repeated request: " + userText.slice(0, 200);
     case "preference":
       return "User preference: " + userText.slice(0, 200);
-    case "tool_outcome":
-      if (!lastToolCapture) return "Tool outcome: (no capture)";
-      return "Tool outcome (" + lastToolCapture.tool + "): " + (lastToolCapture.isError ? "error" : "success") + " — " + (lastToolCapture.command || lastToolCapture.filePath || "").slice(0, 120);
     default:
       return "";
   }
@@ -130,7 +131,6 @@ function buildContent(intent: Intent, userText: string, lastToolCapture: ToolCap
 function intentToType(intent: Intent): MemoryType {
   switch (intent) {
     case "correction":
-    case "tool_outcome":
       return "lesson_learned";
     case "repetition":
       return "task_pattern";
@@ -158,6 +158,14 @@ export async function evaluateDelta(
 
   const intent = state.lastUserIntent;
 
+  // Step 2: recall_hit_rate (C2 fix — reads lastInjectedMemoryIds, NOT
+  // pendingInjection). Every turn with injected memories counts, whether or not
+  // it is worth storing. "Hit" only means the assistant replied afterwards; it
+  // does not show the memory was used (synthetic-purpose Phase 16).
+  if (state.lastInjectedMemoryIds && state.lastInjectedMemoryIds.length > 0) {
+    await store.recordMetric(assistantText ? "recall_hit" : "recall_miss", 1.0);
+  }
+
   // Step 3: low-signal gate.
   if (!isHighSignal(intent)) {
     // Record preference_compliance metric (naive: 1.0 if no known preference contradicted).
@@ -166,7 +174,7 @@ export async function evaluateDelta(
   }
 
   // Step 4: build StoreInput from the C3 content template.
-  const content = buildContent(intent, userText, state.lastToolCapture);
+  const content = buildContent(intent, userText);
   const type = intentToType(intent);
 
   // Step 5: store (inherits scrubSecrets + dedup+reinforce).
@@ -174,7 +182,8 @@ export async function evaluateDelta(
     content,
     type,
     scope: "project",
-    confidence: intent === "correction" || intent === "preference" ? 0.6 : 0.5,
+    // A correction is maximal prediction error (synthetic-brain §4.5): 0.4 + 0.4 * 1.0.
+    confidence: intent === "correction" ? 0.8 : intent === "preference" ? 0.6 : 0.5,
     tags: [intent, "auto-brain-loop"],
     concise: true,
     metadata: { intent, source: "evaluateDelta" } as Record<string, unknown>,
@@ -197,18 +206,6 @@ export async function evaluateDelta(
   // correction_retention.
   if (intent === "correction") {
     await store.recordMetric("correction_stored", 1.0);
-  }
-  // recall_hit_rate (C2 fix — reads lastInjectedMemoryIds, NOT pendingInjection).
-  if (state.lastInjectedMemoryIds && state.lastInjectedMemoryIds.length > 0) {
-    if (assistantText && assistantText.length > 0) {
-      // Naive: check if any injected memory's content tokens appear in the assistant response.
-      // We don't have the memory contents here (only IDs), so we check if the assistant text
-      // overlaps with common tokens. This is a heuristic proxy.
-      await store.recordMetric("recall_hit", 1.0);
-    } else {
-      // session.idle trigger: assistantText is "" — record recall_miss (correct degradation).
-      await store.recordMetric("recall_miss", 1.0);
-    }
   }
 
   // Step 8: lastToolCapture is cleared by the CALLER after this resolves (C2 fix).

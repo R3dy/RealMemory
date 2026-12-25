@@ -7,7 +7,7 @@ import {
   recordLandsOutcome,
   resetProbeForSession,
   resolveHostVersion
-} from "./chunk-FL4XBL2B.js";
+} from "./chunk-AJ4CSQNT.js";
 import {
   getAffectBias,
   inferDomainFromPath,
@@ -21,11 +21,13 @@ import {
   deriveProjectId,
   dynamicLimit,
   evaluateDelta
-} from "./chunk-ZV65OZDS.js";
+} from "./chunk-GZJLRVQU.js";
 import {
   MemoryStore,
+  classifyNoise,
+  isObservedFailure,
   loadConfig
-} from "./chunk-ASX5J2YN.js";
+} from "./chunk-ZC4CWNN5.js";
 import "./chunk-KBPDWWWR.js";
 import {
   loadTraits,
@@ -217,48 +219,6 @@ async function recordSelfEpisode(store, state) {
     } catch {
     }
   }
-  if (state.lastToolCapture) {
-    const tc = state.lastToolCapture;
-    const isError = tc.isError ? "with errors" : "successfully";
-    const content = `I used ${tc.tool} ${isError} this session${tc.command ? ` (${tc.command.slice(0, 60)})` : tc.filePath ? ` (${tc.filePath})` : ""}.`;
-    try {
-      await store.store({
-        content,
-        type: "self_model",
-        scope: "project",
-        confidence: 0.3,
-        tags: ["self-episode", "tool-mix"],
-        metadata: {
-          category: "disposition",
-          tool: tc.tool,
-          isError: tc.isError,
-          source: "recordSelfEpisode"
-        }
-      });
-      written++;
-    } catch {
-    }
-  }
-  if (state.reflexCache && state.reflexCache.rules.length > 0) {
-    const content = `I have ${state.reflexCache.rules.length} reflex rules cached (arousal ${state.reflexCache.arousal.toFixed(2)}).`;
-    try {
-      await store.store({
-        content,
-        type: "self_model",
-        scope: "project",
-        confidence: 0.3,
-        tags: ["self-episode", "reflex-state"],
-        metadata: {
-          category: "disposition",
-          ruleCount: state.reflexCache.rules.length,
-          arousal: state.reflexCache.arousal,
-          source: "recordSelfEpisode"
-        }
-      });
-      written++;
-    } catch {
-    }
-  }
   return written;
 }
 async function assembleIdentity(store, opts = {}, sustainedNegativeDomains) {
@@ -351,6 +311,7 @@ var AROUSAL_WEIGHT_HIGH_SURPRISE = 0.6;
 var AROUSAL_WINDOW = 5;
 var PREFERENCES_CAP = 10;
 var SEARCH_LIMIT = 200;
+var MAX_SEARCH_PAGES = 10;
 var NOTE_MAX_LENGTH = 120;
 function emptyReflexCache() {
   return {
@@ -362,9 +323,11 @@ function emptyReflexCache() {
 }
 function compileRule(memory) {
   if (memory.type !== "lesson_learned") return null;
+  if (classifyNoise(memory) !== null) return null;
   const metadata = memory.metadata ?? {};
   const command = typeof metadata.command === "string" ? metadata.command : null;
   const filePath = typeof metadata.filePath === "string" ? metadata.filePath : null;
+  const observed = isObservedFailure(memory);
   let matcher = null;
   let toolName;
   if (command) {
@@ -374,16 +337,17 @@ function compileRule(memory) {
       if (call.tool !== "bash") return false;
       const callCommand = call.args?.command;
       if (typeof callCommand !== "string") return false;
-      return callCommand.includes(cmdSubstring);
+      return observed ? callCommand.trim() === command.trim() : callCommand.includes(cmdSubstring);
     };
   } else if (filePath) {
-    toolName = "read";
+    const fileTool = observed && typeof metadata.tool === "string" ? metadata.tool : "read";
+    toolName = fileTool;
     const pathSubstring = filePath.slice(0, 200);
     matcher = (call) => {
-      if (call.tool !== "read") return false;
+      if (call.tool !== fileTool) return false;
       const callFilePath = call.args?.filePath;
       if (typeof callFilePath !== "string") return false;
-      return callFilePath.includes(pathSubstring);
+      return observed ? callFilePath === filePath : callFilePath.includes(pathSubstring);
     };
   }
   if (!matcher) return null;
@@ -419,8 +383,15 @@ async function buildReflexCache(store, affect) {
     sortOrder: "desc",
     limit: SEARCH_LIMIT
   };
-  const results = await store.search(query);
-  const allMemories = [...results.memories];
+  const allMemories = [];
+  let usable = 0;
+  for (let page = 0; page < MAX_SEARCH_PAGES && usable < SEARCH_LIMIT; page++) {
+    const { memories } = await store.search({ ...query, offset: page * SEARCH_LIMIT });
+    const real = memories.filter((m) => classifyNoise(m) === null);
+    allMemories.push(...real);
+    usable += real.length;
+    if (memories.length < SEARCH_LIMIT) break;
+  }
   const seenIds = new Set(allMemories.map((m) => m.id));
   if (affect) {
     for (const [domain, af] of Object.entries(affect)) {
@@ -476,6 +447,12 @@ function matchCall(cache, call) {
     }
   }
   return null;
+}
+function refreshRule(cache, memory) {
+  cache.rules = cache.rules.filter((r) => r.memoryId !== memory.id);
+  if (memory.weight < REFLEX_WEIGHT_FLOOR) return;
+  const rule = compileRule(memory);
+  if (rule) addRule(cache, rule);
 }
 function addRule(cache, rule) {
   cache.rules.push(rule);
@@ -537,8 +514,97 @@ function matchTool(cache, toolName) {
   return null;
 }
 
+// src/outcomes.ts
+var DEFAULT_SUCCESS_RATE = 0.85;
+var PRIOR_STRENGTH = 4;
+var MAX_OBSERVATIONS = 50;
+var MAX_KEYS = 500;
+function emptyOutcomeStats() {
+  return { tallies: /* @__PURE__ */ new Map(), unsaved: /* @__PURE__ */ new Map() };
+}
+function commandFamily(command) {
+  const segments = command.trim().split(/\s*(?:&&|;|\n)\s*/).filter(Boolean);
+  const main = segments.find((s) => !/^(?:cd|export|source|\.|set)(?:\s|$)/.test(s)) ?? segments[0] ?? "";
+  const words = main.split(/\s+/).filter((w) => !/^[A-Za-z_]\w*=/.test(w));
+  const program = (words[0] ?? "").slice(0, 60);
+  const next = words[1] ?? "";
+  const hasSubcommand = /^[a-z][a-z:-]{0,30}$/i.test(next);
+  return hasSubcommand ? `${program} ${next}` : program;
+}
+function keysFor(call) {
+  const command = call.args?.command;
+  return typeof command === "string" && command.trim() ? [call.tool, `${call.tool} ${commandFamily(command)}`] : [call.tool];
+}
+function successRate(stats, call) {
+  let rate = DEFAULT_SUCCESS_RATE;
+  for (const key of keysFor(call)) {
+    const t = stats.tallies.get(key);
+    if (t) rate = (t.ok + rate * PRIOR_STRENGTH) / (t.ok + t.failed + PRIOR_STRENGTH);
+  }
+  return rate;
+}
+function hasFailedBefore(stats, call) {
+  const keys = keysFor(call);
+  return (stats.tallies.get(keys[keys.length - 1])?.failed ?? 0) > 0;
+}
+function bump(map, key, add) {
+  const t = map.get(key) ?? { ok: 0, failed: 0 };
+  let ok = t.ok + add.ok;
+  let failed = t.failed + add.failed;
+  while (ok + failed > MAX_OBSERVATIONS) {
+    ok /= 2;
+    failed /= 2;
+  }
+  map.delete(key);
+  map.set(key, { ok, failed });
+  if (map.size > MAX_KEYS) map.delete(map.keys().next().value);
+}
+function recordOutcome(stats, call, success) {
+  const add = { ok: success ? 1 : 0, failed: success ? 0 : 1 };
+  for (const key of keysFor(call)) {
+    bump(stats.tallies, key, add);
+    bump(stats.unsaved, key, add);
+  }
+}
+function metaKey(projectId) {
+  return `outcomes:v1:${projectId ?? "default"}`;
+}
+function parseTallies(raw) {
+  const out = /* @__PURE__ */ new Map();
+  if (!raw) return out;
+  try {
+    for (const [key, value] of Object.entries(JSON.parse(raw))) {
+      if (!Array.isArray(value)) continue;
+      const [ok, failed] = value;
+      if (typeof ok === "number" && typeof failed === "number" && ok >= 0 && failed >= 0) {
+        out.set(key, { ok, failed });
+      }
+    }
+  } catch {
+  }
+  return out;
+}
+async function syncOutcomeStats(store, stats, projectId) {
+  const key = metaKey(projectId);
+  const pending = stats.unsaved;
+  stats.unsaved = /* @__PURE__ */ new Map();
+  try {
+    const merged = parseTallies(await store.getMeta(key));
+    for (const [k, t] of pending) bump(merged, k, t);
+    if (pending.size > 0) {
+      const json = Object.fromEntries([...merged].map(([k, t]) => [k, [t.ok, t.failed]]));
+      await store.setMeta(key, JSON.stringify(json));
+    }
+    for (const [k, t] of stats.unsaved) bump(merged, k, t);
+    stats.tallies = merged;
+  } catch (error) {
+    for (const [k, t] of pending) bump(stats.unsaved, k, t);
+    throw error;
+  }
+}
+
 // src/predict.ts
-function predictOutcome(matchedRule) {
+function predictOutcome(matchedRule, expectedRate = DEFAULT_SUCCESS_RATE) {
   if (matchedRule) {
     return {
       willSucceed: false,
@@ -546,20 +612,32 @@ function predictOutcome(matchedRule) {
       sourceMemoryId: matchedRule.memoryId
     };
   }
+  const willSucceed = expectedRate >= 0.5;
   return {
-    willSucceed: true,
-    confidence: 0.5,
+    willSucceed,
+    confidence: willSucceed ? expectedRate : 1 - expectedRate,
     sourceMemoryId: null
   };
 }
-function classifyOutcome(tool, output, isErrorResult2) {
+var EXIT_ONE_IS_AN_ANSWER = /^(?:e?grep|fgrep|rg|ag|diff|cmp|test|\[|\[\[|which|pgrep|git\s+(?:diff|grep))(?:\s|$)/;
+function exitIsAnswer(exit, output, command) {
+  if (exit !== 1) return false;
+  if (/^(?:\(no output\))?$/.test(output.trim())) return true;
+  const last = command.trim().split(/\s*(?:&&|\|\||;|\||\n)\s*/).pop() ?? "";
+  return EXIT_ONE_IS_AN_ANSWER.test(last);
+}
+function classifyOutcome(tool, output, isErrorResult2, shell = {}) {
   if (tool === "bash") {
-    return { success: !isErrorResult2(String(output ?? "")) };
+    const text = String(output ?? "");
+    if (typeof shell.exit === "number") {
+      return { success: shell.exit === 0 || exitIsAnswer(shell.exit, text, shell.command ?? "") };
+    }
+    return { success: !isErrorResult2(text) };
   }
   if (output instanceof Error) {
     return { success: false };
   }
-  if (typeof output === "string" && /error:/i.test(output)) {
+  if (typeof output === "string" && /^\s*error:/i.test(output)) {
     return { success: false };
   }
   return { success: true };
@@ -577,11 +655,11 @@ function surpriseBin(surprise) {
   if (surprise > 0.7) return "high";
   return "med";
 }
-function describe(call, actual) {
+function describe(call, actual, prediction) {
   const args = call.args ?? {};
   const detail = args.command ?? args.filePath ?? "";
   const detailTrunc = detail.slice(0, 200);
-  const expected = actual.success ? "success" : "failure";
+  const expected = prediction.willSucceed ? "success" : "failure";
   const observed = actual.success ? "success" : "error";
   const suffix = detailTrunc ? ` \u2014 ${detailTrunc}` : "";
   return `Prediction error (${call.tool}): expected ${expected}, observed ${observed}${suffix}`;
@@ -979,43 +1057,54 @@ function extractUserText(parts) {
     (p) => p?.type === "text" && typeof p?.text === "string" && p.text.length > 0 && p.synthetic !== true && p.ignored !== true
   ).map((p) => p.text).join("\n").trim();
 }
-function extractMessageText(content) {
-  if (typeof content === "string") return content.trim();
-  if (Array.isArray(content)) {
-    return content.map((part) => {
-      if (typeof part === "string") return part;
-      if (part && typeof part === "object") {
-        const p = part;
-        if (typeof p.text === "string") return p.text;
-      }
-      return "";
-    }).join("\n").trim();
-  }
-  return "";
-}
-async function fetchSessionTranscript(ctx, sessionID) {
+async function fetchSessionMessages(ctx, sessionID) {
   const client = ctx.client;
-  if (typeof client?.messages !== "function") return null;
-  let messages;
+  if (typeof client?.session?.messages !== "function") return null;
+  let data;
   try {
-    messages = await client.messages({ params: { id: sessionID } });
+    data = (await client.session.messages({ path: { id: sessionID } }))?.data;
   } catch {
     return null;
   }
-  if (!Array.isArray(messages)) return null;
-  const lines = [];
-  for (const msg of messages) {
-    if (!msg || typeof msg !== "object") continue;
-    const m = msg;
-    const role = typeof m.role === "string" ? m.role : "unknown";
-    const text = extractMessageText(m.content);
-    if (text) lines.push(`${role}: ${text}`);
+  if (!Array.isArray(data)) return null;
+  const messages = [];
+  for (const item of data) {
+    const text = extractUserText(Array.isArray(item?.parts) ? item.parts : []);
+    if (!text) continue;
+    const role = item?.info?.role;
+    messages.push({ role: typeof role === "string" ? role : "unknown", text });
   }
-  if (lines.length < 3) return null;
-  const transcript = lines.join("\n");
-  if (transcript.length < 100) return null;
-  return transcript;
+  return messages;
 }
+function formatTranscript(messages) {
+  return messages.map((m) => `${m.role}: ${m.text}`).join("\n");
+}
+function isSubstantive(messages) {
+  return messages.length >= 3 && formatTranscript(messages).length >= 100;
+}
+var RESUMMARIZE_AFTER_MESSAGES = 10;
+var SUMMARIZED_META_KEY = "summarized:v1";
+var MAX_SUMMARIZED_SESSIONS = 200;
+async function readSummarized(store) {
+  try {
+    const raw = await store.getMeta(SUMMARIZED_META_KEY);
+    const entries = Object.entries(JSON.parse(raw ?? "{}"));
+    return new Map(entries.filter((e) => typeof e[1] === "number"));
+  } catch {
+    return /* @__PURE__ */ new Map();
+  }
+}
+async function loadSummarizedUpTo(store, sessionID) {
+  return (await readSummarized(store)).get(sessionID) ?? 0;
+}
+async function saveSummarizedUpTo(store, sessionID, count) {
+  const all = await readSummarized(store);
+  all.delete(sessionID);
+  all.set(sessionID, count);
+  const recent = [...all].slice(-MAX_SUMMARIZED_SESSIONS);
+  await store.setMeta(SUMMARIZED_META_KEY, JSON.stringify(Object.fromEntries(recent)));
+}
+var EXTINCTION_FACTOR = 0.6;
 async function realmemoryPlugin(ctx) {
   const state = {
     store: null,
@@ -1040,6 +1129,8 @@ async function realmemoryPlugin(ctx) {
     reflexCache: emptyReflexCache(),
     pendingWarnNote: null,
     pendingPredictions: /* @__PURE__ */ new Map(),
+    outcomeStats: emptyOutcomeStats(),
+    summarizedUpTo: /* @__PURE__ */ new Map(),
     predictionCounter: 0,
     lastPredictionOutcome: null,
     lastBlock: null,
@@ -1053,6 +1144,8 @@ async function realmemoryPlugin(ctx) {
       state.initPromise = (async () => {
         const store = new MemoryStore(state.config);
         await store.init();
+        await syncOutcomeStats(store, state.outcomeStats, state.config?.projectId).catch(() => {
+        });
         state.store = store;
         state.initialized = true;
         return store;
@@ -1098,7 +1191,8 @@ async function realmemoryPlugin(ctx) {
       event
     }) => {
       if (event.type === "session.created") {
-        const sid = event?.properties?.sessionID;
+        const created = event?.properties;
+        const sid = created?.sessionID ?? created?.info?.id;
         if (sid) {
           resetProbeForSession(state.probe, sid);
           state.sessionId = sid;
@@ -1113,7 +1207,8 @@ async function realmemoryPlugin(ctx) {
             scope: "all",
             limit: state.config.maxRecallResults || 5,
             threshold: state.config.recallThreshold || 0.3,
-            traverse: true
+            traverse: true,
+            passive: true
           });
           results.forEach((r) => state.injectedMemoryIds.add(r.memory.id));
           if (results.length > 0) {
@@ -1243,7 +1338,10 @@ async function realmemoryPlugin(ctx) {
                 await checkSentinelLanded(
                   store,
                   state.probe,
-                  () => fetchSessionTranscript(ctx, idleSid)
+                  async () => {
+                    const messages = await fetchSessionMessages(ctx, idleSid);
+                    return messages && messages.map((m) => `${m.role}: ${m.text.replace(/\n/g, " ")}`).join("\n");
+                  }
                 );
               } catch {
               }
@@ -1251,6 +1349,8 @@ async function realmemoryPlugin(ctx) {
             });
           }
         }
+        void getStore().then((store) => syncOutcomeStats(store, state.outcomeStats, state.config?.projectId)).catch(() => {
+        });
         if (state.config.brainLoop !== false) {
           if (state.deltaTurnDone) {
             state.deltaTurnDone = false;
@@ -1260,19 +1360,8 @@ async function realmemoryPlugin(ctx) {
               let assistantText = "";
               const idleSid2 = event?.properties?.sessionID;
               if (idleSid2) {
-                try {
-                  const transcript = await fetchSessionTranscript(ctx, idleSid2);
-                  if (transcript) {
-                    const lines = transcript.split("\n");
-                    for (let i = lines.length - 1; i >= 0; i--) {
-                      if (lines[i].startsWith("assistant:")) {
-                        assistantText = lines[i].slice("assistant:".length).trim();
-                        break;
-                      }
-                    }
-                  }
-                } catch {
-                }
+                const messages = await fetchSessionMessages(ctx, idleSid2);
+                assistantText = messages?.filter((m) => m.role === "assistant").pop()?.text ?? "";
               }
               await evaluateDelta(
                 store,
@@ -1289,10 +1378,8 @@ async function realmemoryPlugin(ctx) {
                   sessionId: state.sessionId ?? void 0,
                   lastUserText: state.lastUserText,
                   lastUserIntent: state.lastUserIntent,
-                  lastToolCapture: lastTcForPostDelta,
                   lastPredictionOutcome: state.lastPredictionOutcome,
                   lastBlock: state.lastBlock,
-                  reflexCache: state.reflexCache ? { rules: state.reflexCache.rules, arousal: state.reflexCache.arousal } : null,
                   injectedMemoryIds: state.injectedMemoryIds,
                   lastInjectedMemoryIds: state.lastInjectedMemoryIds,
                   config: state.config
@@ -1432,18 +1519,32 @@ async function realmemoryPlugin(ctx) {
             try {
               const store = await getStore();
               const provider = config.summaryProvider;
-              const transcript = await fetchSessionTranscript(ctx, sessionID);
-              if (!transcript) {
+              const messages = await fetchSessionMessages(ctx, sessionID) ?? [];
+              const alreadyDone = state.summarizedUpTo.get(sessionID) ?? await loadSummarizedUpTo(store, sessionID);
+              const fresh = messages.slice(alreadyDone);
+              if (!isSubstantive(fresh)) {
                 await log(
                   "info",
                   "Session idle \u2014 summarization skipped (no substantive transcript)"
                 );
                 return;
               }
-              const response = await callSummaryProvider(
-                provider,
-                buildSummarizationPrompt(transcript)
-              );
+              if (alreadyDone > 0 && fresh.length < RESUMMARIZE_AFTER_MESSAGES) {
+                await log("debug", "Session idle \u2014 summarization skipped (too little is new)");
+                return;
+              }
+              state.summarizedUpTo.set(sessionID, messages.length);
+              let response;
+              try {
+                response = await callSummaryProvider(
+                  provider,
+                  buildSummarizationPrompt(formatTranscript(fresh))
+                );
+              } catch (error) {
+                state.summarizedUpTo.set(sessionID, alreadyDone);
+                throw error;
+              }
+              await saveSummarizedUpTo(store, sessionID, messages.length);
               const memories = parseSummarizationResponse(response);
               if (memories.length === 0) {
                 await log("info", "Session idle \u2014 LLM returned no parseable memories");
@@ -1484,7 +1585,7 @@ async function realmemoryPlugin(ctx) {
     // overwrites pendingInjection). The transform hook delivers both.
     //
     // Synthetic-brain Phase 2: predict + stash. Runs for BOTH match and
-    // no-match calls (the uncertain default is the issue's headline behavior).
+    // no-match calls (no match → the learned success rate, an in-RAM lookup).
     // Gated ONLY on brain.predictionError !== false, independent of the
     // reflex/inhibition gates — a user who turns off warn notes still gets
     // prediction-error learning.
@@ -1500,6 +1601,7 @@ async function realmemoryPlugin(ctx) {
       const inhibition = brainConfig.brain?.inhibition ?? "warn";
       const currentArgs = input.args ?? output.args ?? {};
       const currentArgsKey = safeArgsKey(currentArgs);
+      const expectedRate = successRate(state.outcomeStats, { tool: input.tool, args: currentArgs });
       if (state.lastBlock && state.lastBlock.tool === input.tool && state.lastBlock.argsKey === currentArgsKey) {
         const blocked = state.lastBlock;
         state.lastBlock = null;
@@ -1525,7 +1627,7 @@ async function realmemoryPlugin(ctx) {
         if (brainConfig.brain?.predictionError !== false) {
           const cache2 = state.reflexCache;
           const rule2 = cache2 && cache2.rules.length > 0 ? matchCall(cache2, { tool: input.tool, args: currentArgs }) : null;
-          const prediction = predictOutcome(rule2);
+          const prediction = predictOutcome(rule2, expectedRate);
           const callId = `${input.tool}:${hashArgs(currentArgs)}:${state.predictionCounter++}`;
           state.pendingPredictions.set(callId, prediction);
           emit(
@@ -1564,7 +1666,7 @@ async function realmemoryPlugin(ctx) {
           }
         })();
         if (brainConfig.brain?.predictionError !== false) {
-          const prediction = predictOutcome(rule);
+          const prediction = predictOutcome(rule, expectedRate);
           const callId = `${input.tool}:${hashArgs(currentArgs)}:${state.predictionCounter++}`;
           state.pendingPredictions.set(callId, prediction);
           emit(
@@ -1636,7 +1738,7 @@ async function realmemoryPlugin(ctx) {
         })();
       }
       if (brainConfig.brain?.predictionError !== false) {
-        const prediction = predictOutcome(rule);
+        const prediction = predictOutcome(rule, expectedRate);
         const callId = `${input.tool}:${hashArgs(input.args ?? output.args)}:${state.predictionCounter++}`;
         state.pendingPredictions.set(callId, prediction);
         emit(
@@ -1646,8 +1748,9 @@ async function realmemoryPlugin(ctx) {
         );
       }
     },
-    // On tool execution: auto-capture learnings (if enabled, default true) +
+    // On tool execution: learn from failures (auto-capture, default true) +
     // synthetic-brain Phase 2: prediction error (surprise-driven encoding).
+    // An ordinary success writes nothing.
     // Non-blocking: the handler resolves immediately and all store work (DB
     // init + write) runs on a detached promise, so a slow write never blocks
     // the tool loop. Errors are logged, never thrown out of the handler.
@@ -1661,83 +1764,41 @@ async function realmemoryPlugin(ctx) {
         try {
           const store = await getStore();
           const args = input?.args ?? output?.args ?? {};
-          if (captureConfig?.autoCapture !== false) {
-            if (input.tool === "read") {
-              const filePath = args?.filePath || "";
-              if (isConfigOrSchemaFile(filePath)) {
-                const stored = await store.store({
-                  content: `Read ${filePath}`,
-                  type: "codebase_fact",
-                  scope: "project",
-                  confidence: 0.3,
-                  tags: ["auto-captured", "file-read"],
-                  metadata: { source: "tool.execute.after", tool: "read", filePath }
-                });
-                if (state.config.autoRelate !== false) {
-                  void store.maybeRelate(stored.id, stored.content, stored.type).catch(() => {
-                  });
-                }
-                emit(
-                  "encode.stored",
-                  { memoryId: stored.id, type: "codebase_fact", tool: "read", filePath },
-                  state.sessionId ?? void 0
-                );
-                await log("debug", `Auto-captured codebase_fact for ${filePath}`);
-                state.lastToolCapture = {
-                  tool: input.tool,
-                  filePath,
-                  isError: isErrorResult(String(output?.output ?? "")),
-                  timestamp: Date.now()
-                };
-              }
-            }
-            if (input.tool === "bash") {
-              const command = args?.command || "";
-              const result = String(output?.output ?? "");
-              if (isErrorResult(result)) {
-                const stored = await store.store({
-                  content: `Command failed: ${command.slice(0, 200)} \u2192 ${result.slice(0, 200)}`,
-                  type: "lesson_learned",
-                  scope: "project",
-                  confidence: 0.4,
-                  tags: ["auto-captured", "bash-error"],
-                  metadata: {
-                    source: "tool.execute.after",
-                    tool: "bash",
-                    command,
-                    severity: "medium"
-                  }
-                });
-                if (state.config.autoRelate !== false) {
-                  void store.maybeRelate(stored.id, stored.content, stored.type).catch(() => {
-                  });
-                }
-                emit(
-                  "encode.stored",
-                  { memoryId: stored.id, type: "lesson_learned", tool: "bash", command },
-                  state.sessionId ?? void 0
-                );
-                await log("debug", "Auto-captured lesson_learned from bash error");
-                state.lastToolCapture = {
-                  tool: input.tool,
-                  command,
-                  isError: isErrorResult(result),
-                  timestamp: Date.now()
-                };
-              }
-            }
+          const command = typeof args.command === "string" ? args.command : null;
+          const filePath = typeof args.filePath === "string" ? args.filePath : null;
+          const call = { tool: input.tool, args };
+          const text = String(output?.output ?? "");
+          const exit = output?.metadata?.exit;
+          const actual = classifyOutcome(input.tool, output?.output, isErrorResult, {
+            exit: typeof exit === "number" ? exit : null,
+            command: command ?? void 0
+          });
+          const autoCapture = captureConfig?.autoCapture !== false;
+          const predictionError = brainConfig.brain?.predictionError !== false;
+          const reflexEnabled = state.config.brain?.reflex !== false;
+          const isConfigRead = input.tool === "read" && filePath !== null && isConfigOrSchemaFile(filePath);
+          if (autoCapture && (isConfigRead || input.tool === "bash" && !actual.success)) {
+            state.lastToolCapture = {
+              tool: input.tool,
+              ...command !== null ? { command } : {},
+              ...filePath !== null ? { filePath } : {},
+              isError: !actual.success,
+              timestamp: Date.now()
+            };
           }
-          if (brainConfig.brain?.predictionError !== false) {
+          let prediction = null;
+          let surprise = 0;
+          const failedBefore = hasFailedBefore(state.outcomeStats, call);
+          if (predictionError) {
             const callId = consumePrediction(
               state.pendingPredictions,
               input.tool,
               input.args ?? output?.args
             );
             if (callId) {
-              const prediction = state.pendingPredictions.get(callId);
+              prediction = state.pendingPredictions.get(callId);
               state.pendingPredictions.delete(callId);
-              const actual = classifyOutcome(input.tool, output?.output, isErrorResult);
-              const surprise = computeSurprise(prediction, actual);
+              surprise = computeSurprise(prediction, actual);
               const bin = surpriseBin(surprise);
               emit(
                 "predict.resolved",
@@ -1749,65 +1810,96 @@ async function realmemoryPlugin(ctx) {
                 1,
                 state.sessionId ?? void 0
               );
-              let encodedMemoryId = null;
-              if (shouldEncode(surprise)) {
-                const m = await store.store({
-                  content: describe({ tool: input.tool, args }, actual),
-                  type: "lesson_learned",
-                  scope: "project",
-                  confidence: 0.4 + 0.4 * surprise,
-                  tags: ["prediction-error"],
-                  metadata: {
-                    surprise,
-                    predicted: prediction,
-                    source: "prediction-error",
-                    tool: input.tool,
-                    command: args?.command ?? null,
-                    filePath: args?.filePath ?? null
-                  }
-                });
-                encodedMemoryId = m.id;
-                if (state.config.autoRelate !== false) {
-                  void store.maybeRelate(m.id, m.content, m.type).catch(() => {
-                  });
+            }
+            recordOutcome(state.outcomeStats, call, actual.success);
+          }
+          const encode = prediction !== null && shouldEncode(surprise);
+          let encodedMemoryId = null;
+          let weakened = 0;
+          if (!actual.success) {
+            const capture = autoCapture && input.tool === "bash";
+            if (capture || encode) {
+              const confidence = encode ? 0.4 + 0.4 * surprise : 0.4;
+              const [known] = await store.findFailureLessons({ tool: input.tool, command, filePath });
+              const lesson = known ? await store.update(known.id, {
+                reinforce: true,
+                confidence: Math.max(known.confidence, confidence)
+              }) : await store.store({
+                content: capture ? `Command failed: ${(command ?? "").slice(0, 200)} \u2192 ${text.slice(0, 200)}` : describe(call, actual, prediction),
+                type: "lesson_learned",
+                scope: "project",
+                confidence,
+                tags: [
+                  ...capture ? ["auto-captured", "bash-error"] : [],
+                  ...encode ? ["prediction-error"] : []
+                ],
+                metadata: {
+                  source: encode ? "prediction-error" : "tool.execute.after",
+                  tool: input.tool,
+                  command,
+                  filePath,
+                  ...capture ? { severity: "medium" } : {},
+                  ...encode ? { surprise, predicted: prediction } : {}
                 }
-                emit(
-                  "encode.stored",
-                  { memoryId: m.id, type: "lesson_learned", tool: input.tool, surprise },
-                  state.sessionId ?? void 0
-                );
-                if (surprise > 0.7 && state.reflexCache) {
-                  const newRule = compileRule(m);
-                  if (newRule) addRule(state.reflexCache, newRule);
-                }
-                await log("debug", `Prediction error: encoded lesson (surprise=${surprise.toFixed(2)}, bin=${bin})`);
-              } else if (prediction.sourceMemoryId) {
-                await store.update(prediction.sourceMemoryId, { reinforce: true }).catch(() => {
+              });
+              if (encode) encodedMemoryId = lesson.id;
+              if (!known && state.config.autoRelate !== false) {
+                void store.maybeRelate(lesson.id, lesson.content, lesson.type).catch(() => {
                 });
+              }
+              if (known) {
                 emit(
                   "encode.reinforced",
-                  { memoryId: prediction.sourceMemoryId, tool: input.tool },
+                  { memoryId: lesson.id, tool: input.tool },
+                  state.sessionId ?? void 0
+                );
+              } else {
+                emit(
+                  "encode.stored",
+                  { memoryId: lesson.id, type: "lesson_learned", tool: input.tool, ...command ? { command } : {}, surprise },
                   state.sessionId ?? void 0
                 );
               }
-              state.lastPredictionOutcome = {
-                prediction,
-                actual,
-                surprise,
-                encodedMemoryId
+              const cached = state.reflexCache?.rules.some((r) => r.memoryId === lesson.id);
+              if (reflexEnabled && state.reflexCache && (surprise > 0.7 || cached)) {
+                refreshRule(state.reflexCache, lesson);
+              }
+              await log("debug", `Failure lesson ${known ? "reinforced" : "stored"} (surprise=${surprise.toFixed(2)})`);
+            }
+            if (prediction?.sourceMemoryId && !encode && prediction.sourceMemoryId !== encodedMemoryId) {
+              await store.update(prediction.sourceMemoryId, { reinforce: true }).catch(() => {
+              });
+              emit(
+                "encode.reinforced",
+                { memoryId: prediction.sourceMemoryId, tool: input.tool },
+                state.sessionId ?? void 0
+              );
+            }
+          } else if (prediction && (prediction.sourceMemoryId || failedBefore)) {
+            for (const lesson of await store.findFailureLessons({ tool: input.tool, command, filePath })) {
+              const weaker = await store.update(lesson.id, {
+                confidence: lesson.confidence * EXTINCTION_FACTOR
+              });
+              if (state.reflexCache) refreshRule(state.reflexCache, weaker);
+              weakened++;
+            }
+            if (weakened > 0) {
+              await store.recordMetric("lesson_weakened", weakened, state.sessionId ?? void 0);
+            }
+          }
+          if (prediction) {
+            state.lastPredictionOutcome = { prediction, actual, surprise, encodedMemoryId };
+            if (encodedMemoryId) {
+              state.workingMemory.freshLessons = {
+                content: `- ${describe(call, actual, prediction)}`,
+                memoryIds: [encodedMemoryId]
               };
-              if (shouldEncode(surprise) && encodedMemoryId) {
-                state.workingMemory.freshLessons = {
-                  content: `- ${describe({ tool: input.tool, args }, actual)}`,
-                  memoryIds: [encodedMemoryId]
-                };
-              }
-              if (surprise >= 0.2) {
-                state.workingMemory.openPredictions = {
-                  content: `**Prediction error** (${input.tool}): expected ${actual.success ? "failure" : "success"}, observed ${actual.success ? "success" : "error"} (surprise=${surprise.toFixed(2)})`,
-                  memoryIds: encodedMemoryId ? [encodedMemoryId] : []
-                };
-              }
+            }
+            if (prediction.willSucceed !== actual.success && (encodedMemoryId || weakened > 0)) {
+              state.workingMemory.openPredictions = {
+                content: `**Prediction error** (${input.tool}): expected ${prediction.willSucceed ? "success" : "failure"}, observed ${actual.success ? "success" : "error"} (surprise=${surprise.toFixed(2)})`,
+                memoryIds: encodedMemoryId ? [encodedMemoryId] : []
+              };
             }
           }
         } catch (error) {
@@ -1867,40 +1959,9 @@ async function realmemoryPlugin(ctx) {
                 // 0.4 + 0.4 * 1.0
               }).catch(() => {
               });
-              await store.recordMetric(
-                "prediction_error:high",
-                1,
-                state.sessionId ?? void 0
-              );
-            } else {
-              const m = await store.store({
-                content: `User correction (max prediction error): ${content.slice(0, 200)}`,
-                type: "lesson_learned",
-                scope: "project",
-                confidence: 0.8,
-                // 0.4 + 0.4 * 1.0
-                tags: ["prediction-error", "user-correction"],
-                metadata: {
-                  surprise: 1,
-                  predicted: outcome.prediction,
-                  actual: outcome.actual,
-                  source: "prediction-error",
-                  intent: "correction"
-                }
-              });
-              void store.maybeRelate(m.id, m.content, m.type).catch(() => {
-              });
-              await store.recordMetric(
-                "prediction_error:high",
-                1,
-                state.sessionId ?? void 0
-              );
-              if (state.reflexCache) {
-                const newRule = compileRule(m);
-                if (newRule) addRule(state.reflexCache, newRule);
-              }
             }
-            await log("debug", "Prediction error: user correction encoded at max salience");
+            await store.recordMetric("prediction_error:high", 1, state.sessionId ?? void 0);
+            await log("debug", "Prediction error: user correction recorded");
           } catch (error) {
             await log(
               "error",
@@ -1918,7 +1979,8 @@ async function realmemoryPlugin(ctx) {
             scope: "all",
             limit: recallLimit,
             threshold: config.recallThreshold || 0.3,
-            traverse: true
+            traverse: true,
+            passive: true
           });
           const newResults = results.filter(
             (r) => !state.injectedMemoryIds.has(r.memory.id)

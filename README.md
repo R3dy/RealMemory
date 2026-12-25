@@ -133,11 +133,11 @@ Routes: `/` (neural graph), `/memories` (index), `/domains` (atlas),
 realmemory has six layers:
 
 - **Storage** — a local SQLite database holds every memory as a typed record with content, tags, scope, confidence, weight, timestamps, and an optional vector embedding. Full-text search (FTS5) and the embedding column are indexed alongside the row table.
-- **Weighting** — every memory carries a composite weight in `[0, 1]`, computed as `recencyFactor × relevanceFactor × frequencyFactor × confidenceFactor`. Recency decays exponentially (half-life configurable); frequency scales logarithmically with a 0.5 baseline so fresh memories are never zero-weighted; confidence is adjusted up by `reinforces` edges and down by `contradicts` edges. Memories below the archive threshold are auto-archived by `decay()`.
+- **Weighting** — every memory carries a composite weight in `[0, 1]`, computed as `recencyFactor × relevanceFactor × frequencyFactor × confidenceFactor`. Recency decays exponentially (half-life configurable); frequency scales logarithmically with a 0.5 baseline so fresh memories are never zero-weighted; confidence is adjusted up by deliberate `reinforces` edges and down by `contradicts` edges. Being injected automatically does not raise a memory's weight; being recalled on purpose does. Memories below the archive threshold are auto-archived by `decay()`.
 - **Relationships** — a directed graph of typed edges between memories (`reinforces`, `contradicts`, `extends`, `exception_to`, `derived_from`). `reinforces` boosts the source's confidence; `contradicts` decays the target's. Recall traverses one hop in both directions to surface structurally-related context that pure similarity search would miss.
 - **Recall** — hybrid. When an embedding provider is configured, the query is embedded and scored by cosine similarity against every matching memory's vector; memories without embeddings fall back to FTS5 keyword matching. When no provider is configured (or it failed to load), recall is keyword-only via FTS5 bm25. Results are ranked by `relevance × storedWeight`, then augmented with related memories.
-- **Synthetic brain** — four cognitive subsystems on top of the store: a **reflex layer** that blocks/rewrites/warns on tool calls based on stored rules, **prediction-error** tracking that records surprise when bash/read outcomes diverge from expectation, a **working-memory window** that injects a rolling view of recent memories into every turn, and **offline consolidation** that clusters episodic memories and promotes repeated patterns into durable `task_pattern` rules.
-- **Hooks** — the OpenCode plugin wires recall to `session.created` (auto-recall on startup), `chat.message` (auto-recall on user messages), `session.idle` (preference-compliance evaluation + summarization), `session.compacting` (dedup + decay + consolidation), `tool.execute.after` (auto-capture + reflex evaluation + prediction-error recording), and `experimental.chat.system.transform` (recall injection into the system prompt — merged into the host's single system-prompt message, never a second system message).
+- **Synthetic brain** — four cognitive subsystems on top of the store: a **reflex layer** that blocks/rewrites/warns on tool calls based on stored rules, **prediction-error** tracking that learns how often each kind of command succeeds and keeps a lesson only when one unexpectedly fails (the lesson fades once the command works again), a **working-memory window** that injects a rolling view of recent memories into every turn, and **offline consolidation** that clusters episodic memories and promotes repeated patterns into durable `task_pattern` rules.
+- **Hooks** — the OpenCode plugin wires recall to `session.created` (auto-recall on startup), `chat.message` (auto-recall on user messages), `session.idle` (preference-compliance evaluation + summarization), `session.compacting` (dedup + decay + consolidation), `tool.execute.after` (failure capture + prediction-error recording), and `experimental.chat.system.transform` (recall injection into the system prompt — merged into the host's single system-prompt message, never a second system message).
 - **MCP server** — twelve tools exposed over stdio, so the memory is accessible from any MCP client — other agents, automation scripts, or other tools in the ecosystem.
 
 > **Runtime dependency cap: 3.** `@huggingface/transformers` (local embeddings), `@modelcontextprotocol/sdk` (MCP server), and `better-sqlite3` (storage) — plus `zod` for validation. Enforced by a CI test. Every browser-side viz library (Three.js, react-three-fiber, Tailwind) is a devDependency, compiled to static assets under `src/browser/static/ui/` and served to the browser — never a Node runtime dep.
@@ -180,7 +180,7 @@ Files may use JSONC (`//` comments are stripped). Missing files and invalid JSON
   // Default: 5
   "maxRecallResults": 5,
 
-  // Auto-capture learnings from tool execution (file reads, bash errors).
+  // Keep a lesson when a command fails. Successful calls are never stored.
   // Default: true
   "autoCapture": true,
 
@@ -361,7 +361,37 @@ and a two-pathway cognition model (deliberative hooks on
 `session.compacting`/`session.idle` vs reflex interception on
 `tool.execute.before`). Full design docs in [`docs/architecture/`](./docs/architecture/).
 
+## Upgrading from v0.20 or earlier
+
+Older versions stored a row for almost every tool call ("expected success, observed success", "Read package.json", "I used bash this session"). New versions don't, but the old rows stay in your database and still take up recall space. From a clone of this repository, after `npm install`, list them with:
+
+```bash
+node dist/bin.js --clean-noise
+```
+
+That changes nothing. To archive them:
+
+```bash
+node dist/bin.js --clean-noise --apply
+```
+
+The first line of output names the database it looked at. If a project sets its own `storagePath`, run the command from that project's directory, using the full path to `dist/bin.js`.
+
+Only rows that match the old templates exactly are touched, in every project in the database. Nothing is deleted, and the command prints the statement that undoes it.
+
 ## Changelog
+
+### v0.21.0
+
+- **Synthetic-purpose Phase 15 — stop the flood.** Ordinary successful tool calls no longer create memories. In a scripted 360-call workload the plugin now keeps 5 rows, not 118 (all 5 are commands that really failed), and `npm test` no longer triggers a reflex warning for having worked before.
+  - Success rates are learned per tool and command, replacing a fixed 50% guess that made every success look surprising.
+  - A lesson about a failed command loses confidence each time that command succeeds, and its reflex warning goes away. Lessons written by you or the agent are never weakened this way.
+  - Shell results are judged by exit code. "906 passed, 0 failed" used to count as a failure, and so did reading any file containing `error:`.
+  - Automatic recall and automatic similarity links no longer raise a memory's weight.
+  - One row per failure (was two) and one per user correction (was up to two).
+- **Fix: session transcripts are now read.** The plugin called a client method that does not exist, so `autoSummarize` and `recall_hit_rate` never worked on a real host. If you have `autoSummarize` on, it will now start making model calls: once a session has 3 messages, then once per 10 new ones.
+- **Fix: a config file containing a URL was ignored entirely.** `//` inside a string was treated as a comment, so setting `summaryProvider.apiUrl` silently reset every option to its default.
+- **New: `--clean-noise [--apply]`** archives the rows older versions left behind. See [Upgrading](#upgrading-from-v020-or-earlier).
 
 ### v0.19.0
 
