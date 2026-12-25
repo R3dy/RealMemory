@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { ArrowUpRight, Maximize2, Minus, Plus, Search, X } from 'lucide-react';
-import BasaltField, { type BasaltFieldHandle, type FieldLens } from '@/components/field/BasaltField';
+import BasaltField, { type FieldLens } from '@/components/field/BasaltField';
+import type { CortexHandle } from '@/components/cortex/CortexView';
+import { webglAvailable } from '@/components/cortex/webgl';
 import FieldTimeline from '@/components/field/FieldTimeline';
 import MemoryDossier from '@/components/memory/MemoryDossier';
 import { Hex, TypeTag } from '@/components/memory/parts';
 import { getDataSourceInfo, getMemory, type Memory } from '@/lib/data';
 import { NO_DOMAIN, layoutField } from '@/lib/field-layout';
-import { describeEvent, memoryIdsOf, useLiveFeed } from '@/lib/live-events';
+import { describeEvent, useLiveFeed, useLivePings } from '@/lib/live-events';
 import { TYPE_COLOR, TYPE_LABEL, TYPE_ORDER, daysUntilArchive, headlineOf, isRecent, relativeTime, strengthOf } from '@/lib/memory-model';
 import { uiStore, useUiStore } from '@/lib/ui-store';
 import { useBrainStream } from '@/lib/use-brain-stream';
@@ -15,10 +17,17 @@ import { useMemories } from '@/lib/use-memories';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/utils';
 
+// three.js is only loaded for the cortex view
+const CortexView = lazy(() => import('@/components/cortex/CortexView'));
+
+type View = 'cortex' | 'map';
+
 /**
- * FIELD: the home screen. Every memory is a basalt column; domains are
- * islands. It answers "what does my agent know, what is strong, what is
- * fading, what did it just use?" at a glance.
+ * CORTEX: the home screen. Every memory is a neuron in a 3D cortex, every
+ * stored link a synapse, every domain a lobe; recalls light up and spread
+ * along links in real time. The Map view shows the same memories as a flat
+ * basalt field (and is the fallback without WebGL). Both answer "what does my
+ * agent know, what is strong, what is fading, what did it just use?"
  */
 export default function Home() {
   const { memories, edges } = useMemories();
@@ -27,7 +36,9 @@ export default function Home() {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
   const isWide = useWide();
-  const fieldRef = useRef<BasaltFieldHandle>(null);
+  const fieldRef = useRef<CortexHandle>(null);
+  const [gl] = useState(() => webglAvailable());
+  const view: View = gl && params.get('view') !== 'map' ? 'cortex' : 'map';
 
   const [lens, setLens] = useState<FieldLens>('state');
   const [query, setQuery] = useState('');
@@ -52,20 +63,7 @@ export default function Home() {
   // live pings from the brain stream (or the demo replay)
   const stream = useBrainStream();
   const live = useLiveFeed(stream);
-  const [pings, setPings] = useState<Map<string, number>>(new Map());
-  const lastSeq = useRef(0);
-  useEffect(() => {
-    const fresh = live.events.filter((e) => e.seq > lastSeq.current);
-    if (!fresh.length) return;
-    lastSeq.current = fresh[fresh.length - 1].seq;
-    setPings((prev) => {
-      const next = new Map(prev);
-      const t = Date.now();
-      for (const ev of fresh) memoryIdsOf(ev).forEach((id, i) => next.set(id, t + i * 90));
-      for (const [id, at] of next) if (t - at > 4000) next.delete(id);
-      return next;
-    });
-  }, [live.events]);
+  const pings = useLivePings(live.events);
   const lastEvent = live.events[live.events.length - 1];
 
   const [now] = useState(() => Date.now());
@@ -103,6 +101,17 @@ export default function Home() {
     [params, setParams],
   );
 
+  const setView = useCallback(
+    (v: View) => {
+      const next = new URLSearchParams(params);
+      if (v === 'map') next.set('view', 'map');
+      else next.delete('view');
+      setParams(next, { replace: true });
+      setHover(null);
+    },
+    [params, setParams],
+  );
+
   // honour ?domain= on first load
   useEffect(() => {
     if (domainParam) {
@@ -110,7 +119,7 @@ export default function Home() {
       return () => clearTimeout(t);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layout]);
+  }, [layout, view]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -131,6 +140,9 @@ export default function Home() {
     [isWide, isMobile, short],
   );
 
+  const onSelect = useCallback((id: string | null) => select(id && id === selectedId ? null : id), [select, selectedId]);
+  const onHover = useCallback((id: string | null, at: { x: number; y: number } | null) => setHover(id && at ? { id, ...at } : null), []);
+
   const source = getDataSourceInfo().mode;
   const hoverMem = hover ? getMemory(hover.id) : undefined;
 
@@ -140,7 +152,24 @@ export default function Home() {
       <div className="rm-dotgrid pointer-events-none absolute inset-0 opacity-70" />
       <div className="pointer-events-none absolute inset-x-0 bottom-[-30%] h-[80%] bg-[radial-gradient(ellipse_at_center,rgba(250,47,76,0.10)_0%,rgba(83,18,35,0.08)_35%,transparent_65%)]" />
 
-      {memories.length > 0 ? (
+      {memories.length > 0 && view === 'cortex' ? (
+        <Suspense fallback={<div className="absolute inset-0 grid place-items-center"><p className="rm-eyebrow">Loading cortex</p></div>}>
+          <CortexView
+            ref={fieldRef}
+            memories={memories}
+            edges={edges}
+            lens={lens}
+            selectedId={selectedId}
+            matches={matches}
+            playhead={playhead}
+            pings={pings}
+            insets={insets}
+            reducedMotion={reducedMotion}
+            onSelect={onSelect}
+            onHover={onHover}
+          />
+        </Suspense>
+      ) : memories.length > 0 ? (
         <BasaltField
           ref={fieldRef}
           memories={memories}
@@ -153,8 +182,8 @@ export default function Home() {
           pings={pings}
           insets={insets}
           reducedMotion={reducedMotion}
-          onSelect={(id) => select(id && id === selectedId ? null : id)}
-          onHover={(id, at) => setHover(id && at ? { id, ...at } : null)}
+          onSelect={onSelect}
+          onHover={onHover}
         />
       ) : (
         <div className="absolute inset-0 grid place-items-center px-6 text-center">
@@ -169,7 +198,7 @@ export default function Home() {
       {/* headline + controls */}
       <div className="pointer-events-none absolute left-0 top-0 z-10 w-full px-4 pt-5 sm:px-8 sm:pt-8 lg:w-auto lg:max-w-[620px]">
         <p className="rm-eyebrow">
-          Memory field · {source === 'live' ? 'live' : source === 'import' ? 'imported' : 'demo data'}
+          Memory {view === 'cortex' ? 'cortex' : 'map'} · {source === 'live' ? 'live' : source === 'import' ? 'imported' : 'demo data'}
         </p>
         <h1 className="rm-display mt-3 whitespace-nowrap text-[clamp(28px,3.4vw,46px)]">
           {stats.total} memories<span className="dot">.</span>
@@ -179,11 +208,30 @@ export default function Home() {
           </span>
         </h1>
         <p className="mt-3 hidden max-w-[440px] text-[14px] leading-[1.6] text-dim sm:block [@media(max-height:820px)]:hidden">
-          Each column is one thing your agent remembers. Taller is stronger. <span className="text-red-soft">Red tops</span> were used in the last few
-          hours. What goes unused sinks and archives itself.
+          {view === 'cortex' ? (
+            <>
+              Each neuron is one thing your agent remembers, wired to related memories. Brighter is stronger. <span className="text-red-soft">Red neurons</span>{' '}
+              were used in the last few hours. Watch a recall fire and spread along its links.
+            </>
+          ) : (
+            <>
+              Each column is one thing your agent remembers. Taller is stronger. <span className="text-red-soft">Red tops</span> were used in the last few
+              hours. What goes unused sinks and archives itself.
+            </>
+          )}
         </p>
 
         <div className="pointer-events-auto mt-4 flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+          {gl && (
+            <div className="rm-seg shrink-0" role="group" aria-label="View">
+              <button type="button" aria-pressed={view === 'cortex'} onClick={() => setView('cortex')}>
+                Cortex
+              </button>
+              <button type="button" aria-pressed={view === 'map'} onClick={() => setView('map')}>
+                Map
+              </button>
+            </div>
+          )}
           <label className="relative flex h-[36px] min-w-[180px] items-center sm:min-w-[220px]">
             <Search size={14} className="pointer-events-none absolute left-3 text-faint" />
             <input
@@ -191,10 +239,10 @@ export default function Home() {
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Highlight memories…"
               className="rm-input h-[36px] pl-8 text-[13px]"
-              aria-label="Highlight memories on the field"
+              aria-label="Highlight memories"
             />
           </label>
-          <div className="rm-seg shrink-0" role="group" aria-label="Color tops by">
+          <div className="rm-seg shrink-0" role="group" aria-label="Color by">
             <button type="button" aria-pressed={lens === 'state'} onClick={() => setLens('state')}>
               Strength
             </button>
@@ -269,7 +317,7 @@ export default function Home() {
 
       {/* timeline + legend */}
       <div className={cn('absolute z-10 flex flex-col gap-2', isWide ? 'bottom-5 left-8 right-[436px]' : isMobile ? 'bottom-[84px] left-3 right-3' : 'bottom-5 left-5 right-5')}>
-        {!isMobile && <Legend lens={lens} archived={stats.archived} />}
+        {!isMobile && <Legend lens={lens} archived={stats.archived} view={view} />}
         <FieldTimeline memories={memories} playhead={playhead} onPlayhead={setPlayhead} />
       </div>
 
@@ -436,7 +484,34 @@ function MiniRow({ m, onPick, right, rightClass }: { m: Memory; onPick: (id: str
   );
 }
 
-function Legend({ lens, archived }: { lens: FieldLens; archived: number }) {
+function Legend({ lens, archived, view }: { lens: FieldLens; archived: number; view: View }) {
+  if (view === 'cortex') {
+    return (
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-[11.5px] text-dim">
+        {lens === 'state' ? (
+          <>
+            <LegendDot color="#dce8f8" label="Strong" />
+            <LegendDot color="#8fa3b3" label="Stable" />
+            <LegendDot color="#55606c" label="Fading" />
+            <LegendDot color="#fa2f4c" label="Used in last 6h" glow />
+          </>
+        ) : (
+          TYPE_ORDER.map((t) => <LegendDot key={t} color={TYPE_COLOR[t]} label={TYPE_LABEL[t]} />)
+        )}
+        <span className="flex items-center gap-1.5">
+          <svg width="18" height="8" viewBox="0 0 18 8" aria-hidden>
+            <path d="M1 7 Q9 -2 17 7" fill="none" stroke="#9fb0c0" strokeWidth="1" />
+          </svg>
+          Link
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="h-1.5 w-1.5 rounded-full bg-red shadow-[0_0_6px_2px_rgba(250,47,76,0.7)]" />
+          Recall signal
+        </span>
+        <span className="ml-auto hidden text-faint lg:inline">Drag to orbit · scroll to zoom · click a neuron</span>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-[11.5px] text-dim">
       {lens === 'state' ? (
@@ -459,6 +534,15 @@ function Legend({ lens, archived }: { lens: FieldLens; archived: number }) {
       )}
       <span className="ml-auto hidden text-faint lg:inline">Drag to move · scroll to zoom · click a column</span>
     </div>
+  );
+}
+
+function LegendDot({ color, label, glow }: { color: string; label: string; glow?: boolean }) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <span className="h-2 w-2 rounded-full" style={{ background: color, boxShadow: glow ? `0 0 6px 2px ${color}aa` : `0 0 5px ${color}66` }} />
+      {label}
+    </span>
   );
 }
 

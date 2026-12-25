@@ -3,7 +3,8 @@ import { Link } from 'react-router';
 import { ArrowUpRight } from 'lucide-react';
 import { Hex } from '@/components/memory/parts';
 import { getMemory, type Memory } from '@/lib/data';
-import { describeEvent, useLiveFeed } from '@/lib/live-events';
+import { describeEvent, useLiveFeed, useLivePings } from '@/lib/live-events';
+import LiveCortex from '@/components/cortex/LiveCortex';
 import { TYPE_COLOR, TYPE_LABEL, relativeTime } from '@/lib/memory-model';
 import { useBrainStream, type BrainEvent, type LivenessBadge } from '@/lib/use-brain-stream';
 import { cn } from '@/lib/utils';
@@ -45,6 +46,7 @@ export default function Brain() {
   const stream = useBrainStream();
   const { events, badge, isReplay } = useLiveFeed(stream);
   const cfg = BADGE_CONFIG[badge];
+  const pings = useLivePings(events);
 
   const described = useMemo(() => events.map((e) => ({ e, ...describeEvent(e, getMemory) })), [events]);
   const latest = described[described.length - 1];
@@ -85,6 +87,9 @@ export default function Brain() {
           <span className="text-[12.5px] text-faint">{cfg.hint}</span>
         </div>
       </header>
+
+      {/* the cortex, firing as events arrive */}
+      <LiveCortex pings={pings} caption={latest ? { stage: latest.stage, text: latest.text, color: STAGE_COLOR[latest.stage] ?? '#929aa6' } : null} replay={isReplay} />
 
       {/* the loop */}
       <section className="mt-10">

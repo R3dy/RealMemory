@@ -220,3 +220,25 @@ export function describeEvent(ev: BrainEvent, lookup: (id: string) => Memory | u
       return { stage: 'Event', text: ev.kind };
   }
 }
+
+/**
+ * Memory id -> when the brain stream last touched it (ms), for lighting up
+ * neurons and columns. Entries expire after a few seconds.
+ */
+export function useLivePings(events: BrainEvent[]) {
+  const [pings, setPings] = useState<Map<string, number>>(new Map());
+  const lastSeq = useRef(0);
+  useEffect(() => {
+    const fresh = events.filter((e) => e.seq > lastSeq.current);
+    if (!fresh.length) return;
+    lastSeq.current = fresh[fresh.length - 1].seq;
+    setPings((prev) => {
+      const next = new Map(prev);
+      const t = Date.now();
+      for (const ev of fresh) memoryIdsOf(ev).forEach((id, i) => next.set(id, t + i * 90));
+      for (const [id, at] of next) if (t - at > 4000) next.delete(id);
+      return next;
+    });
+  }, [events]);
+  return pings;
+}

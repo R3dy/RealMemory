@@ -23,6 +23,10 @@ describe("ui panels — Phase 8 honesty (no data-driving Math.random)", () => {
     "pages/Health.tsx",
     "lib/live-events.ts",
     "components/field/BasaltField.tsx",
+    "components/cortex/cortex-scene.ts",
+    "components/cortex/CortexView.tsx",
+    "components/cortex/LiveCortex.tsx",
+    "lib/cortex-layout.ts",
   ];
 
   for (const file of DATA_DRIVING_FILES) {

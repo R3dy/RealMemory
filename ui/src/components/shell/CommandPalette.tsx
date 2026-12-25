@@ -32,7 +32,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
       .filter(([d]) => !needle || d.includes(needle))
       .sort((a, b) => b[1] - a[1])
       .slice(0, needle ? 4 : 3)
-      .map(([d, n]) => ({ kind: 'domain', id: d, title: d, sub: `${n} memories · show on the field` }));
+      .map(([d, n]) => ({ kind: 'domain', id: d, title: d, sub: `${n} memories · show in the cortex` }));
     const memItems: Item[] = memories
       .filter((m) => {
         if (!needle) return m.status === 'active';

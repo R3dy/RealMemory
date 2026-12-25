@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { ArrowLeft, Hexagon, Search, X } from 'lucide-react';
+import { ArrowLeft, BrainCircuit, Search, X } from 'lucide-react';
 import MemoryDossier from '@/components/memory/MemoryDossier';
 import { Hex, WeightBar } from '@/components/memory/parts';
 import { getMemory, type Memory, type MemoryType } from '@/lib/data';
@@ -92,7 +92,7 @@ export default function Memories() {
             <ArrowLeft size={16} /> Library
           </button>
           <Link to={`/?m=${selected.id}`} className="rm-btn rm-btn-quiet ml-auto h-9 px-2 text-[13px]">
-            <Hexagon size={14} /> On the field
+            <BrainCircuit size={14} /> In the cortex
           </Link>
         </div>
         <div className="px-4 py-6">
@@ -208,7 +208,7 @@ export default function Memories() {
             <div className="mb-8 flex items-center gap-2">
               <p className="rm-label">Memory {list.findIndex((m) => m.id === selected.id) + 1 || '–'} of {list.length}</p>
               <Link to={`/?m=${selected.id}`} className="rm-btn ml-auto h-9 text-[12.5px]">
-                <Hexagon size={14} /> Show on the field
+                <BrainCircuit size={14} /> Show in the cortex
               </Link>
             </div>
             <MemoryDossier memory={selected} onOpenMemory={(mid) => navigate(`/memories/${mid}`)} />

@@ -25,9 +25,9 @@ automatically when relevant — local-first, no cloud, installable from git or n
 
 <div align="center">
 
-### The memory field: every memory is a basalt column, every domain an island
+### The memory cortex: every memory is a neuron, every link a synapse, and recalls fire in real time
 
-<img src="./docs/screenshots/field.png" alt="RealMemory field view: memories as hex columns grouped into domain islands; taller is stronger, red tops are in use" width="100%"/>
+<img src="./docs/screenshots/cortex.png" alt="RealMemory cortex view: memories as glowing neurons in a 3D brain, grouped into domain lobes and wired by their links; red neurons are in use" width="100%"/>
 
 </div>
 
@@ -63,7 +63,7 @@ agent uses it.
 | 🪝 | **Automatic recall** | Event hooks inject relevant memories on `session.created` and `chat.message` — no agent action required. |
 | 📸 | **Automatic capture** | Tool results (config reads, failed commands) are stored as memories automatically. |
 | 🧠 | **Synthetic brain** | A reflex layer (block/rewrite/warn), prediction-error tracking, a working-memory window, and offline consolidation turn memories into cognition. |
-| 🖥️ | **Memory field UI** | A localhost-only browser auto-starts: every memory as a hex column on a field of domain islands, a reading library, a live recall view and a health report. |
+| 🖥️ | **Memory cortex UI** | A localhost-only browser auto-starts: a 3D neural map of every memory that fires as your agent recalls, a flat map view, a reading library, a live recall view and a health report. |
 | 🔌 | **MCP server** | The same memory is reachable from any MCP-compatible client — 12 tools over stdio. |
 | 🔒 | **Local-first** | Embedded SQLite + a local ONNX embedding model. No cloud backend, no network calls at runtime. Three runtime dependencies, period. |
 
@@ -121,9 +121,10 @@ inside the MCP server process (turn it off with `autoStartBrowser: false` or
 
 | Screen | Screenshot |
 |---|---|
-| **Field** (`/`): every memory is a hex column, grouped into domain islands. Height is weight; red tops are in use; archived memories are dashed outlines. Replay the timeline to watch memory grow, and watch columns flash as your agent recalls them. | <img src="./docs/screenshots/field.png" alt="Field" width="100%"/> |
+| **Cortex** (`/`): a 3D neural network of your agent's memory. Every memory is a neuron, every stored link a synapse, every domain a lobe. Brighter is stronger, red neurons were used in the last few hours, and when the agent recalls or learns, that neuron fires and the signal spreads along its links. Orbit, zoom, click a neuron to fly to it and read it, or replay the timeline to watch the brain grow. Needs WebGL 2. | <img src="./docs/screenshots/cortex.png" alt="Cortex" width="100%"/> |
+| **Map** (`/?view=map`): the same memories flat, as hex columns on domain islands. Height is weight; red tops are in use; archived memories are dashed outlines. It is also the fallback when WebGL is off. | <img src="./docs/screenshots/field.png" alt="Map" width="100%"/> |
 | **Library** (`/memories`): a reading view. Filter by strength, type and domain; each memory opens in full with its lesson (assumed, reality, lesson), links, source and a decay forecast. | <img src="./docs/screenshots/library.png" alt="Library" width="100%"/> |
-| **Live** (`/live`): the agent's loop (perceive, recall, predict, reflex, learn, sleep) from the real event stream, the exact memories in its context right now, and a plain-English event log. | <img src="./docs/screenshots/live.png" alt="Live" width="100%"/> |
+| **Live** (`/live`): the cortex firing as events arrive, the agent's loop (perceive, recall, predict, reflex, learn, sleep) from the real event stream, the exact memories in its context right now, and a plain-English event log. | <img src="./docs/screenshots/live.png" alt="Live" width="100%"/> |
 | **Health** (`/health`): one score, the three signals behind it, the mistakes reflexes caught, and what will archive next. | <img src="./docs/screenshots/health.png" alt="Health" width="100%"/> |
 
 </div>
