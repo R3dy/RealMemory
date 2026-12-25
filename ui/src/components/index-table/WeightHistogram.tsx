@@ -64,7 +64,7 @@ export default function WeightHistogram({
       >
         {/* red zone shading under 0.05 (first bucket) */}
         <span
-          className="pointer-events-none absolute bottom-0 left-0 top-0 border-r border-dashed border-[rgba(255,51,85,0.5)] bg-[rgba(255,51,85,0.07)]"
+          className="pointer-events-none absolute bottom-0 left-0 top-0 border-r border-dashed border-[rgba(250,47,76,0.5)] bg-[rgba(250,47,76,0.07)]"
           style={{ width: `${(1 / BUCKETS) * 100}%` }}
         />
         {buckets.map((b, i) => {
@@ -88,7 +88,7 @@ export default function WeightHistogram({
                 onHoverBucket(b);
               }}
               onClick={() => onPick(b.min)}
-              title={`weight ${b.min.toFixed(2)}–${b.max.toFixed(2)} · ${b.count} engrams · click to set min weight`}
+              title={`weight ${b.min.toFixed(2)}–${b.max.toFixed(2)} · ${b.count} memories · click to set min weight`}
               className={cn(
                 'relative flex-1 rounded-t-[2px] transition-opacity duration-200',
                 hovered !== null && !isHover && 'opacity-35',
@@ -100,7 +100,7 @@ export default function WeightHistogram({
               }}
             >
               {isHover && (
-                <span className="absolute -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded border border-panel-border bg-[rgba(2,6,14,0.9)] px-1.5 py-0.5 font-mono text-[10px] text-hi">
+                <span className="absolute -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded border border-panel-border bg-[rgba(11,15,20,0.9)] px-1.5 py-0.5 font-mono text-[10px] text-hi">
                   {b.min.toFixed(2)}–{b.max.toFixed(2)} · {b.count}
                 </span>
               )}

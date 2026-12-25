@@ -95,9 +95,9 @@ export default function MemoryLabels({
             <div
               className="flex items-center gap-1.5 whitespace-nowrap rounded-sm border px-1.5 py-[3px] font-mono"
               style={{
-                borderColor: focus ? color : 'rgba(0,212,255,0.22)',
-                background: 'rgba(2,6,14,0.85)',
-                boxShadow: focus ? `0 0 10px ${color}55` : '0 0 6px rgba(0,212,255,0.12)',
+                borderColor: focus ? color : 'rgba(205,215,220,0.154)',
+                background: 'rgba(11,15,20,0.85)',
+                boxShadow: focus ? `0 0 10px ${color}55` : '0 0 6px rgba(205,215,220,0.084)',
                 fontSize: 10,
                 lineHeight: 1.2,
                 transform: 'translateZ(0)',
@@ -107,7 +107,7 @@ export default function MemoryLabels({
                 className="inline-block h-[7px] w-[3px] shrink-0"
                 style={{ backgroundColor: color, boxShadow: `0 0 5px ${color}` }}
               />
-              <span style={{ color: focus ? '#e8f6ff' : '#8fa9c7' }}>{content}</span>
+              <span style={{ color: focus ? '#f4f2ee' : '#cdd7dc' }}>{content}</span>
               <span className="font-bold" style={{ color: weightColor(n.weight) }}>
                 {n.weight.toFixed(2)}
               </span>

@@ -46,10 +46,10 @@ function StarDot({ cx, cy, payload }: DotProps) {
   return (
     <polygon
       points={starPoints(cx, cy, 5)}
-      fill="#b26bff"
-      stroke="#e8f6ff"
+      fill="#a78bfa"
+      stroke="#f4f2ee"
       strokeWidth={0.6}
-      style={{ filter: 'drop-shadow(0 0 6px #b26bff)' }}
+      style={{ filter: 'drop-shadow(0 0 6px #a78bfa)' }}
     />
   );
 }
@@ -83,22 +83,22 @@ export default function GrowthChart() {
 
   return (
     <HoloPanel
-      title="GROWTH & CONSOLIDATION · 30D"
+      title="Growth and consolidation · 30 days"
       className="h-full"
       headerRight={
         <div className="flex items-center gap-2">
           <span className="flex items-center gap-1.5 font-mono text-[10px] text-arc">
             <span className="h-2 w-2 rounded-[1px] bg-arc opacity-80" /> memories
           </span>
-          <span className="flex items-center gap-1.5 font-mono text-[10px] text-[#b26bff]">
-            <span className="h-[2px] w-3 bg-[#b26bff]" /> schemas
+          <span className="flex items-center gap-1.5 font-mono text-[10px] text-[#a78bfa]">
+            <span className="h-[2px] w-3 bg-[#a78bfa]" /> schemas
           </span>
           <button
             type="button"
             onClick={() => setShowBloat((b) => !b)}
             className={cn(
               'flex items-center gap-1.5 rounded-full border px-2 py-[1px] font-mono text-[10px] transition-all duration-300',
-              showBloat ? 'border-[#ffb627] text-reactor' : 'border-panel-border text-dim hover:text-reactor',
+              showBloat ? 'border-[#f5b342] text-reactor' : 'border-panel-border text-dim hover:text-reactor',
             )}
           >
             <span className={cn('h-[2px] w-3', showBloat ? 'bg-reactor' : 'bg-dim')} />
@@ -113,12 +113,12 @@ export default function GrowthChart() {
             <CartesianGrid {...GRID_PROPS} />
             <XAxis dataKey="date" tick={AXIS_TICK} tickLine={false} axisLine={false} interval={4} />
             <YAxis yAxisId="m" tick={AXIS_TICK} tickLine={false} axisLine={false} domain={['dataMin - 8', 'dataMax + 4']} />
-            <YAxis yAxisId="s" orientation="right" tick={{ ...AXIS_TICK, fill: '#b26bff' }} tickLine={false} axisLine={false} />
+            <YAxis yAxisId="s" orientation="right" tick={{ ...AXIS_TICK, fill: '#a78bfa' }} tickLine={false} axisLine={false} />
             {showBloat && (
               <YAxis yAxisId="b" hide domain={[0, 40]} />
             )}
             <Tooltip
-              cursor={{ fill: 'rgba(0,212,255,0.05)' }}
+              cursor={{ fill: 'rgba(205,215,220,0.035)' }}
               content={({ active, payload, label }) => {
                 if (!active || !payload) return null;
                 return (
@@ -126,7 +126,7 @@ export default function GrowthChart() {
                     {payload.map((p) => (
                       <TooltipRow
                         key={String(p.dataKey)}
-                        color={(p.color as string) ?? '#00d4ff'}
+                        color={(p.color as string) ?? '#dce8f8'}
                         name={String(p.name)}
                         value={p.dataKey === 'bloat' ? `${p.value}%` : p.value}
                       />
@@ -137,7 +137,7 @@ export default function GrowthChart() {
             />
             <Bar yAxisId="m" dataKey="memories" name="memories" isAnimationActive={inView} animationDuration={600} barSize={10}>
               {data.map((d) => (
-                <Cell key={d.date} fill="#00d4ff" fillOpacity={d.formation ? 0.9 : 0.45} />
+                <Cell key={d.date} fill="#dce8f8" fillOpacity={d.formation ? 0.9 : 0.45} />
               ))}
             </Bar>
             <Line
@@ -145,12 +145,12 @@ export default function GrowthChart() {
               type="stepAfter"
               dataKey="schemas"
               name="schemas (cum)"
-              stroke="#b26bff"
+              stroke="#a78bfa"
               strokeWidth={2}
               dot={<StarDot />}
               isAnimationActive={inView}
               animationDuration={1000}
-              style={{ filter: 'drop-shadow(0 0 5px rgba(178,107,255,0.6))' }}
+              style={{ filter: 'drop-shadow(0 0 5px rgba(167,139,250,0.6))' }}
             />
             {showBloat && (
               <Line
@@ -158,12 +158,12 @@ export default function GrowthChart() {
                 type="monotone"
                 dataKey="bloat"
                 name="bloat"
-                stroke="#ffb627"
+                stroke="#f5b342"
                 strokeWidth={1.5}
                 strokeDasharray="5 3"
                 dot={false}
                 isAnimationActive={inView}
-                style={{ filter: 'drop-shadow(0 0 5px rgba(255,182,39,0.5))' }}
+                style={{ filter: 'drop-shadow(0 0 5px rgba(245,179,66,0.5))' }}
               />
             )}
           </ComposedChart>

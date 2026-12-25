@@ -32,16 +32,16 @@ export interface BrainRegion {
  * from 0,-1.9,-0.75 to 0,-4.9,0.45).
  */
 export const BRAIN_REGIONS: BrainRegion[] = [
-  { name: 'Left Frontal',    anchor: [-2.3,  1.4,  2.4], radius: 1.1, color: '#ff3355' }, // scar red
-  { name: 'Right Frontal',   anchor: [ 2.3,  1.4,  2.4], radius: 1.1, color: '#22ff88' }, // synapse green
-  { name: 'Left Parietal',   anchor: [-2.0,  2.0, -1.2], radius: 1.0, color: '#4da6ff' }, // electric blue
-  { name: 'Right Parietal',  anchor: [ 2.0,  2.0, -1.2], radius: 1.0, color: '#ffd319' }, // datum amber
-  { name: 'Left Temporal',   anchor: [-2.6, -0.7,  1.0], radius: 0.9, color: '#b26bff' }, // engram violet
-  { name: 'Right Temporal',  anchor: [ 2.6, -0.7,  1.0], radius: 0.9, color: '#ff9f1c' }, // reactor orange
-  { name: 'Left Occipital',  anchor: [-1.6,  0.4, -2.6], radius: 0.8, color: '#00d4ff' }, // arc cyan
-  { name: 'Right Occipital', anchor: [ 1.6,  0.4, -2.6], radius: 0.8, color: '#ff6b9d' }, // pink
-  { name: 'Cerebellum',      anchor: [ 0,   -2.4, -2.0], radius: 0.7, color: '#7de9ff' }, // arc soft
-  { name: 'Brain Stem',      anchor: [ 0,   -3.3,  0.1], radius: 0.4, color: '#8a97ab' }, // static gray (uncategorized)
+  { name: 'Left Frontal',    anchor: [-2.3,  1.4,  2.4], radius: 1.1, color: '#fa2f4c' }, // signal red
+  { name: 'Right Frontal',   anchor: [ 2.3,  1.4,  2.4], radius: 1.1, color: '#22c55e' }, // solve green
+  { name: 'Left Parietal',   anchor: [-2.0,  2.0, -1.2], radius: 1.0, color: '#6ea8fe' }, // ice blue
+  { name: 'Right Parietal',  anchor: [ 2.0,  2.0, -1.2], radius: 1.0, color: '#f5b342' }, // amber
+  { name: 'Left Temporal',   anchor: [-2.6, -0.7,  1.0], radius: 0.9, color: '#a78bfa' }, // violet
+  { name: 'Right Temporal',  anchor: [ 2.6, -0.7,  1.0], radius: 0.9, color: '#fb8a3c' }, // orange
+  { name: 'Left Occipital',  anchor: [-1.6,  0.4, -2.6], radius: 0.8, color: '#2dd4bf' }, // teal
+  { name: 'Right Occipital', anchor: [ 1.6,  0.4, -2.6], radius: 0.8, color: '#f472b6' }, // pink
+  { name: 'Cerebellum',      anchor: [ 0,   -2.4, -2.0], radius: 0.7, color: '#dce8f8' }, // ice
+  { name: 'Brain Stem',      anchor: [ 0,   -3.3,  0.1], radius: 0.4, color: '#9ba5a7' }, // muted steel (uncategorized)
 ];
 
 /** Region index for undefined-domain memories (Brain Stem — gray, "uncategorized"). */

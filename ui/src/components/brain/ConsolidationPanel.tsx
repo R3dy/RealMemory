@@ -85,7 +85,7 @@ export default function ConsolidationPanel() {
 
   return (
     <HoloPanel
-      title="CONSOLIDATE · EPISODIC → SEMANTIC"
+      title="Consolidation · episodes to schemas"
       className="h-full"
       headerRight={<span className="micro-label">metric: schema_formation</span>}
     >
@@ -106,7 +106,7 @@ export default function ConsolidationPanel() {
                       y1={a.y + 8}
                       x2={b.x + 6}
                       y2={b.y + 8}
-                      stroke="rgba(255,51,85,0.3)"
+                      stroke="rgba(250,47,76,0.3)"
                       strokeWidth="0.4"
                       strokeDasharray="2 1.5"
                       vectorEffect="non-scaling-stroke"
@@ -146,7 +146,7 @@ export default function ConsolidationPanel() {
                 }}
               >
                 <span className="h-2 w-2 shrink-0 rounded-full bg-danger shadow-[0_0_6px_var(--danger)]" />
-                <span className="truncate rounded border border-[rgba(255,51,85,0.3)] bg-[rgba(255,51,85,0.07)] px-1.5 py-0.5 font-mono text-[9.5px] text-mid">
+                <span className="truncate rounded border border-[rgba(250,47,76,0.3)] bg-[rgba(250,47,76,0.07)] px-1.5 py-0.5 font-mono text-[9.5px] text-mid">
                   {ep}
                 </span>
               </motion.div>
@@ -166,17 +166,16 @@ export default function ConsolidationPanel() {
                 scale: { delay: 3.1, duration: 0.6, times: [0, 0.5, 0.7, 1] },
               }}
             >
-              <img
-                src="/boot-reactor.svg"
-                alt="Schema synthesizer"
-                className="h-full w-full"
-                style={{ filter: 'hue-rotate(140deg) drop-shadow(0 0 10px rgba(178,107,255,0.5))' }}
+              <span
+                role="img"
+                aria-label="Schema synthesizer"
+                className="block h-full w-full rounded-full border-[3px] border-[#252a34] border-r-[#a78bfa] border-t-[#a78bfa]"
               />
             </motion.div>
             <motion.span
               key={`flash-${cycle}`}
               className="absolute h-16 w-16 rounded-full"
-              style={{ background: 'radial-gradient(circle, rgba(178,107,255,0.5), transparent 70%)' }}
+              style={{ background: 'radial-gradient(circle, rgba(167,139,250,0.5), transparent 70%)' }}
               initial={{ opacity: 0, scale: 0.6 }}
               animate={{ opacity: [0, 0, 1, 0], scale: [0.6, 0.6, 1.4, 1.6] }}
               transition={{ duration: 1, delay: 3.0, times: [0, 0.45, 0.7, 1] }}
@@ -195,10 +194,10 @@ export default function ConsolidationPanel() {
                   y1="50"
                   x2={-((EP_POS[i].x - 50) * 0.4)}
                   y2={EP_POS[i].y}
-                  stroke="#b26bff"
+                  stroke="#a78bfa"
                   strokeWidth="1.2"
                   vectorEffect="non-scaling-stroke"
-                  style={{ filter: 'drop-shadow(0 0 3px rgba(178,107,255,0.7))' }}
+                  style={{ filter: 'drop-shadow(0 0 3px rgba(167,139,250,0.7))' }}
                   initial={{ pathLength: 0, opacity: 0 }}
                   animate={{ pathLength: 1, opacity: 0.55 }}
                   transition={{ delay: 3.8 + i * 0.1, duration: 0.6 }}
@@ -208,17 +207,17 @@ export default function ConsolidationPanel() {
             <div className="flex h-full items-center">
               <motion.div
                 key={`${cycle}-rule`}
-                className="holo-corners relative ml-4 w-full rounded-md border border-[rgba(34,255,136,0.35)] bg-[rgba(34,255,136,0.06)] p-3"
-                initial={{ clipPath: 'inset(0 100% 0 0)', opacity: 0 }}
-                animate={{ clipPath: 'inset(0 0% 0 0)', opacity: 1 }}
+                className="holo-corners relative ml-4 w-full rounded-md border border-[rgba(34,197,94,0.35)] bg-[rgba(34,197,94,0.06)] p-3"
+                initial={{ opacity: 0, x: -8 }}
+                animate={{ opacity: 1, x: 0 }}
                 transition={{ delay: 3.5, duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
               >
                 <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-                  <SynapseTag label="task_pattern" color="#22ff88" />
-                  <SynapseTag label={`derived_from ×${variant.episodes.length}`} color="#b26bff" />
+                  <SynapseTag label="task_pattern" color="#22c55e" />
+                  <SynapseTag label={`derived_from ×${variant.episodes.length}`} color="#a78bfa" />
                 </div>
                 <p className="text-[13px] leading-snug text-hi">“{variant.rule}”</p>
-                <div className="mt-1.5 font-mono text-[10px]" style={{ color: hexA('#b26bff', 0.9) }}>
+                <div className="mt-1.5 font-mono text-[10px]" style={{ color: hexA('#a78bfa', 0.9) }}>
                   {variant.schema} · consolidated {variant.date} · {variant.episodes.length} episodes → 1 rule
                 </div>
               </motion.div>

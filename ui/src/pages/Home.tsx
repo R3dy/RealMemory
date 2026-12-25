@@ -1,7 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { AnimatePresence, motion } from 'framer-motion';
-import gsap from 'gsap';
 import {
   ChevronDown,
   ChevronsLeft,
@@ -74,132 +73,6 @@ function CountUp({ value, decimals = 0, className }: { value: number; decimals?:
 }
 
 // ---------------------------------------------------------------------------
-// Boot sequence — home.md §1 (GSAP timeline, skippable, first visit only)
-// ---------------------------------------------------------------------------
-
-const SCRAMBLE = '01<>/\\|#$%&@*+=?ABCDEF';
-
-function BootSequence({ onDone }: { onDone: () => void }) {
-  const rootRef = useRef<HTMLDivElement>(null);
-  const wordRef = useRef<HTMLDivElement>(null);
-  const logRef = useRef<HTMLDivElement>(null);
-  const [svg, setSvg] = useState<string>('');
-  const stats = useMemo(() => getStats(), []);
-
-  useEffect(() => {
-    fetch('/boot-reactor.svg')
-      .then((r) => r.text())
-      .then(setSvg)
-      .catch(() => setSvg(''));
-  }, []);
-
-  useEffect(() => {
-    if (!svg || !rootRef.current) return;
-    const root = rootRef.current;
-    const ctx = gsap.context(() => {
-      const tl = gsap.timeline({ defaults: { ease: 'power2.out' } });
-      // rings
-      tl.to('#ring-outer', { rotation: 360, duration: 1.2, ease: 'none', transformOrigin: '50% 50%' }, 0);
-      tl.to('#ring-mid', { rotation: -180, duration: 2.2, ease: 'none', transformOrigin: '50% 50%' }, 0);
-      tl.to('#ring-inner', { rotation: 90, duration: 2.0, ease: 'none', transformOrigin: '50% 50%' }, 0);
-      // progress arc
-      tl.to('#progress-arc', { strokeDashoffset: 0, duration: 1.5, ease: 'expo.out' }, 0.1);
-      // core flare at 80%
-      tl.fromTo(
-        '#core',
-        { scale: 0.8, transformOrigin: '50% 50%' },
-        { scale: 1, duration: 0.4, ease: 'back.out(2)' },
-        1.7,
-      );
-      tl.to('#core-dot', { attr: { r: 14 }, duration: 0.3, yoyo: true, repeat: 1 }, 1.9);
-
-      // decode-scramble wordmark
-      const target = 'REALMEMORY // NEURAL INTERFACE';
-      const word = wordRef.current!;
-      const scramble = { p: 0 };
-      tl.to(
-        scramble,
-        {
-          p: 1,
-          duration: 0.6,
-          ease: 'none',
-          onUpdate: () => {
-            const n = Math.floor(scramble.p * target.length);
-            word.textContent =
-              target.slice(0, n) +
-              target
-                .slice(n)
-                .split('')
-                .map((c) => (c === ' ' ? ' ' : SCRAMBLE[Math.floor(Math.random() * SCRAMBLE.length)]))
-                .join('');
-          },
-          onComplete: () => {
-            word.textContent = target;
-          },
-        },
-        0.5,
-      );
-
-      // status log lines
-      const lines = [
-        '> establishing neural link ......... OK',
-        `> loading ${stats.totalMemories} engrams · ${stats.totalRelationships} synapses ... OK`,
-        '> cortical render online',
-      ];
-      lines.forEach((line, i) => {
-        tl.call(
-          () => {
-            const el = document.createElement('div');
-            el.textContent = line;
-            el.className = 'boot-log-line';
-            logRef.current?.appendChild(el);
-          },
-          undefined,
-          1.0 + i * 0.15,
-        );
-      });
-
-      // hint
-      tl.fromTo('.boot-hint', { opacity: 0 }, { opacity: 1, duration: 0.3 }, 2.0);
-
-      // exit
-      tl.to(root, {
-        clipPath: 'inset(0 0 100% 0)',
-        duration: 0.5,
-        ease: 'expo.inOut',
-        onComplete: onDone,
-      }, 2.4);
-    }, root);
-
-    const skip = () => {
-      ctx.revert();
-      onDone();
-    };
-    root.addEventListener('click', skip);
-    return () => {
-      root.removeEventListener('click', skip);
-      ctx.revert();
-    };
-  }, [svg, stats, onDone]);
-
-  return (
-    <div
-      ref={rootRef}
-      className="fixed inset-0 z-[100] flex cursor-pointer flex-col items-center justify-center bg-void"
-      style={{ clipPath: 'inset(0 0 0 0)' }}
-    >
-      <div
-        className="h-40 w-40 [&>svg]:h-full [&>svg]:w-full"
-        dangerouslySetInnerHTML={{ __html: svg }}
-      />
-      <div ref={wordRef} className="font-display mt-6 h-6 text-[18px] font-bold text-hi text-glow" />
-      <div ref={logRef} className="mt-4 h-16 font-mono text-[11px] leading-relaxed text-mid [&_.boot-log-line]:opacity-90" />
-      <div className="boot-hint micro-label mt-4 opacity-0">CLICK TO SKIP</div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
 // Stats bar — home.md §2 (second row, five readouts)
 // ---------------------------------------------------------------------------
 
@@ -218,39 +91,39 @@ function StatsBar({ booted }: { booted: boolean }) {
   const projectPct = (stats.byScope.project / Math.max(1, stats.totalMemories)) * 100;
 
   if (!booted) return <div className="h-11 shrink-0 border-b border-panel-border" />;
-  const cell = 'flex flex-col justify-center px-4';
+  const cell = 'flex flex-col justify-center gap-1 px-5';
   return (
     <motion.div
       initial={{ y: '-100%' }}
       animate={{ y: 0 }}
       transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-      className="flex h-11 shrink-0 items-stretch divide-x divide-[rgba(0,212,255,0.08)] border-b border-panel-border bg-[rgba(5,11,24,0.5)] backdrop-blur-[14px]"
+      className="flex h-[58px] shrink-0 items-stretch divide-x divide-panel-border border-b border-panel-border bg-void"
     >
       <div className={cell}>
-        <span className="micro-label">Total Memories</span>
-        <CountUp value={stats.totalMemories} className="font-mono text-[18px] font-bold leading-none text-hi text-glow" />
+        <span className="micro-label">Memories</span>
+        <CountUp value={stats.totalMemories} className="font-display text-[22px] font-semibold leading-none text-hi" />
       </div>
       <div className={cell}>
-        <span className="micro-label">Synapses</span>
-        <CountUp value={stats.totalRelationships} className="font-mono text-[18px] font-bold leading-none text-hi text-glow" />
+        <span className="micro-label">Links</span>
+        <CountUp value={stats.totalRelationships} className="font-display text-[22px] font-semibold leading-none text-hi" />
       </div>
       <div className={cn(cell, 'min-w-[170px]')}>
         <span className="micro-label">Project / Global</span>
         <div className="flex items-center gap-2">
-          <span className="font-mono text-[13px] font-bold text-arc">{stats.byScope.project}</span>
-          <div className="h-1.5 w-16 overflow-hidden rounded-full bg-[rgba(178,107,255,0.35)]">
-            <div className="h-full bg-arc" style={{ width: `${projectPct}%` }} />
+          <span className="font-mono text-[13px] font-semibold text-mid">{stats.byScope.project}</span>
+          <div className="h-1.5 w-16 overflow-hidden rounded-full bg-[rgba(167,139,250,0.55)]">
+            <div className="h-full bg-mid" style={{ width: `${projectPct}%` }} />
           </div>
-          <span className="font-mono text-[13px] font-bold text-[#b26bff]">{stats.byScope.global}</span>
+          <span className="font-mono text-[13px] font-semibold text-[#a78bfa]">{stats.byScope.global}</span>
         </div>
       </div>
       <div className={cell}>
-        <span className="micro-label">Avg Weight</span>
-        <CountUp value={avgWeight} decimals={2} className="font-mono text-[18px] font-bold leading-none text-reactor text-glow" />
+        <span className="micro-label">Avg weight</span>
+        <CountUp value={avgWeight} decimals={2} className="font-display text-[22px] font-semibold leading-none text-hi" />
       </div>
       <div className={cell}>
         <span className="micro-label">Archived</span>
-        <CountUp value={archived} className="font-mono text-[18px] font-bold leading-none text-danger text-glow" />
+        <CountUp value={archived} className="font-display text-[22px] font-semibold leading-none text-mid" />
       </div>
     </motion.div>
   );
@@ -282,7 +155,7 @@ export const EMPTY_FILTERS: FilterState = {
 
 function FilterSection({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="border-b border-[rgba(0,212,255,0.08)] px-4 py-3 last:border-0">
+    <div className="border-b border-[rgba(205,215,220,0.056)] px-4 py-3 last:border-0">
       <div className="micro-label mb-2">{label}</div>
       {children}
     </div>
@@ -298,7 +171,8 @@ function FilterPanel({
   onChange: (f: FilterState) => void;
   booted: boolean;
 }) {
-  const [collapsed, setCollapsed] = useState(false);
+  // Phones start with the filters folded away so the graph is visible.
+  const [collapsed, setCollapsed] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
   const [openDomains, setOpenDomains] = useState<Set<string>>(new Set());
   const [tagInput, setTagInput] = useState('');
   const { dataVersion, aggregateVersion } = useUiStore();
@@ -326,9 +200,9 @@ function FilterPanel({
         className="holo-panel holo-panel-ghost absolute left-3 top-3 z-30 flex w-9 flex-col items-center gap-2 py-3"
         aria-label="Expand filter matrix"
       >
-        <ListFilter size={14} className="text-arc" />
+        <ListFilter size={14} className="text-mid" />
         <span className="micro-label" style={{ writingMode: 'vertical-rl' }}>
-          FILTER MATRIX
+          Filters
         </span>
         <ChevronsRight size={12} className="text-dim" />
       </button>
@@ -342,9 +216,9 @@ function FilterPanel({
       transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1], delay: 0.1 }}
       className="absolute left-3 top-3 z-30 flex max-h-[calc(100%-72px)] w-[300px] flex-col"
     >
-      <HoloPanel variant="ghost" title="Filter Matrix" className="flex min-h-0 flex-1 flex-col"
+      <HoloPanel variant="ghost" title="Filters" className="flex min-h-0 flex-1 flex-col"
         headerRight={
-          <button type="button" aria-label="Collapse filters" onClick={() => setCollapsed(true)} className="text-dim hover:text-arc">
+          <button type="button" aria-label="Collapse filters" onClick={() => setCollapsed(true)} className="text-dim hover:text-hi">
             <ChevronsLeft size={14} />
           </button>
         }
@@ -361,7 +235,7 @@ function FilterPanel({
                     <div
                       className={cn(
                         'flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-1 transition-colors',
-                        active ? 'bg-[rgba(0,212,255,0.08)] text-hi shadow-[inset_2px_0_0_var(--arc)]' : 'text-mid hover:text-hi',
+                        active ? 'bg-[rgba(205,215,220,0.056)] text-hi shadow-[inset_2px_0_0_var(--arc)]' : 'text-mid hover:text-hi',
                       )}
                     >
                       <button type="button" onClick={() => toggleDomainOpen(d.name)} aria-label="Expand domain" className="text-dim">
@@ -418,9 +292,9 @@ function FilterPanel({
                         else n.add(t);
                         patch({ types: n });
                       }}
-                      className="h-3 w-3 accent-[#00d4ff]"
+                      className="h-3 w-3 accent-[#fa2f4c]"
                     />
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: TYPE_COLORS[t], boxShadow: `0 0 6px ${TYPE_COLORS[t]}` }} />
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: TYPE_COLORS[t] }} />
                     <span className="flex-1 font-body">{t}</span>
                     <span className="font-mono text-[10px] text-dim">{stats.byType[t] ?? 0}</span>
                   </label>
@@ -436,7 +310,7 @@ function FilterPanel({
                 <SynapseTag
                   key={c}
                   label={c}
-                  color="#8fa9c7"
+                  color="#cdd7dc"
                   dot={false}
                   active={filters.categories.has(c)}
                   onClick={() => {
@@ -457,9 +331,9 @@ function FilterPanel({
 
           {/* Tags token input */}
           <FilterSection label="Tags">
-            <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-panel-border bg-[rgba(2,6,14,0.5)] p-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-panel-border bg-[rgba(11,15,20,0.5)] p-1.5">
               {filters.tags.map((t) => (
-                <span key={t} className="inline-flex items-center gap-1 rounded-full border border-[rgba(0,212,255,0.4)] bg-[rgba(0,212,255,0.1)] px-2 py-[2px] font-mono text-[10px] text-arc">
+                <span key={t} className="inline-flex items-center gap-1 rounded-full border border-[rgba(205,215,220,0.28)] bg-[rgba(205,215,220,0.07)] px-2 py-[2px] font-mono text-[10px] text-hi">
                   {t}
                   <button type="button" aria-label={`Remove tag ${t}`} onClick={() => patch({ tags: filters.tags.filter((x) => x !== t) })}>
                     <X size={10} />
@@ -491,13 +365,13 @@ function FilterPanel({
                 step={0.01}
                 value={filters.minWeight}
                 onChange={(e) => patch({ minWeight: Number(e.target.value) })}
-                className="w-full accent-[#ffb627]"
+                className="w-full accent-[#fa2f4c]"
               />
-              <span className="w-10 text-right font-mono text-[11px] font-bold text-reactor">{filters.minWeight.toFixed(2)}</span>
+              <span className="w-10 text-right font-mono text-[11px] font-semibold text-hi">{filters.minWeight.toFixed(2)}</span>
             </div>
             <div className="relative mt-1 h-3">
               <span className="absolute left-[5%] top-0 h-1.5 w-px bg-danger" />
-              <span className="absolute left-[5%] top-1.5 -translate-x-1/2 font-mono text-[8px] text-danger">AUTO-ARCHIVE</span>
+              <span className="absolute left-[5%] top-1.5 -translate-x-1/2 font-mono text-[9px] text-dim">archive</span>
             </div>
           </FilterSection>
 
@@ -508,13 +382,13 @@ function FilterPanel({
                 type="date"
                 value={filters.createdAfter}
                 onChange={(e) => patch({ createdAfter: e.target.value })}
-                className="rounded border border-panel-border bg-[rgba(2,6,14,0.5)] px-2 py-1 font-mono text-[10px] text-mid outline-none focus:border-panel-hot"
+                className="rounded border border-panel-border bg-[rgba(11,15,20,0.5)] px-2 py-1 font-mono text-[10px] text-mid outline-none focus:border-arc"
               />
               <input
                 type="date"
                 value={filters.createdBefore}
                 onChange={(e) => patch({ createdBefore: e.target.value })}
-                className="rounded border border-panel-border bg-[rgba(2,6,14,0.5)] px-2 py-1 font-mono text-[10px] text-mid outline-none focus:border-panel-hot"
+                className="rounded border border-panel-border bg-[rgba(11,15,20,0.5)] px-2 py-1 font-mono text-[10px] text-mid outline-none focus:border-arc"
               />
             </div>
           </FilterSection>
@@ -525,9 +399,9 @@ function FilterPanel({
           <button
             type="button"
             onClick={() => onChange({ ...EMPTY_FILTERS, types: new Set(), categories: new Set(), tags: [] })}
-            className="flex w-full items-center justify-center gap-2 rounded-md border border-panel-border py-1.5 font-display text-[10px] font-bold tracking-[0.18em] text-dim transition-all duration-300 hover:border-panel-hot hover:text-arc"
+            className="rh-btn w-full"
           >
-            <RotateCcw size={12} /> RESET MATRIX
+            <RotateCcw size={13} /> Reset filters
           </button>
         </div>
       </HoloPanel>
@@ -545,11 +419,11 @@ function ScopeRow() {
           type="button"
           onClick={() => uiStore.set({ scope: s })}
           className={cn(
-            'flex-1 rounded-md border px-2 py-1 font-display text-[10px] font-bold tracking-[0.14em] transition-colors',
-            scope === s ? 'border-panel-hot bg-[rgba(0,212,255,0.12)] text-arc' : 'border-panel-border text-dim hover:text-hi',
+            'flex-1 rounded-full border px-2 py-1 text-[12.5px] font-semibold capitalize transition-colors',
+            scope === s ? 'border-[#3d4552] bg-raise-2 text-hi' : 'border-panel-border text-dim hover:text-hi',
           )}
         >
-          {s.toUpperCase()}
+          {s}
         </button>
       ))}
     </div>
@@ -599,7 +473,7 @@ function formatBrainEvent(ev: { kind: string; payload: Record<string, unknown> }
 
 function EventTicker({ booted }: { booted: boolean }) {
   const { events } = useBrainStream(booted);
-  const [items, setItems] = useState<string[]>(() => ['▸ awaiting brain events…']);
+  const [items, setItems] = useState<string[]>(() => ['Waiting for memory activity…']);
   useEffect(() => {
     if (!booted) return;
     // Each new brain event adds a ticker line (most-recent first, bounded).
@@ -620,7 +494,7 @@ function EventTicker({ booted }: { booted: boolean }) {
             transition={{ duration: 0.35 }}
             className="flex shrink-0 items-center gap-2 whitespace-nowrap"
           >
-            <span className="h-3 w-[2px] bg-arc shadow-[0_0_6px_var(--arc)]" />
+            <span className="h-3 w-[2px] bg-arc" />
             {item}
           </motion.span>
         ))}
@@ -637,18 +511,10 @@ function LabelsToggle() {
       type="button"
       onClick={() => uiStore.set({ labels: !labels })}
       aria-pressed={labels}
-      className={cn(
-        'flex shrink-0 items-center gap-1.5 font-display text-[10px] font-bold tracking-[0.18em] transition-colors',
-        labels ? 'text-arc' : 'text-dim hover:text-hi',
-      )}
+      className={cn('rh-chip shrink-0', !labels && 'text-dim')}
     >
-      <span
-        className={cn(
-          'h-1.5 w-1.5 rounded-full transition-shadow',
-          labels ? 'bg-arc shadow-[0_0_6px_var(--arc)]' : 'bg-dim',
-        )}
-      />
-      LABELS {labels ? 'ON' : 'OFF'}
+      <i style={labels ? { background: '#fa2f4c' } : undefined} />
+      Labels {labels ? 'on' : 'off'}
     </button>
   );
 }
@@ -657,25 +523,16 @@ function LabelsToggle() {
 function ColorModeToggle() {
   const { colorMode } = useUiStore();
   const isDomain = colorMode === 'domain';
-  const color = isDomain ? '#ff3355' : '#ffd319';
+  const color = isDomain ? '#cdd7dc' : '#a78bfa';
   return (
     <button
       type="button"
       onClick={() => uiStore.set({ colorMode: isDomain ? 'type' : 'domain' })}
       aria-pressed={isDomain}
-      className={cn(
-        'flex shrink-0 items-center gap-1.5 font-display text-[10px] font-bold tracking-[0.18em] transition-colors',
-        isDomain ? 'text-hi' : 'text-dim hover:text-hi',
-      )}
+      className="rh-chip shrink-0"
     >
-      <span
-        className={cn(
-          'h-1.5 w-1.5 rounded-full transition-shadow',
-          isDomain ? '' : 'bg-dim',
-        )}
-        style={isDomain ? { backgroundColor: color, boxShadow: `0 0 6px ${color}` } : undefined}
-      />
-      COLOR: {isDomain ? 'DOMAIN' : 'TYPE'}
+      <i style={{ background: color }} />
+      Color: {isDomain ? 'domain' : 'type'}
     </button>
   );
 }
@@ -705,9 +562,9 @@ function Legend() {
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="flex items-center gap-1.5 font-display text-[10px] font-bold tracking-[0.18em] text-dim transition-colors hover:text-arc"
+        className="rh-chip"
       >
-        LEGEND <ChevronDown size={12} className={cn('transition-transform', open && 'rotate-180')} />
+        Legend <ChevronDown size={12} className={cn('transition-transform', open && 'rotate-180')} />
       </button>
       <AnimatePresence>
         {open && (
@@ -722,7 +579,7 @@ function Legend() {
               <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 p-4">
                 {colorMode === 'domain' ? (
                   <>
-                    <div className="micro-label col-span-2">Neuron color = domain → brain region</div>
+                    <div className="micro-label col-span-2">Color = domain (each gets a brain region)</div>
                     {domainEntries.map(({ domain, count, region }) => (
                       <div key={domain} className="flex items-center gap-2">
                         <span
@@ -734,21 +591,21 @@ function Legend() {
                         <span className="font-mono text-[9px] text-dim">{count}</span>
                       </div>
                     ))}
-                    <div className="micro-label col-span-2 mt-2 text-arc">EACH DOMAIN = A BRAIN REGION</div>
+                    
                   </>
                 ) : (
                   <>
-                    <div className="micro-label col-span-2">Neuron = memory type</div>
+                    <div className="micro-label col-span-2">Color = memory type</div>
                     {ALL_TYPES.map((t) => (
                       <div key={t} className="flex items-center gap-2">
-                        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: TYPE_COLORS[t], boxShadow: `0 0 5px ${TYPE_COLORS[t]}` }} />
+                        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: TYPE_COLORS[t] }} />
                         <span className="font-mono text-[10px] text-mid">{t}</span>
                       </div>
                     ))}
-                    <div className="micro-label col-span-2 mt-2 text-arc">REGIONS UNCHANGED · COLOR = TYPE</div>
+                    <div className="col-span-2 text-[11px] text-dim">Regions still follow the domain.</div>
                   </>
                 )}
-                <div className="micro-label col-span-2 mt-2">Synapse = relationship</div>
+                <div className="micro-label col-span-2 mt-2">Lines = relationships</div>
                 {Object.entries(EDGE_COLORS).map(([e, c]) => (
                   <div key={e} className="flex items-center gap-2">
                     <svg width="22" height="6">
@@ -766,14 +623,14 @@ function Legend() {
                     <span className="font-mono text-[10px] text-mid">{e}</span>
                   </div>
                 ))}
-                <div className="micro-label col-span-2 mt-2">Weight tiers</div>
+                <div className="micro-label col-span-2 mt-2">Weight</div>
                 <div className="col-span-2 flex gap-2 font-mono text-[10px]">
-                  <span className="text-ok">STRONG &gt;.5</span>
-                  <span className="text-[#ffd319]">STABLE &gt;.25</span>
-                  <span className="text-danger">FADING ≤.25</span>
+                  <span className="text-ok">Strong &gt; .5</span>
+                  <span className="text-[#f5b342]">Stable &gt; .25</span>
+                  <span className="text-arc-soft">Fading ≤ .25</span>
                 </div>
-                <div className="col-span-2 font-mono text-[10px] text-dim">IDLE ACTIVITY = spontaneous cascade</div>
-                <div className="col-span-2 font-mono text-[10px] text-dim">SCROLL TO ENTER THE CORTEX · DBL-CLICK VOID TO DIVE</div>
+                <div className="col-span-2 text-[11px] text-dim">Pulses when idle are spontaneous recall cascades.</div>
+                <div className="col-span-2 text-[11px] text-dim">Scroll to zoom. Double-click empty space to fly in.</div>
               </div>
             </HoloPanel>
           </motion.div>
@@ -843,7 +700,7 @@ function CommandPalette({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
-          className="fixed inset-0 z-[90] flex items-start justify-center bg-[rgba(2,6,14,0.6)] pt-[14vh] backdrop-blur-[4px]"
+          className="fixed inset-0 z-[90] flex items-start justify-center bg-[rgba(11,15,20,0.6)] pt-[14vh] backdrop-blur-[4px]"
           onClick={onClose}
         >
           <motion.div
@@ -851,11 +708,11 @@ function CommandPalette({
             animate={{ clipPath: 'inset(0 0 0% 0)', opacity: 1 }}
             exit={{ clipPath: 'inset(0 0 100% 0)', opacity: 0 }}
             transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-            className="holo-panel holo-panel-solid holo-corners w-[560px] max-w-[92vw]"
+            className="holo-panel holo-panel-solid w-[600px] max-w-[92vw]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-2 border-b border-panel-border px-4 py-3">
-              <Search size={15} className="text-arc" />
+              <Search size={15} className="text-dim" />
               <input
                 ref={inputRef}
                 value={q}
@@ -872,15 +729,15 @@ function CommandPalette({
                     onClose();
                   } else if (e.key === 'Escape') onClose();
                 }}
-                placeholder="Search engrams by content, tag, ULID…"
-                className="flex-1 bg-transparent font-body text-[15px] text-hi caret-[#00d4ff] outline-none placeholder:text-dim"
+                placeholder="Search memories by content, tag or ID"
+                className="flex-1 bg-transparent font-body text-[15px] text-hi caret-[#fa2f4c] outline-none placeholder:text-dim"
               />
               <kbd className="rounded border border-panel-border px-1.5 font-mono text-[10px] text-dim">esc</kbd>
             </div>
             <div className="max-h-[46vh] overflow-y-auto p-2">
               {results.length === 0 && (
-                <div className="p-6 text-center font-display text-[11px] tracking-[0.18em] text-dim">
-                  NO ENGRAMS MATCH
+                <div className="p-6 text-center font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-dim">
+                  No memories match
                 </div>
               )}
               {(() => {
@@ -904,12 +761,12 @@ function CommandPalette({
                           }}
                           className={cn(
                             'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors',
-                            idx === cursor ? 'bg-[rgba(0,212,255,0.1)]' : '',
+                            idx === cursor ? 'bg-[rgba(205,215,220,0.07)]' : '',
                           )}
                         >
                           <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: TYPE_COLORS[m.type] }} />
                           <span className="line-clamp-1 flex-1 text-[13px] text-mid">{m.content}</span>
-                          {m.domain && <SynapseTag label={m.domain} color="#7de9ff" dot={false} />}
+                          {m.domain && <SynapseTag label={m.domain} color="#dce8f8" dot={false} />}
                           <span className="font-mono text-[10px] font-bold" style={{ color: weightColor(m.weight) }}>
                             {m.weight.toFixed(2)}
                           </span>
@@ -921,7 +778,7 @@ function CommandPalette({
               })()}
             </div>
             <div className="border-t border-panel-border px-4 py-2 font-mono text-[10px] text-dim">
-              ↑↓ navigate · ↵ focus neuron · esc close
+              ↑↓ move · ↵ open · esc close
             </div>
           </motion.div>
         </motion.div>
@@ -985,11 +842,11 @@ function WebGLFallback({ onSelect }: { onSelect: (id: string) => void }) {
         className="absolute inset-0"
         style={{
           background:
-            'radial-gradient(ellipse 60% 45% at 50% 42%, rgba(0,212,255,0.14), rgba(178,107,255,0.06) 55%, transparent 75%)',
+            'radial-gradient(ellipse 60% 45% at 50% 42%, rgba(205,215,220,0.098), rgba(167,139,250,0.06) 55%, transparent 75%)',
         }}
       />
-      <div className="absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-full border border-[rgba(255,182,39,0.5)] bg-[rgba(255,182,39,0.1)] px-4 py-1.5 font-display text-[10px] font-bold tracking-[0.18em] text-reactor">
-        CORTEX RENDER OFFLINE — INDEX MODE
+      <div className="absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-full border border-[rgba(245,179,66,0.5)] bg-[rgba(245,179,66,0.1)] px-4 py-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-reactor">
+        WebGL is off, so this is a list view
       </div>
       <div className="absolute inset-x-4 bottom-14 top-14 overflow-y-auto pr-1">
         <div className="mx-auto grid max-w-4xl gap-2">
@@ -1007,8 +864,8 @@ function WebGLFallback({ onSelect }: { onSelect: (id: string) => void }) {
 // ---------------------------------------------------------------------------
 
 export default function Home() {
-  const [booted, setBooted] = useState(() => sessionStorage.getItem('rm-booted') === '1');
-  const [showBoot, setShowBoot] = useState(() => sessionStorage.getItem('rm-booted') !== '1');
+  // The old sci-fi boot sequence is gone: the graph is ready on first paint.
+  const booted = true;
   const [webgl] = useState(webglAvailable);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -1018,12 +875,6 @@ export default function Home() {
   const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const containerRef = useRef<HTMLDivElement>(null);
   const { scope, dataVersion, colorMode } = useUiStore();
-
-  const finishBoot = useCallback(() => {
-    sessionStorage.setItem('rm-booted', '1');
-    setShowBoot(false);
-    setBooted(true);
-  }, []);
 
   // filters → match ids (scope from the global HUD toggle)
   const matchIds = useMemo(() => {
@@ -1130,23 +981,18 @@ export default function Home() {
 
   return (
     <div className="absolute inset-0 flex flex-col overflow-hidden">
-      {showBoot && <BootSequence onDone={finishBoot} />}
       <StatsBar booted={booted} />
 
       <div ref={containerRef} className="relative min-h-0 flex-1">
-        {/* nebula layer (60%) behind the transparent WebGL canvas */}
-        <div
-          className="absolute inset-0 opacity-60"
-          style={{ background: 'url(/nebula-bg.png) center / cover no-repeat' }}
-        />
+        {/* dot-grid surface + a low red glow (landing hero light) behind the transparent canvas */}
+        <div className="dot-grid absolute inset-0" />
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_115%,rgba(173,21,50,0.22),transparent_60%)]" />
 
         {webgl ? (
           <Suspense
             fallback={
               <div className="absolute inset-0 flex items-center justify-center">
-                <span className="font-display animate-pulse text-[11px] tracking-[0.2em] text-arc">
-                  LOADING CORTEX…
-                </span>
+                <span className="micro-label animate-pulse">Loading the graph…</span>
               </div>
             }
           >
@@ -1171,16 +1017,14 @@ export default function Home() {
 
         {/* empty filter state */}
         {matchIds.size === 0 && (
-          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-4 bg-[rgba(2,6,14,0.35)]">
-            <span className="font-display text-[15px] font-bold tracking-[0.2em] text-hi">
-              NO ENGRAMS MATCH THIS MATRIX
-            </span>
+          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-4 bg-[rgba(11,15,20,0.35)]">
+            <span className="font-display text-[22px] font-semibold text-hi">No memories match these filters</span>
             <button
               type="button"
               onClick={() => setFilters({ ...EMPTY_FILTERS, types: new Set(), categories: new Set(), tags: [] })}
-              className="rounded-md border border-panel-hot px-4 py-1.5 font-display text-[10px] font-bold tracking-[0.18em] text-arc transition-shadow hover:shadow-glow-arc"
+              className="rh-btn"
             >
-              RESET MATRIX
+              Reset filters
             </button>
           </div>
         )}
@@ -1193,9 +1037,9 @@ export default function Home() {
           <button
             type="button"
             onClick={() => window.dispatchEvent(new CustomEvent('realmemory:enter-brain'))}
-            className="absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-md border border-panel-hot bg-[rgba(5,11,24,0.55)] px-4 py-1.5 font-display text-[10px] font-bold tracking-[0.24em] text-arc backdrop-blur-[10px] transition-shadow duration-300 hover:shadow-glow-arc"
+            className="rh-btn absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-full bg-[rgba(19,26,32,0.85)] backdrop-blur-[10px]"
           >
-            ENTER BRAIN
+            Fly inside the brain
           </button>
         )}
 
@@ -1209,10 +1053,10 @@ export default function Home() {
           initial={{ y: '100%' }}
           animate={booted ? { y: 0 } : {}}
           transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1], delay: 0.2 }}
-          className="absolute bottom-0 left-0 right-0 z-30 flex h-11 items-center gap-4 border-t border-panel-border bg-[rgba(5,11,24,0.6)] px-4 backdrop-blur-[14px]"
+          className="absolute bottom-0 left-0 right-0 z-30 flex h-12 items-center gap-3 border-t border-panel-border bg-[rgba(11,15,20,0.88)] px-4 backdrop-blur-[10px]"
         >
           <EventTicker booted={booted} />
-          <span className="micro-label hidden shrink-0 lg:block">SCROLL TO ENTER THE CORTEX</span>
+          <span className="hidden shrink-0 text-[12.5px] text-dim lg:block">Scroll to zoom</span>
           <LabelsToggle />
           <ColorModeToggle />
           <Legend />

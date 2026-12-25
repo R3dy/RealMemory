@@ -51,7 +51,7 @@ function useClickOutside(onOut: () => void) {
 }
 
 const inputCls =
-  'rounded-md border border-panel-border bg-[rgba(2,6,14,0.5)] px-2.5 py-1.5 text-[13px] text-hi outline-none transition-colors placeholder:text-dim focus:border-panel-hot';
+  'rounded-md border border-panel-border bg-[rgba(11,15,20,0.5)] px-2.5 py-1.5 text-[13px] text-hi outline-none transition-colors placeholder:text-dim focus:border-arc';
 
 /** Dropdown shell with holo popover. */
 function Dropdown({
@@ -73,13 +73,13 @@ function Dropdown({
         type="button"
         onClick={() => setOpen((o) => !o)}
         className={cn(
-          'flex w-full items-center justify-between gap-2 rounded-md border border-panel-border bg-[rgba(2,6,14,0.5)] px-2.5 py-1.5 text-left transition-colors hover:border-panel-hot',
+          'flex w-full items-center justify-between gap-2 rounded-md border border-panel-border bg-[rgba(11,15,20,0.5)] px-2.5 py-1.5 text-left transition-colors hover:border-panel-hot',
           open && 'border-panel-hot',
         )}
       >
         <span className="flex min-w-0 items-baseline gap-2">
           <span className="micro-label shrink-0">{label}</span>
-          <span className="truncate font-mono text-[11px] text-arc">{summary}</span>
+          <span className="truncate text-[13px] font-medium text-hi">{summary}</span>
         </span>
         <ChevronDown
           size={13}
@@ -145,39 +145,39 @@ export default function FilterCommandBar({
     chips.push({
       key: 'q',
       label: `“${filters.q}”`,
-      color: '#00d4ff',
+      color: '#dce8f8',
       clear: () => set({ q: '' }),
     });
   for (const t of filters.types)
     chips.push({ key: `t-${t}`, label: t, color: TYPE_COLORS[t], clear: () => toggleType(t) });
   for (const c of filters.categories)
-    chips.push({ key: `c-${c}`, label: c, color: '#ffb627', clear: () => toggleCategory(c) });
+    chips.push({ key: `c-${c}`, label: c, color: '#9ba5a7', clear: () => toggleCategory(c) });
   if (filters.scope !== 'all')
     chips.push({
       key: 'scope',
       label: `scope:${filters.scope}`,
-      color: filters.scope === 'project' ? '#00d4ff' : '#b26bff',
+      color: filters.scope === 'project' ? '#dce8f8' : '#a78bfa',
       clear: () => set({ scope: 'all' }),
     });
   if (filters.domain)
     chips.push({
       key: 'domain',
       label: `domain:${filters.domain}`,
-      color: '#7de9ff',
+      color: '#dce8f8',
       clear: () => set({ domain: null }),
     });
   if (filters.minWeight > 0)
     chips.push({
       key: 'minw',
       label: `weight ≥ ${filters.minWeight.toFixed(2)}`,
-      color: '#ffb627',
+      color: '#f5b342',
       clear: () => set({ minWeight: 0 }),
     });
   if (filters.createdAfter || filters.createdBefore)
     chips.push({
       key: 'created',
       label: `created ${filters.createdAfter || '…'} → ${filters.createdBefore || '…'}`,
-      color: '#8fa9c7',
+      color: '#cdd7dc',
       clear: () => set({ createdAfter: '', createdBefore: '' }),
     });
 
@@ -186,7 +186,7 @@ export default function FilterCommandBar({
       <div className="relative z-10 flex flex-wrap items-center gap-2.5 px-3 py-2.5">
         {/* search */}
         <div className="relative w-full min-w-[180px] max-w-[260px] flex-1">
-          <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-arc" />
+          <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
           <input
             value={filters.q}
             onChange={(e) => set({ q: e.target.value })}
@@ -198,7 +198,7 @@ export default function FilterCommandBar({
         {/* type multi-select */}
         <Dropdown
           label="Type"
-          summary={filters.types.size ? `${filters.types.size}/6` : 'ALL'}
+          summary={filters.types.size ? `${filters.types.size}/6` : 'All'}
           className="w-[150px]"
         >
           <div className="flex w-[210px] flex-col gap-0.5">
@@ -211,7 +211,7 @@ export default function FilterCommandBar({
                   onClick={() => toggleType(t)}
                   className={cn(
                     'flex items-center gap-2 rounded px-2 py-1.5 font-mono text-[11px] uppercase tracking-wide transition-colors',
-                    on ? 'bg-[rgba(0,212,255,0.1)] text-hi' : 'text-mid hover:bg-[rgba(0,212,255,0.05)]',
+                    on ? 'bg-[rgba(205,215,220,0.07)] text-hi' : 'text-mid hover:bg-[rgba(205,215,220,0.035)]',
                   )}
                 >
                   <span
@@ -222,7 +222,7 @@ export default function FilterCommandBar({
                     }}
                   />
                   {t.replace('_', ' ')}
-                  <span className="ml-auto text-arc">{on ? '✓' : ''}</span>
+                  <span className="ml-auto text-hi">{on ? '✓' : ''}</span>
                 </button>
               );
             })}
@@ -232,7 +232,7 @@ export default function FilterCommandBar({
         {/* domain dropdown */}
         <Dropdown
           label="Domain"
-          summary={filters.domain ?? 'ALL'}
+          summary={filters.domain ?? 'All'}
           className="w-[160px]"
         >
           <div className="flex max-h-56 w-[190px] flex-col gap-0.5 overflow-y-auto">
@@ -241,7 +241,7 @@ export default function FilterCommandBar({
               onClick={() => set({ domain: null })}
               className={cn(
                 'rounded px-2 py-1.5 text-left font-mono text-[11px] uppercase transition-colors',
-                !filters.domain ? 'bg-[rgba(0,212,255,0.1)] text-hi' : 'text-mid hover:bg-[rgba(0,212,255,0.05)]',
+                !filters.domain ? 'bg-[rgba(205,215,220,0.07)] text-hi' : 'text-mid hover:bg-[rgba(205,215,220,0.035)]',
               )}
             >
               ALL DOMAINS
@@ -254,8 +254,8 @@ export default function FilterCommandBar({
                 className={cn(
                   'flex items-center justify-between rounded px-2 py-1.5 font-mono text-[11px] uppercase transition-colors',
                   filters.domain === d.name
-                    ? 'bg-[rgba(0,212,255,0.1)] text-hi'
-                    : 'text-mid hover:bg-[rgba(0,212,255,0.05)]',
+                    ? 'bg-[rgba(205,215,220,0.07)] text-hi'
+                    : 'text-mid hover:bg-[rgba(205,215,220,0.035)]',
                 )}
               >
                 {d.name}
@@ -266,21 +266,21 @@ export default function FilterCommandBar({
         </Dropdown>
 
         {/* scope segmented toggle */}
-        <div className="relative flex items-center rounded-full border border-panel-border bg-[rgba(2,6,14,0.5)] p-[3px]">
+        <div className="relative flex items-center rounded-full border border-panel-border bg-[rgba(11,15,20,0.5)] p-[3px]">
           {(['project', 'global', 'all'] as const).map((o) => (
             <button
               key={o}
               type="button"
               onClick={() => set({ scope: o })}
               className={cn(
-                'relative z-10 rounded-full px-2.5 py-1 font-display text-[9px] font-bold tracking-[0.14em] transition-colors duration-200',
-                filters.scope === o ? 'text-void' : 'text-dim hover:text-arc',
+                'relative z-10 rounded-full px-2.5 py-1 font-mono text-[11px] font-medium uppercase tracking-[0.12em] transition-colors duration-200',
+                filters.scope === o ? 'text-hi' : 'text-dim hover:text-hi',
               )}
             >
               {filters.scope === o && (
                 <motion.span
                   layoutId="idx-scope-thumb"
-                  className="absolute inset-0 -z-10 rounded-full bg-arc shadow-[0_0_10px_rgba(0,212,255,0.5)]"
+                  className="absolute inset-0 -z-10 rounded-full bg-raise-2 ring-1 ring-[#3d4552]"
                   transition={{ type: 'spring', stiffness: 500, damping: 35 }}
                 />
               )}
@@ -290,7 +290,7 @@ export default function FilterCommandBar({
         </div>
 
         {/* min weight mini-slider (amber, red zone tick at 0.05) */}
-        <div className="flex items-center gap-2 rounded-md border border-panel-border bg-[rgba(2,6,14,0.5)] px-2.5 py-1.5">
+        <div className="flex items-center gap-2 rounded-md border border-panel-border bg-[rgba(11,15,20,0.5)] px-2.5 py-1.5">
           <span className="micro-label shrink-0">W≥</span>
           <span className="relative flex items-center">
             <input
@@ -300,12 +300,12 @@ export default function FilterCommandBar({
               step={0.05}
               value={filters.minWeight}
               onChange={(e) => set({ minWeight: Number(e.target.value) })}
-              className="h-1 w-[110px] cursor-pointer appearance-none rounded-full bg-[rgba(0,212,255,0.15)] accent-[#ffb627]"
+              className="h-1 w-[110px] cursor-pointer appearance-none rounded-full bg-[rgba(205,215,220,0.105)] accent-[#fa2f4c]"
             />
             <span
               className="pointer-events-none absolute -bottom-1 h-2 w-px bg-danger"
               style={{ left: `${ARCHIVE_THRESHOLD * 100}%` }}
-              title="AUTO-ARCHIVE ZONE < 0.05"
+              title="Archives below weight 0.05"
             />
           </span>
           <span className="w-8 font-mono text-[11px] font-bold text-reactor">
@@ -314,7 +314,7 @@ export default function FilterCommandBar({
         </div>
 
         {/* created date range */}
-        <div className="flex items-center gap-1.5 rounded-md border border-panel-border bg-[rgba(2,6,14,0.5)] px-2.5 py-1">
+        <div className="flex items-center gap-1.5 rounded-md border border-panel-border bg-[rgba(11,15,20,0.5)] px-2.5 py-1">
           <span className="micro-label shrink-0">Created</span>
           <input
             type="date"
@@ -336,7 +336,7 @@ export default function FilterCommandBar({
           type="button"
           onClick={() => onChange({ ...EMPTY_INDEX_FILTERS, types: new Set(), categories: new Set() })}
           className={cn(
-            'ml-auto flex items-center gap-1.5 font-display text-[10px] font-bold tracking-[0.16em] transition-colors',
+            'ml-auto flex items-center gap-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.12em] transition-colors',
             activeCount > 0 ? 'text-reactor hover:text-hi' : 'cursor-default text-dim opacity-40',
           )}
         >
@@ -358,8 +358,8 @@ export default function FilterCommandBar({
               className={cn(
                 'shrink-0 rounded-full border px-2.5 py-[3px] font-mono text-[11px] uppercase transition-all duration-200',
                 on
-                  ? 'border-[rgba(255,182,39,0.7)] bg-[rgba(255,182,39,0.18)] text-reactor shadow-[0_0_10px_rgba(255,182,39,0.25)]'
-                  : 'border-panel-border bg-[rgba(255,182,39,0.05)] text-mid hover:border-[rgba(255,182,39,0.4)] hover:text-hi',
+                  ? 'border-[rgba(245,179,66,0.7)] bg-[rgba(245,179,66,0.18)] text-reactor shadow-[0_0_10px_rgba(245,179,66,0.25)]'
+                  : 'border-panel-border bg-[rgba(245,179,66,0.05)] text-mid hover:border-[rgba(245,179,66,0.4)] hover:text-hi',
               )}
             >
               {c}

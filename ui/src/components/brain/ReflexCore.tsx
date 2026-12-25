@@ -21,7 +21,7 @@ const CURRENT_LEVEL: InhibitionLevel = 'warn';
 type FireAction = 'FIRE' | 'WARN' | 'REWRITE' | 'BLOCK';
 
 const ACTION_COLORS: Record<FireAction, string> = {
-  FIRE: '#00d4ff',
+  FIRE: '#dce8f8',
   WARN: INHIBITION_COLORS.warn,
   REWRITE: INHIBITION_COLORS.rewrite,
   BLOCK: INHIBITION_COLORS.block,
@@ -80,7 +80,7 @@ export default function ReflexCore() {
 
   return (
     <HoloPanel
-      title="REFLEX CORE"
+      title="Reflexes"
       className="h-full"
       headerRight={
         <span className="flex items-center gap-1.5 font-mono text-[10px] text-ok">
@@ -102,7 +102,7 @@ export default function ReflexCore() {
                   key={l}
                   type="button"
                   onClick={() => setLevel(l)}
-                  className="relative flex-1 px-2 py-1.5 font-display text-[10px] font-bold tracking-[0.18em] transition-all duration-150"
+                  className="relative flex-1 px-2 py-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.12em] transition-all duration-150"
                   style={{
                     color: active ? color : 'var(--text-dim)',
                     backgroundColor: active ? hexA(color, 0.12) : 'transparent',
@@ -131,8 +131,8 @@ export default function ReflexCore() {
         </div>
         <div className="max-h-[216px] overflow-y-auto rounded-md border border-panel-border">
           <table className="w-full text-left">
-            <thead className="sticky top-0 bg-[rgba(5,11,24,0.95)]">
-              <tr className="font-display text-[9px] tracking-[0.18em] text-dim">
+            <thead className="sticky top-0 bg-[rgba(11,15,20,0.95)]">
+              <tr className="font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-dim">
                 <th className="px-2.5 py-1.5 font-bold">RULE</th>
                 <th className="w-14 px-2 py-1.5 font-bold">W</th>
                 <th className="w-10 px-2 py-1.5 font-bold">SRC</th>
@@ -146,7 +146,7 @@ export default function ReflexCore() {
                   initial={{ opacity: 0, x: -8 }}
                   animate={{ opacity: 1, x: 0 }}
                   transition={{ delay: i * 0.05, duration: 0.3 }}
-                  className="border-t border-[rgba(0,212,255,0.07)] transition-colors hover:bg-[rgba(0,212,255,0.04)]"
+                  className="border-t border-[rgba(205,215,220,0.049)] transition-colors hover:bg-[rgba(205,215,220,0.028)]"
                 >
                   <td className="max-w-0 px-2.5 py-1.5">
                     <span className="block truncate text-[13px] text-mid">{ruleText(m)}</span>
@@ -173,7 +173,7 @@ export default function ReflexCore() {
           <span>Fire Log</span>
           <span>reflex_fire|block|rewrite|override</span>
         </div>
-        <div className="flex min-h-[150px] flex-col gap-1 rounded-md border border-panel-border bg-[rgba(2,6,14,0.5)] p-2">
+        <div className="flex min-h-[150px] flex-col gap-1 rounded-md border border-panel-border bg-[rgba(11,15,20,0.5)] p-2">
           <AnimatePresence initial={false}>
             {fires.map((row) => {
               const color = ACTION_COLORS[row.action];

@@ -41,9 +41,9 @@ function RecallTooltip({
   const acc = hits + misses === 0 ? 0 : Math.round((hits / (hits + misses)) * 100);
   return (
     <TooltipShell label={label}>
-      <TooltipRow color="#00d4ff" name="hits" value={hits} />
-      <TooltipRow color="#ff3355" name="misses" value={misses} />
-      <TooltipRow color="#22ff88" name="acc" value={`${acc}%`} />
+      <TooltipRow color="#dce8f8" name="hits" value={hits} />
+      <TooltipRow color="#fa2f4c" name="misses" value={misses} />
+      <TooltipRow color="#22c55e" name="acc" value={`${acc}%`} />
     </TooltipShell>
   );
 }
@@ -61,7 +61,7 @@ function ErrorTooltip({
   return (
     <TooltipShell label={label}>
       {payload.map((p) => (
-        <TooltipRow key={String(p.dataKey)} color={p.color ?? '#00d4ff'} name={String(p.name)} value={p.value} />
+        <TooltipRow key={String(p.dataKey)} color={p.color ?? '#dce8f8'} name={String(p.name)} value={p.value} />
       ))}
     </TooltipShell>
   );
@@ -72,45 +72,45 @@ export function RecallSignalChart() {
   const data = useMemo(() => mergeSeries(['recall_hit', 'recall_miss'], ['hits', 'misses']), []);
 
   return (
-    <HoloPanel title="RECALL SIGNAL · 30D" className="h-full" headerRight={<span className="micro-label">recall_hit|miss</span>}>
+    <HoloPanel title="Recall · 30 days" className="h-full" headerRight={<span className="micro-label">recall_hit|miss</span>}>
       <div ref={ref} className="h-[240px] p-3">
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
             <defs>
               <linearGradient id="hitFill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#00d4ff" stopOpacity={0.22} />
-                <stop offset="100%" stopColor="#00d4ff" stopOpacity={0.02} />
+                <stop offset="0%" stopColor="#dce8f8" stopOpacity={0.22} />
+                <stop offset="100%" stopColor="#dce8f8" stopOpacity={0.02} />
               </linearGradient>
               <linearGradient id="missFill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#ff3355" stopOpacity={0.2} />
-                <stop offset="100%" stopColor="#ff3355" stopOpacity={0.02} />
+                <stop offset="0%" stopColor="#fa2f4c" stopOpacity={0.2} />
+                <stop offset="100%" stopColor="#fa2f4c" stopOpacity={0.02} />
               </linearGradient>
             </defs>
             <CartesianGrid {...GRID_PROPS} />
             <XAxis dataKey="date" tick={AXIS_TICK} tickLine={false} axisLine={false} interval={4} />
             <YAxis tick={AXIS_TICK} tickLine={false} axisLine={false} />
-            <Tooltip content={<RecallTooltip />} cursor={{ stroke: 'rgba(0,212,255,0.35)', strokeWidth: 1 }} />
+            <Tooltip content={<RecallTooltip />} cursor={{ stroke: 'rgba(205,215,220,0.245)', strokeWidth: 1 }} />
             <Area
               type="monotone"
               dataKey="hits"
               name="hits"
-              stroke="#00d4ff"
+              stroke="#dce8f8"
               strokeWidth={2}
               fill="url(#hitFill)"
               isAnimationActive={inView}
               animationDuration={900}
-              style={{ filter: 'drop-shadow(0 0 6px rgba(0,212,255,0.55))' }}
+              style={{ filter: 'drop-shadow(0 0 6px rgba(205,215,220,0.385))' }}
             />
             <Area
               type="monotone"
               dataKey="misses"
               name="misses"
-              stroke="#ff3355"
+              stroke="#fa2f4c"
               strokeWidth={2}
               fill="url(#missFill)"
               isAnimationActive={inView}
               animationDuration={900}
-              style={{ filter: 'drop-shadow(0 0 6px rgba(255,51,85,0.55))' }}
+              style={{ filter: 'drop-shadow(0 0 6px rgba(250,47,76,0.55))' }}
             />
           </AreaChart>
         </ResponsiveContainer>
@@ -139,7 +139,7 @@ export function PredictionErrorChart() {
 
   return (
     <HoloPanel
-      title="PREDICTION ERROR · 30D"
+      title="Prediction error · 30 days"
       className="h-full"
       headerRight={<span className="micro-label">low|med|high stacked</span>}
     >
@@ -151,12 +151,12 @@ export function PredictionErrorChart() {
                 <linearGradient key={k} id={`err-${k}`} x1="0" y1="0" x2="0" y2="1">
                   <stop
                     offset="0%"
-                    stopColor={k === 'low' ? '#22ff88' : k === 'med' ? '#ffd319' : '#ff3355'}
+                    stopColor={k === 'low' ? '#22c55e' : k === 'med' ? '#f5b342' : '#fa2f4c'}
                     stopOpacity={0.28}
                   />
                   <stop
                     offset="100%"
-                    stopColor={k === 'low' ? '#22ff88' : k === 'med' ? '#ffd319' : '#ff3355'}
+                    stopColor={k === 'low' ? '#22c55e' : k === 'med' ? '#f5b342' : '#fa2f4c'}
                     stopOpacity={0.03}
                   />
                 </linearGradient>
@@ -165,32 +165,32 @@ export function PredictionErrorChart() {
             <CartesianGrid {...GRID_PROPS} />
             <XAxis dataKey="date" tick={AXIS_TICK} tickLine={false} axisLine={false} interval={4} />
             <YAxis tick={AXIS_TICK} tickLine={false} axisLine={false} />
-            <Tooltip content={<ErrorTooltip />} cursor={{ stroke: 'rgba(0,212,255,0.35)', strokeWidth: 1 }} />
-            <Area type="monotone" dataKey="low" stackId="1" stroke="#22ff88" strokeWidth={1.5} fill="url(#err-low)" isAnimationActive={inView} animationDuration={900} />
-            <Area type="monotone" dataKey="med" stackId="1" stroke="#ffd319" strokeWidth={1.5} fill="url(#err-med)" isAnimationActive={inView} animationDuration={900} />
+            <Tooltip content={<ErrorTooltip />} cursor={{ stroke: 'rgba(205,215,220,0.245)', strokeWidth: 1 }} />
+            <Area type="monotone" dataKey="low" stackId="1" stroke="#22c55e" strokeWidth={1.5} fill="url(#err-low)" isAnimationActive={inView} animationDuration={900} />
+            <Area type="monotone" dataKey="med" stackId="1" stroke="#f5b342" strokeWidth={1.5} fill="url(#err-med)" isAnimationActive={inView} animationDuration={900} />
             <Area
               type="monotone"
               dataKey="high"
               stackId="1"
-              stroke="#ff3355"
+              stroke="#fa2f4c"
               strokeWidth={2}
               fill="url(#err-high)"
               isAnimationActive={inView}
               animationDuration={900}
-              style={{ filter: 'drop-shadow(0 0 6px rgba(255,51,85,0.5))' }}
+              style={{ filter: 'drop-shadow(0 0 6px rgba(250,47,76,0.5))' }}
             />
             {inView && (
               <ReferenceDot
                 x={spike.date}
                 y={spike.value + (metric('prediction_error:med').series.find((s) => s.date.slice(5) === spike.date)?.value ?? 0) + (metric('prediction_error:low').series.find((s) => s.date.slice(5) === spike.date)?.value ?? 0)}
                 r={5}
-                fill="#ff3355"
-                stroke="#ff3355"
-                style={{ filter: 'drop-shadow(0 0 8px #ff3355)', animation: 'led-blink 1.6s ease-in-out infinite' }}
+                fill="#fa2f4c"
+                stroke="#fa2f4c"
+                style={{ filter: 'drop-shadow(0 0 8px #fa2f4c)', animation: 'led-blink 1.6s ease-in-out infinite' }}
                 label={{
                   value: 'SURPRISE SPIKE · 3 lessons encoded',
                   position: 'top',
-                  fill: '#ff3355',
+                  fill: '#fa2f4c',
                   fontSize: 9,
                   fontFamily: 'Orbitron, sans-serif',
                   fontWeight: 700,

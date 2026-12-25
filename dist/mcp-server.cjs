@@ -2326,21 +2326,18 @@ async function handleRequest(req, res, store, uiDir) {
     sendJson(res, 403, { error: "Forbidden" });
     return;
   }
-  const uiRootFiles = [
-    "/logo.svg",
-    "/boot-reactor.svg",
-    "/grid-hex.svg",
-    "/nebula-bg.png",
-    "/favicon.ico"
-  ];
+  const uiRootFiles = ["/grid-hex.svg", "/favicon.ico"];
   if (uiRootFiles.includes(normalizedPath)) {
-    const filePath = (0, import_node_path3.join)(uiDir, normalizedPath === "/favicon.ico" ? "logo.svg" : normalizedPath.slice(1));
+    const filePath = (0, import_node_path3.join)(
+      uiDir,
+      normalizedPath === "/favicon.ico" ? "brand/realhax-app-icon.svg" : normalizedPath.slice(1)
+    );
     if ((0, import_node_fs3.existsSync)(filePath)) {
       serveStaticFile(res, filePath);
       return;
     }
   }
-  if (normalizedPath.startsWith("/assets/")) {
+  if (["/assets/", "/fonts/", "/brand/"].some((prefix) => normalizedPath.startsWith(prefix))) {
     const filePath = (0, import_node_path3.join)(uiDir, normalizedPath.slice(1));
     if ((0, import_node_fs3.existsSync)(filePath)) {
       serveStaticFile(res, filePath);

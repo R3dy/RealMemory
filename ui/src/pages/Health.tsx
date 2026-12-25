@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { DecodeText, Reveal, useLenis } from '@/components/brain/anim';
+import { Reveal, useLenis } from '@/components/brain/anim';
 import CortexGauge from '@/components/health/CortexGauge';
 import KpiRow from '@/components/health/KpiRow';
 import { PredictionErrorChart, RecallSignalChart } from '@/components/health/RecallCharts';
@@ -23,8 +23,7 @@ function SectionDivider({ label }: { label: string }) {
 }
 
 /**
- * BRAIN HEALTH (/health) — health.md.
- * JARVIS diagnostics wall: is the brain getting smarter?
+ * Memory health (/vitals): is the memory getting smarter?
  */
 export default function Health() {
   useLenis();
@@ -32,16 +31,17 @@ export default function Health() {
   return (
     <div className="relative z-10 mx-auto w-full max-w-[1500px] px-4 pb-16 pt-8 lg:px-8">
       <header>
-        <h1 className="font-display text-[26px] font-bold tracking-[0.14em] text-hi text-glow lg:text-[30px]">
-          <DecodeText text="BRAIN HEALTH" duration={600} />
+        <p className="rh-eyebrow">Memory health</p>
+        <h1 className="rh-h1">
+          Is it getting smarter<span className="text-arc">?</span>
         </h1>
         <motion.p
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, delay: 0.35 }}
-          className="mt-1 font-mono text-[11px] uppercase tracking-[0.2em] text-dim"
+          className="mt-3 text-[13.5px] text-dim"
         >
-          Telemetry Diagnostics · 30-Day Window · Is the brain getting smarter?
+          Recall, reflexes, decay and growth over the last 30 days.
         </motion.p>
       </header>
 
@@ -58,7 +58,7 @@ export default function Health() {
       </div>
 
       {/* SECTION 3 — recall & learning */}
-      <SectionDivider label="Recall & Learning" />
+      <SectionDivider label="Recall and learning" />
       <div className="grid grid-cols-12 gap-4">
         <Reveal className="col-span-12 xl:col-span-6" amount={0.2}>
           <RecallSignalChart />
@@ -69,13 +69,13 @@ export default function Health() {
       </div>
 
       {/* SECTION 4 — reflex activity */}
-      <SectionDivider label="Reflex Activity" />
+      <SectionDivider label="Reflex activity" />
       <Reveal amount={0.2}>
         <ReflexActivity />
       </Reveal>
 
       {/* SECTION 5 — memory physics */}
-      <SectionDivider label="Memory Physics" />
+      <SectionDivider label="Weight and decay" />
       <div className="grid grid-cols-12 gap-4">
         <Reveal className="col-span-12 xl:col-span-7" amount={0.2}>
           <DecayCurve />
@@ -86,7 +86,7 @@ export default function Health() {
       </div>
 
       {/* SECTION 6 — working memory & arousal */}
-      <SectionDivider label="Working Memory & Arousal" />
+      <SectionDivider label="Working memory and arousal" />
       <div className="grid grid-cols-12 gap-4">
         <Reveal className="col-span-12 xl:col-span-6" amount={0.2}>
           <SlotUtilizationChart />
@@ -97,7 +97,7 @@ export default function Health() {
       </div>
 
       {/* SECTION 7 — growth & consolidation */}
-      <SectionDivider label="Growth & Consolidation" />
+      <SectionDivider label="Growth and consolidation" />
       <Reveal amount={0.2}>
         <GrowthChart />
       </Reveal>

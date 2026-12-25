@@ -25,10 +25,10 @@ const EVENTS: ScrubEvent[] = [
 ];
 
 const TYPE_CHIPS = [
-  { label: 'api_key 11', color: '#ffb627' },
-  { label: 'token 9', color: '#00d4ff' },
-  { label: 'password 4', color: '#ff3355' },
-  { label: 'conn_string 3', color: '#b26bff' },
+  { label: 'api_key 11', color: '#f5b342' },
+  { label: 'token 9', color: '#dce8f8' },
+  { label: 'password 4', color: '#fa2f4c' },
+  { label: 'conn_string 3', color: '#a78bfa' },
 ];
 
 interface Line {
@@ -95,14 +95,14 @@ export default function ScrubPanel() {
 
   return (
     <HoloPanel
-      title="SCRUB · SECRET REDACTION"
+      title="Scrub · secret redaction"
       className="h-full"
       headerRight={
         <motion.span
           key={flash}
           className="font-mono text-[11px] font-bold text-reactor"
-          initial={{ textShadow: '0 0 14px rgba(255,182,39,0.9)', scale: 1.12 }}
-          animate={{ textShadow: '0 0 0px rgba(255,182,39,0)', scale: 1 }}
+          initial={{ textShadow: '0 0 14px rgba(245,179,66,0.9)', scale: 1.12 }}
+          animate={{ textShadow: '0 0 0px rgba(245,179,66,0)', scale: 1 }}
           transition={{ duration: 0.3 }}
         >
           SECRETS SCRUBBED <CountUp value={count} duration={300} />
@@ -111,7 +111,7 @@ export default function ScrubPanel() {
     >
       <div className="p-4">
         {/* terminal */}
-        <div className="flex min-h-[220px] flex-col justify-end gap-1 rounded-md border border-panel-border bg-[rgba(2,6,14,0.65)] p-3 font-mono text-[11.5px]">
+        <div className="flex min-h-[220px] flex-col justify-end gap-1 rounded-md border border-panel-border bg-[rgba(11,15,20,0.65)] p-3 font-mono text-[11.5px]">
           {lines.map((l, i) => (
             <motion.div
               key={l.id}

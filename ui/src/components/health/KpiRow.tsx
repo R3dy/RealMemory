@@ -19,12 +19,12 @@ interface Kpi {
 }
 
 const KPIS: () => Kpi[] = () => [
-  { label: 'RECALL HITS', color: '#00d4ff', m: metric('recall_hit'), mode: 'sum', format: (v) => ({ value: v, decimals: 0 }) },
-  { label: 'RECALL MISSES', color: '#ff3355', m: metric('recall_miss'), mode: 'sum', format: (v) => ({ value: v, decimals: 0 }) },
-  { label: 'PREF COMPLIANCE', color: '#22ff88', m: metric('preference_compliance'), mode: 'avg', format: (v) => ({ value: v * 100, decimals: 1, suffix: '%' }) },
-  { label: 'DUPLICATE RATE', color: '#ffb627', m: metric('duplicate_rate'), mode: 'avg', format: (v) => ({ value: v * 100, decimals: 1, suffix: '%' }) },
-  { label: 'CORRECTIONS STORED', color: '#4da6ff', m: metric('correction_stored'), mode: 'sum', format: (v) => ({ value: v, decimals: 0 }) },
-  { label: 'SCHEMAS FORMED', color: '#b26bff', m: metric('schema_formation'), mode: 'sum', format: (v) => ({ value: v, decimals: 0 }) },
+  { label: 'RECALL HITS', color: '#dce8f8', m: metric('recall_hit'), mode: 'sum', format: (v) => ({ value: v, decimals: 0 }) },
+  { label: 'RECALL MISSES', color: '#fa2f4c', m: metric('recall_miss'), mode: 'sum', format: (v) => ({ value: v, decimals: 0 }) },
+  { label: 'PREF COMPLIANCE', color: '#22c55e', m: metric('preference_compliance'), mode: 'avg', format: (v) => ({ value: v * 100, decimals: 1, suffix: '%' }) },
+  { label: 'DUPLICATE RATE', color: '#f5b342', m: metric('duplicate_rate'), mode: 'avg', format: (v) => ({ value: v * 100, decimals: 1, suffix: '%' }) },
+  { label: 'CORRECTIONS STORED', color: '#6ea8fe', m: metric('correction_stored'), mode: 'sum', format: (v) => ({ value: v, decimals: 0 }) },
+  { label: 'SCHEMAS FORMED', color: '#a78bfa', m: metric('schema_formation'), mode: 'sum', format: (v) => ({ value: v, decimals: 0 }) },
 ];
 
 function Sparkline({ points, color, delay }: { points: number[]; color: string; delay: number }) {
@@ -68,19 +68,19 @@ export default function KpiRow() {
         return (
           <motion.div
             key={k.label}
-            initial={{ clipPath: 'inset(0 100% 0 0)', opacity: 0 }}
-            whileInView={{ clipPath: 'inset(0 0% 0 0)', opacity: 1 }}
+            initial={{ opacity: 0, x: -8 }}
+            whileInView={{ opacity: 1, x: 0 }}
             viewport={{ once: true, amount: 0.4 }}
             transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1], delay: i * 0.07 }}
             whileHover={{ y: -2 }}
-            className="holo-panel holo-panel-ghost holo-corners group relative p-3 transition-shadow duration-200 hover:shadow-glow-arc"
+            className="holo-panel holo-panel-ghost holo-corners group relative p-3 transition-shadow duration-200 hover:bg-raise"
           >
             <div className="micro-label truncate">{k.label}</div>
             <div className="mt-1 flex items-baseline gap-0.5" style={{ color: k.color }}>
               <CountUp
                 value={f.value}
                 decimals={f.decimals}
-                className="font-mono text-[24px] font-bold leading-none text-glow"
+                className="font-mono text-[24px] font-bold leading-none"
               />
               {f.suffix && <span className="font-mono text-[13px] font-bold opacity-70">{f.suffix}</span>}
             </div>
@@ -94,8 +94,8 @@ export default function KpiRow() {
               className="mt-1 inline-flex items-center gap-1 rounded-full border px-1.5 py-[1px] font-mono text-[9.5px] font-bold"
               style={{
                 color: good ? 'var(--ok)' : 'var(--danger)',
-                borderColor: good ? 'rgba(34,255,136,0.35)' : 'rgba(255,51,85,0.35)',
-                backgroundColor: good ? 'rgba(34,255,136,0.07)' : 'rgba(255,51,85,0.07)',
+                borderColor: good ? 'rgba(34,197,94,0.35)' : 'rgba(250,47,76,0.35)',
+                backgroundColor: good ? 'rgba(34,197,94,0.07)' : 'rgba(250,47,76,0.07)',
               }}
             >
               {delta >= 0 ? '▲' : '▼'} {Math.abs(delta).toFixed(1)}% · 7d

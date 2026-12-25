@@ -4,12 +4,12 @@ import { ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 /**
- * HoloPanel — design.md §4 anatomy / §7.4.
- * Variants: `solid` (drawers), `ghost` (floating over canvas), default glass.
+ * Card with an optional titled header (RealHax Workspace card anatomy).
+ * Variants: `solid` (drawers, raised shadow), `ghost` (floats over the graph), default flat.
  */
 export default function HoloPanel({
   title,
-  led = true,
+  led = false,
   collapsible = false,
   defaultCollapsed = false,
   variant = 'default',
@@ -41,9 +41,9 @@ export default function HoloPanel({
       )}
     >
       {title && (
-        <header className="relative z-10 flex items-center gap-2 border-b border-panel-border px-4 py-2.5">
-          {led && <span className="animate-led h-1.5 w-1.5 rounded-full bg-arc shadow-[0_0_6px_var(--arc)]" />}
-          <h2 className="font-display text-[13px] font-bold tracking-[0.14em] text-hi">{title}</h2>
+        <header className="relative z-10 flex min-h-[48px] items-center gap-2.5 border-b border-panel-border px-4 py-2.5">
+          {led && <span className="h-[2px] w-4 rounded-full bg-arc" />}
+          <h2 className="font-display text-[15px] font-semibold text-hi">{title}</h2>
           <div className="ml-auto flex items-center gap-2">
             {headerRight}
             {collapsible && (
@@ -51,7 +51,7 @@ export default function HoloPanel({
                 type="button"
                 aria-label={collapsed ? 'Expand panel' : 'Collapse panel'}
                 onClick={() => setCollapsed((c) => !c)}
-                className="text-dim transition-colors hover:text-arc"
+                className="grid h-7 w-7 place-items-center rounded-md text-dim transition-colors hover:bg-raise hover:text-hi"
               >
                 <ChevronDown
                   size={14}

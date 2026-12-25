@@ -119,8 +119,10 @@ export function Reveal({
 }) {
   return (
     <motion.div
-      initial={{ clipPath: 'inset(0 100% 0 0)', opacity: 0 }}
-      whileInView={{ clipPath: 'inset(0 0% 0 0)', opacity: 1 }}
+      // A plain fade-up. The old clip-path wipe gave the element zero visible
+      // area, which can keep IntersectionObserver from ever firing.
+      initial={{ opacity: 0, y: 12 }}
+      whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true, amount }}
       transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1], delay }}
       className={className}

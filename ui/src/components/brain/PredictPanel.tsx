@@ -112,7 +112,7 @@ export default function PredictPanel() {
 
   return (
     <HoloPanel
-      title="PREDICT · SURPRISE ENGINE"
+      title="Prediction · surprise"
       className="h-full"
       headerRight={<span className="micro-label">Rescorla–Wagner</span>}
     >
@@ -135,7 +135,7 @@ export default function PredictPanel() {
               {/* active zone glow */}
               <path
                 d={arc(80, 74, 60, 0, needleDeg)}
-                stroke="#7de9ff"
+                stroke="#dce8f8"
                 strokeWidth="2"
                 fill="none"
                 opacity={0.35}
@@ -146,9 +146,9 @@ export default function PredictPanel() {
                 transition={{ type: 'spring', stiffness: 110, damping: 9, mass: 0.9 }}
                 style={{ transformOrigin: '80px 74px' }}
               >
-                <line x1="80" y1="74" x2={nx} y2={ny} stroke="#e8f6ff" strokeWidth="2.5" strokeLinecap="round" />
+                <line x1="80" y1="74" x2={nx} y2={ny} stroke="#f4f2ee" strokeWidth="2.5" strokeLinecap="round" />
               </motion.g>
-              <circle cx="80" cy="74" r="4.5" fill="var(--space)" stroke="#7de9ff" strokeWidth="2" />
+              <circle cx="80" cy="74" r="4.5" fill="var(--space)" stroke="#dce8f8" strokeWidth="2" />
               {zones.map((z) => {
                 const mid = (z.from + z.to) / 2;
                 const [lx, ly] = polar(80, 74, 72, mid);
@@ -160,7 +160,7 @@ export default function PredictPanel() {
               })}
             </svg>
             <div className="-mt-2 text-center">
-              <span className="font-mono text-[20px] font-bold text-hi text-glow">{surprise.toFixed(2)}</span>
+              <span className="font-mono text-[20px] font-bold text-hi">{surprise.toFixed(2)}</span>
               <div className="micro-label">surprise |δ|</div>
             </div>
           </div>
@@ -187,7 +187,7 @@ export default function PredictPanel() {
                 ))}
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className="font-mono text-[18px] font-bold text-hi text-glow">
+                <span className="font-mono text-[18px] font-bold text-hi">
                   <CountUp value={total} />
                 </span>
                 <span className="micro-label">events</span>
@@ -215,12 +215,12 @@ export default function PredictPanel() {
                   initial={{ opacity: 0, y: -8 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0 }}
-                  className="relative overflow-hidden rounded border border-panel-border bg-[rgba(2,6,14,0.5)] px-2.5 py-1.5"
+                  className="relative overflow-hidden rounded border border-panel-border bg-[rgba(11,15,20,0.5)] px-2.5 py-1.5"
                 >
                   {p.status === 'surprise' && (
                     <motion.span
                       className="absolute inset-0"
-                      style={{ background: 'radial-gradient(ellipse at center, rgba(255,51,85,0.25), transparent 70%)' }}
+                      style={{ background: 'radial-gradient(ellipse at center, rgba(250,47,76,0.25), transparent 70%)' }}
                       initial={{ opacity: 1, scale: 0.8 }}
                       animate={{ opacity: 0, scale: 1.2 }}
                       transition={{ duration: 0.8 }}

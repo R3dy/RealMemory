@@ -59,18 +59,16 @@ export default function WeightGauge({ weight, size = 132 }: { weight: number; si
         {/* red archive zone under 0.05 */}
         <path
           d={arcPath(START, angleFor(ARCHIVE_THRESHOLD), r)}
-          stroke="#ff3355"
+          stroke="#fa2f4c"
           strokeWidth="5"
           fill="none"
           strokeLinecap="round"
-          opacity="0.85"
-        >
-          <animate attributeName="opacity" values="0.85;0.35;0.85" dur="1.6s" repeatCount="indefinite" />
-        </path>
+          opacity="0.7"
+        />
         {/* base arc */}
         <path
           d={arcPath(angleFor(ARCHIVE_THRESHOLD), START + SWEEP, r)}
-          stroke="rgba(0,212,255,0.15)"
+          stroke="#252a34"
           strokeWidth="5"
           fill="none"
           strokeLinecap="round"
@@ -82,14 +80,13 @@ export default function WeightGauge({ weight, size = 132 }: { weight: number; si
           strokeWidth="5"
           fill="none"
           strokeLinecap="round"
-          style={{ filter: `drop-shadow(0 0 4px ${color})` }}
         />
         {/* tick marks at 0.25 / 0.5 */}
         {[0.25, 0.5].map((t) => {
           const [tx1, ty1] = polar(angleFor(t), r - 8);
           const [tx2, ty2] = polar(angleFor(t), r + 4);
           return (
-            <line key={t} x1={tx1} y1={ty1} x2={tx2} y2={ty2} stroke="rgba(143,169,199,0.7)" strokeWidth="1.5" />
+            <line key={t} x1={tx1} y1={ty1} x2={tx2} y2={ty2} stroke="#4a5361" strokeWidth="1.5" />
           );
         })}
         {/* needle */}
@@ -97,8 +94,8 @@ export default function WeightGauge({ weight, size = 132 }: { weight: number; si
         <circle cx={cx} cy={cy} r="5" fill="var(--space)" stroke={color} strokeWidth="2" />
         <circle cx={cx} cy={cy} r="1.8" fill={color} />
       </svg>
-      <div className="-mt-5 text-center">
-        <div className="font-mono text-lg font-bold leading-none text-glow" style={{ color }}>
+      <div className="-mt-3 text-center">
+        <div className="font-display text-[22px] font-semibold leading-none text-hi">
           {display.toFixed(3)}
         </div>
         <div className="micro-label mt-1" style={{ color }}>

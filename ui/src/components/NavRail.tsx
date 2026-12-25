@@ -1,56 +1,59 @@
 import { NavLink } from 'react-router';
-import { Activity, Brain, Cpu, Hexagon, Table2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { NAV_ITEMS } from '@/lib/nav';
 
-const ITEMS = [
-  { to: '/', label: 'Neural Graph', icon: Brain },
-  { to: '/memories', label: 'Memory Index', icon: Table2 },
-  { to: '/domains', label: 'Domain Atlas', icon: Hexagon },
-  { to: '/brain', label: 'Synthetic Brain', icon: Cpu },
-  { to: '/vitals', label: 'Brain Health', icon: Activity },
-];
 
 /**
- * NavRail — design.md §7.2.
- * 64px vertical icon rail; expands to 200px on hover, labels slide in.
+ * Primary navigation, built like the RealHax Lab Workspace rail: an 84px
+ * column with the RealHax mark on top and labelled icons below. The active
+ * item gets a red-tinted icon pill. On phones it becomes a bottom bar.
  */
 export default function NavRail() {
   return (
     <nav
       aria-label="Primary"
-      className="group z-40 flex w-16 shrink-0 flex-col gap-1 overflow-hidden border-r border-panel-border bg-[rgba(5,11,24,0.72)] py-4 backdrop-blur-[14px] transition-[width] [transition-duration:250ms] ease-out hover:w-[200px]"
+      className="z-40 flex shrink-0 items-stretch md:h-full border-t border-panel-border bg-void md:w-[84px] md:flex-col md:items-center md:gap-1.5 md:border-r md:border-t-0 md:py-3"
     >
-      {ITEMS.map((item, i) => (
-        <NavLink
-          key={item.to}
-          to={item.to}
-          end={item.to === '/'}
-          className={({ isActive }) =>
-            cn(
-              'relative mx-2 flex h-11 items-center gap-3 rounded-md px-[13px] transition-colors duration-200',
-              isActive ? 'text-arc' : 'text-dim hover:bg-[rgba(0,212,255,0.06)] hover:text-hi',
-            )
-          }
-        >
-          {({ isActive }) => (
-            <>
-              {isActive && (
-                <span className="absolute left-[-9px] top-1/2 h-6 w-[2px] -translate-y-1/2 bg-arc shadow-[0_0_8px_var(--arc)]" />
+      <a
+        href="https://github.com/R3dy/RealMemory"
+        target="_blank"
+        rel="noreferrer"
+        title="RealMemory on GitHub"
+        className="mb-3 hidden md:block"
+      >
+        <img src="/brand/realhax-app-icon.svg" alt="RealHax" className="h-9 w-9 rounded-[9px]" />
+      </a>
+      <ul className="flex flex-1 md:w-full md:flex-none md:flex-col md:gap-1">
+        {NAV_ITEMS.map((item) => (
+          <li key={item.to} className="flex flex-1">
+            <NavLink
+              to={item.to}
+              end={item.to === '/'}
+              title={item.title}
+              className={({ isActive }) =>
+                cn(
+                  'group grid flex-1 content-center justify-items-center gap-[3px] px-0.5 py-1.5 text-center transition-colors md:min-h-[64px]',
+                  isActive ? 'text-hi' : 'text-dim hover:text-mid',
+                )
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  <span
+                    className={cn(
+                      'grid h-[30px] w-14 place-items-center rounded-full transition-colors',
+                      isActive ? 'bg-[rgba(250,47,76,0.16)] text-arc' : 'group-hover:bg-raise',
+                    )}
+                  >
+                    <item.icon size={19} strokeWidth={1.8} />
+                  </span>
+                  <span className="text-[12px] font-semibold tracking-[0.01em]">{item.label}</span>
+                </>
               )}
-              <item.icon
-                size={20}
-                className={cn('shrink-0', isActive && 'drop-shadow-[0_0_6px_rgba(0,212,255,0.7)]')}
-              />
-              <span
-                className="-translate-x-2 whitespace-nowrap font-display text-[10px] font-bold tracking-[0.18em] opacity-0 transition-all [transition-duration:250ms] group-hover:translate-x-0 group-hover:opacity-100"
-                style={{ transitionDelay: `${i * 40}ms` }}
-              >
-                <span className={cn(isActive ? 'text-hi' : undefined)}>{item.label}</span>
-              </span>
-            </>
-          )}
-        </NavLink>
-      ))}
+            </NavLink>
+          </li>
+        ))}
+      </ul>
     </nav>
   );
 }

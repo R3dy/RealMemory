@@ -11,7 +11,7 @@ import {
   computeDomainStats,
   type DomainStats,
 } from '@/components/atlas/domain-stats';
-import { CountUp, DecodeText, timeAgo, useLenis, absoluteTime } from '@/components/index-table/hud';
+import { CountUp, timeAgo, useLenis, absoluteTime } from '@/components/index-table/hud';
 import { cn } from '@/lib/utils';
 
 type SectorSort = 'count' | 'weight' | 'recent';
@@ -59,17 +59,18 @@ export default function Domains() {
       <div className="px-6 pt-5">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="font-display text-[26px] font-bold leading-none tracking-[0.14em] text-hi text-glow">
-              <DecodeText text="DOMAIN ATLAS" />
+            <p className="rh-eyebrow">Domains</p>
+            <h1 className="rh-h1">
+              Where the knowledge lives<span className="text-arc">.</span>
             </h1>
             <motion.p
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.4, delay: 0.15, ease: [0.22, 1, 0.36, 1] }}
-              className="micro-label mt-2"
+              className="micro-label mt-3"
             >
-              {allStats.length} KNOWLEDGE SECTORS · <CountUp value={mapped} className="text-arc" /> ENGRAMS
-              MAPPED
+              {allStats.length} domains · <CountUp value={mapped} className="text-hi" /> memories
+              mapped
             </motion.p>
           </div>
           <motion.div
@@ -79,21 +80,21 @@ export default function Domains() {
             className="flex flex-wrap items-center gap-3"
           >
             {/* sort segmented control */}
-            <div className="relative flex items-center rounded-full border border-panel-border bg-[rgba(2,6,14,0.5)] p-[3px]">
+            <div className="relative flex items-center rounded-full border border-panel-border bg-[rgba(11,15,20,0.5)] p-[3px]">
               {SORT_OPTIONS.map((o) => (
                 <button
                   key={o.key}
                   type="button"
                   onClick={() => setSort(o.key)}
                   className={cn(
-                    'relative z-10 rounded-full px-3 py-1 font-display text-[10px] font-bold tracking-[0.14em] transition-colors duration-200',
-                    sort === o.key ? 'text-void' : 'text-dim hover:text-arc',
+                    'relative z-10 rounded-full px-3 py-1 font-mono text-[11px] font-medium uppercase tracking-[0.12em] transition-colors duration-200',
+                    sort === o.key ? 'text-hi' : 'text-dim hover:text-hi',
                   )}
                 >
                   {sort === o.key && (
                     <motion.span
                       layoutId="atlas-sort-thumb"
-                      className="absolute inset-0 -z-10 rounded-full bg-arc shadow-[0_0_10px_rgba(0,212,255,0.5)]"
+                      className="absolute inset-0 -z-10 rounded-full bg-raise-2 ring-1 ring-[#3d4552]"
                       transition={{ type: 'spring', stiffness: 500, damping: 32 }}
                     />
                   )}
@@ -103,12 +104,12 @@ export default function Domains() {
             </div>
             {/* search */}
             <div className="relative">
-              <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-arc" />
+              <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Filter sectors…"
-                className="w-[180px] rounded-md border border-panel-border bg-[rgba(2,6,14,0.5)] py-1.5 pl-7 pr-2.5 text-[13px] text-hi outline-none transition-colors placeholder:text-dim focus:border-panel-hot"
+                placeholder="Filter domains"
+                className="w-[180px] rounded-md border border-panel-border bg-[rgba(11,15,20,0.5)] py-1.5 pl-7 pr-2.5 text-[13px] text-hi outline-none transition-colors placeholder:text-dim focus:border-arc"
               />
             </div>
           </motion.div>
@@ -138,13 +139,13 @@ export default function Domains() {
             className="holo-panel holo-corners flex h-[240px] flex-col items-center justify-center gap-4"
           >
             <Hexagon size={44} className="text-dim" />
-            <span className="font-display text-[13px] font-bold tracking-[0.2em] text-mid">
+            <span className="font-display text-[13px] font-semibold text-mid">
               NO SECTOR MATCHES
             </span>
             <button
               type="button"
               onClick={() => setSearch('')}
-              className="flex items-center gap-1.5 rounded-md border border-panel-hot px-4 py-1.5 font-display text-[10px] font-bold tracking-[0.18em] text-arc transition-shadow hover:shadow-glow-arc"
+              className="flex items-center gap-1.5 rounded-md border border-panel-hot px-4 py-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-arc transition-shadow hover:bg-raise"
             >
               <RotateCcw size={12} />
               RESET
@@ -165,7 +166,7 @@ export default function Domains() {
           viewport={{ once: true, amount: 0.2 }}
           transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
         >
-          <HoloPanel title="INTER-SECTOR SYNAPSE MAP" corners>
+          <HoloPanel title="Links between domains" corners>
             <SynapseChordMap domains={allStats} links={links} />
           </HoloPanel>
         </motion.div>
@@ -179,7 +180,7 @@ export default function Domains() {
           viewport={{ once: true, amount: 0.2 }}
           transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
         >
-          <HoloPanel title="SECTOR COMPARISON" corners>
+          <HoloPanel title="Domain comparison" corners>
             <table className="w-full border-collapse">
               <thead>
                 <tr className="border-b border-panel-border">
@@ -187,7 +188,7 @@ export default function Domains() {
                     (h) => (
                       <th
                         key={h}
-                        className="px-4 py-2.5 text-left font-display text-[10px] font-bold tracking-[0.16em] text-dim last:text-right"
+                        className="px-4 py-2.5 text-left font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-dim last:text-right"
                       >
                         {h.toUpperCase()}
                       </th>
@@ -208,12 +209,12 @@ export default function Domains() {
                       transition={{ duration: 0.35, delay: i * 0.04, ease: [0.22, 1, 0.36, 1] }}
                       onClick={() => focus(d.name)}
                       className={cn(
-                        'group cursor-pointer border-b border-[rgba(0,212,255,0.06)] transition-colors duration-200 hover:bg-[rgba(0,212,255,0.06)]',
-                        i % 2 === 1 && 'bg-[rgba(0,212,255,0.02)]',
+                        'group cursor-pointer border-b border-[rgba(205,215,220,0.042)] transition-colors duration-200 hover:bg-[rgba(205,215,220,0.042)]',
+                        i % 2 === 1 && 'bg-[rgba(205,215,220,0.014)]',
                       )}
                     >
                       <td className="px-4 py-3">
-                        <span className="font-display text-[12px] font-bold tracking-[0.12em] text-hi">
+                        <span className="font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-hi">
                           {d.name.toUpperCase()}
                         </span>
                       </td>
@@ -222,7 +223,7 @@ export default function Domains() {
                       </td>
                       <td className="px-4 py-3">
                         <span className="flex items-center gap-2">
-                          <span className="h-[5px] w-[60px] overflow-hidden rounded-full bg-[rgba(0,212,255,0.1)]">
+                          <span className="h-[5px] w-[60px] overflow-hidden rounded-full bg-[rgba(205,215,220,0.07)]">
                             <motion.span
                               className="block h-full rounded-full"
                               initial={{ width: 0 }}
@@ -253,11 +254,11 @@ export default function Domains() {
                       </td>
                       <td className="px-4 py-3">
                         <span className="font-mono text-[11.5px] font-bold">
-                          <span style={{ color: '#22ff88' }}>{d.tiers.strong}</span>
+                          <span style={{ color: '#22c55e' }}>{d.tiers.strong}</span>
                           <span className="text-dim"> / </span>
-                          <span style={{ color: '#ffd319' }}>{d.tiers.stable}</span>
+                          <span style={{ color: '#f5b342' }}>{d.tiers.stable}</span>
                           <span className="text-dim"> / </span>
-                          <span style={{ color: '#ff3355' }}>{d.tiers.fading}</span>
+                          <span style={{ color: '#fa2f4c' }}>{d.tiers.fading}</span>
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right" title={absoluteTime(d.lastActivity)}>
@@ -268,7 +269,7 @@ export default function Domains() {
                       <td className="py-3 pr-3 text-right">
                         <ChevronRight
                           size={14}
-                          className="ml-auto text-dim transition-all duration-200 group-hover:translate-x-0.5 group-hover:text-arc"
+                          className="ml-auto text-dim transition-all duration-200 group-hover:translate-x-0.5 group-hover:text-hi"
                         />
                       </td>
                     </motion.tr>

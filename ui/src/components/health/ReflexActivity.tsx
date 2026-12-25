@@ -20,10 +20,10 @@ import { cn } from '@/lib/utils';
  */
 
 const SERIES = [
-  { key: 'fire', name: 'reflex_fire', color: '#00d4ff' },
-  { key: 'rewrite', name: 'reflex_rewrite', color: '#ff9f1c' },
-  { key: 'block', name: 'reflex_block', color: '#ff3355' },
-  { key: 'override', name: 'reflex_override', color: '#ffb627' },
+  { key: 'fire', name: 'reflex_fire', color: '#dce8f8' },
+  { key: 'rewrite', name: 'reflex_rewrite', color: '#fb8a3c' },
+  { key: 'block', name: 'reflex_block', color: '#fa2f4c' },
+  { key: 'override', name: 'reflex_override', color: '#f5b342' },
 ] as const;
 
 type SeriesKey = (typeof SERIES)[number]['key'];
@@ -41,7 +41,7 @@ function ReflexTooltip({
   return (
     <TooltipShell label={label}>
       {payload.map((p) => (
-        <TooltipRow key={String(p.dataKey)} color={p.color ?? '#00d4ff'} name={String(p.name)} value={p.value} />
+        <TooltipRow key={String(p.dataKey)} color={p.color ?? '#dce8f8'} name={String(p.name)} value={p.value} />
       ))}
     </TooltipShell>
   );
@@ -65,7 +65,7 @@ export default function ReflexActivity() {
 
   return (
     <HoloPanel
-      title="REFLEX ACTIVITY · 30D"
+      title="Reflex activity · 30 days"
       className="h-full"
       headerRight={
         <div className="flex flex-wrap items-center gap-2">
@@ -82,7 +82,7 @@ export default function ReflexActivity() {
                 )}
                 style={{
                   color: s.color,
-                  borderColor: isolated === s.key ? s.color : 'rgba(0,212,255,0.18)',
+                  borderColor: isolated === s.key ? s.color : 'rgba(205,215,220,0.126)',
                   backgroundColor: isolated === s.key ? `${s.color}14` : 'transparent',
                 }}
               >
@@ -104,7 +104,7 @@ export default function ReflexActivity() {
               <CartesianGrid {...GRID_PROPS} />
               <XAxis dataKey="date" tick={AXIS_TICK} tickLine={false} axisLine={false} interval={4} />
               <YAxis tick={AXIS_TICK} tickLine={false} axisLine={false} />
-              <Tooltip content={<ReflexTooltip />} cursor={{ fill: 'rgba(0,212,255,0.05)' }} />
+              <Tooltip content={<ReflexTooltip />} cursor={{ fill: 'rgba(205,215,220,0.035)' }} />
               {SERIES.map((s, i) => {
                 const dimmed = isolated !== null && isolated !== s.key;
                 return (
@@ -133,19 +133,19 @@ export default function ReflexActivity() {
         <div className="flex shrink-0 flex-row gap-6 border-t border-panel-border pt-3 lg:w-[150px] lg:flex-col lg:gap-3 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-1">
           <div>
             <div className="micro-label">Blocks</div>
-            <div className="font-mono text-[20px] font-bold text-danger" style={{ textShadow: '0 0 10px rgba(255,51,85,.5)' }}>
+            <div className="font-mono text-[20px] font-bold text-danger" style={{ textShadow: '0 0 10px rgba(250,47,76,.5)' }}>
               {totals.blocks}
             </div>
           </div>
           <div>
             <div className="micro-label">Rewrites</div>
-            <div className="font-mono text-[20px] font-bold text-[#ff9f1c]" style={{ textShadow: '0 0 10px rgba(255,159,28,.5)' }}>
+            <div className="font-mono text-[20px] font-bold text-[#fb8a3c]" style={{ textShadow: '0 0 10px rgba(251,138,60,.5)' }}>
               {totals.rewrites}
             </div>
           </div>
           <div>
             <div className="micro-label">Overrides</div>
-            <div className="font-mono text-[20px] font-bold text-reactor" style={{ textShadow: '0 0 10px rgba(255,182,39,.5)' }}>
+            <div className="font-mono text-[20px] font-bold text-reactor" style={{ textShadow: '0 0 10px rgba(245,179,66,.5)' }}>
               {totals.overrides}
             </div>
           </div>

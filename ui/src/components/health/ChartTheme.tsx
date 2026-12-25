@@ -8,13 +8,13 @@ import type { Metric } from '@/lib/data';
  */
 
 export const GRID_PROPS = {
-  stroke: 'rgba(0,212,255,.07)',
+  stroke: 'rgba(205,215,220,0.049)',
   vertical: false,
   strokeDasharray: undefined,
 } as const;
 
 export const AXIS_TICK = {
-  fill: '#4b5f7c',
+  fill: '#8b959b',
   fontSize: 10,
   fontFamily: 'Orbitron, sans-serif',
   letterSpacing: '0.12em',

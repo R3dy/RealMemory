@@ -64,10 +64,10 @@ export default function SynapseChordMap({
   }, [links]);
 
   const readout = hoverLink
-    ? `${hoverLink.a.toUpperCase()} ↔ ${hoverLink.b.toUpperCase()} · ${hoverLink.count} SYNAPSES · mostly ${hoverLink.dominant}`
+    ? `${hoverLink.a.toUpperCase()} ↔ ${hoverLink.b.toUpperCase()} · ${hoverLink.count} LINKS · mostly ${hoverLink.dominant}`
     : hoverSector
-      ? `${hoverSector.toUpperCase()} · ${perSector.get(hoverSector) ?? 0} CROSS-SECTOR SYNAPSES`
-      : `${links.length} SECTOR PAIRS · ${crossTotal} CROSS-DOMAIN SYNAPSES`;
+      ? `${hoverSector.toUpperCase()} · ${perSector.get(hoverSector) ?? 0} CROSS-DOMAIN LINKS`
+      : `${links.length} DOMAIN PAIRS · ${crossTotal} CROSS-DOMAIN LINKS`;
 
   const arcPath = (p: SectorPoint, q: SectorPoint) => {
     // quadratic bezier pulled toward the center for the chord look
@@ -81,10 +81,10 @@ export default function SynapseChordMap({
   return (
     <div className="relative">
       {/* readout pill */}
-      <div className="pointer-events-none absolute right-3 top-2 z-10 rounded-full border border-panel-border bg-[rgba(2,6,14,0.7)] px-3 py-1 font-mono text-[11px] text-arc backdrop-blur-sm">
+      <div className="pointer-events-none absolute right-3 top-2 z-10 rounded-full border border-panel-border bg-[rgba(11,15,20,0.7)] px-3 py-1 font-mono text-[11px] text-arc backdrop-blur-sm">
         {readout}
       </div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label="Inter-sector synapse map">
+      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label="Links between domains">
         {/* faint ellipse guide */}
         <ellipse
           cx={CX}
@@ -92,7 +92,7 @@ export default function SynapseChordMap({
           rx={RX}
           ry={RY}
           fill="none"
-          stroke="rgba(0,212,255,0.08)"
+          stroke="rgba(205,215,220,0.056)"
           strokeDasharray="3 6"
         />
         {/* arcs */}
@@ -160,9 +160,9 @@ export default function SynapseChordMap({
                 r={r}
                 fill="var(--arc)"
                 fillOpacity={dimmed ? 0.25 : 0.9}
-                style={{ filter: hot ? 'drop-shadow(0 0 8px var(--arc))' : 'drop-shadow(0 0 3px rgba(0,212,255,0.6))', transition: 'fill-opacity 200ms' }}
+                style={{ filter: hot ? 'drop-shadow(0 0 8px var(--arc))' : 'drop-shadow(0 0 3px rgba(205,215,220,0.42))', transition: 'fill-opacity 200ms' }}
               />
-              <circle cx={s.x} cy={s.y} r={2} fill="#02060e" />
+              <circle cx={s.x} cy={s.y} r={2} fill="#0b0f14" />
               <motion.text
                 x={labelX}
                 y={labelY}
@@ -171,7 +171,7 @@ export default function SynapseChordMap({
                 whileInView={{ opacity: dimmed ? 0.35 : 1, y: 0 }}
                 viewport={{ once: true, amount: 0.3 }}
                 transition={{ duration: 0.4, delay: 0.5 + i * 0.06 }}
-                className={cn('fill-[#8fa9c7] font-mono', hot && 'fill-[#e8f6ff]')}
+                className={cn('fill-[#cdd7dc] font-mono', hot && 'fill-[#f4f2ee]')}
                 style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.08em', transition: 'fill 200ms' }}
               >
                 {s.name}

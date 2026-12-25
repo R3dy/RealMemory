@@ -96,10 +96,19 @@ describe("browser server — UI serving (issue #46)", () => {
     }
   });
 
-  it("GET /favicon.ico serves an image (logo.svg fallback)", async () => {
+  it("GET /favicon.ico serves an image (RealHax app icon)", async () => {
     const res = await request("/favicon.ico");
     expect(res.status).toBe(200);
     expect(res.contentType).toContain("image/svg+xml");
+  });
+
+  it("GET /fonts/* and /brand/* serve the bundled fonts and brand marks, not the SPA shell", async () => {
+    const font = await request("/fonts/inter-latin-400-normal.woff2");
+    expect(font.status).toBe(200);
+    expect(font.contentType).toContain("font/woff2");
+    const icon = await request("/brand/realhax-app-icon.svg");
+    expect(icon.status).toBe(200);
+    expect(icon.contentType).toContain("image/svg+xml");
   });
 
   it("GET /health returns 200 with { ok: true } (NOT hijacked by SPA fallback)", async () => {

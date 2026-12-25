@@ -1,14 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { TrendingDown, TrendingUp } from 'lucide-react';
-import { DecodeText } from '@/components/brain/anim';
 import { metric } from './ChartTheme';
 
 /**
- * CortexGauge — health.md §1.
- * Large arc-reactor gauge (boot-reactor.svg, rings counter-rotating via CSS),
- * composite health score counted 0→N over 1200ms with sub-score ring segments
- * filling in sync; verdict decode-resolves after the count completes.
+ * Health score: one composite number inside three thin sub-score rings
+ * (recall, preference compliance, inverse bloat) on a Graphite track.
  */
 
 function useCountUpValue(target: number, duration = 1200): number {
@@ -50,8 +47,6 @@ function accDelta7(): number {
 }
 
 export default function CortexGauge() {
-  const [svg, setSvg] = useState('');
-
   const sub = useMemo(() => {
     const recall = accuracy();
     const compliance = metric('preference_compliance').avg;
@@ -71,55 +66,31 @@ export default function CortexGauge() {
     [],
   );
 
-  useEffect(() => {
-    fetch('/boot-reactor.svg')
-      .then((r) => r.text())
-      .then(setSvg)
-      .catch(() => setSvg(''));
-  }, []);
-
-  // drive the svg's segmented progress arc to the composite score
-  useEffect(() => {
-    if (!svg) return;
-    const el = document.getElementById('progress-arc');
-    if (el) {
-      el.style.transition = 'stroke-dashoffset 1.2s cubic-bezier(0.22,1,0.36,1)';
-      requestAnimationFrame(() => {
-        el.setAttribute('stroke-dashoffset', String(1306.9 * (1 - sub.score / 100)));
-      });
-    }
-  }, [svg, sub.score]);
-
   const nominal = sub.score >= 80;
-  const verdict = nominal ? 'CORTEX INTEGRITY NOMINAL' : 'CORTEX INTEGRITY DEGRADED';
+  const verdict = nominal ? 'Memory is healthy' : 'Memory needs attention';
   const verdictColor = nominal ? 'var(--ok)' : 'var(--reactor)';
 
   const rings = [
-    { r: 176, v: sub.recall, color: '#00d4ff', label: 'recall' },
-    { r: 164, v: sub.compliance, color: '#22ff88', label: 'compliance' },
-    { r: 152, v: 1 - sub.bloat, color: '#ffb627', label: 'inverse bloat' },
+    { r: 176, v: sub.recall, color: '#6ea8fe', label: 'recall' },
+    { r: 164, v: sub.compliance, color: '#22c55e', label: 'compliance' },
+    { r: 152, v: 1 - sub.bloat, color: '#f5b342', label: 'inverse bloat' },
   ];
 
   const readouts = [
-    { label: 'RECALL ACCURACY', value: `${Math.round(sub.recall * 100)}%`, delta: deltas.recall, invert: false },
-    { label: 'COMPLIANCE', value: `${Math.round(sub.compliance * 100)}%`, delta: deltas.compliance, invert: false },
-    { label: 'BLOAT', value: sub.bloat.toFixed(2), delta: deltas.bloat, invert: true },
+    { label: 'Recall accuracy', value: `${Math.round(sub.recall * 100)}%`, delta: deltas.recall, invert: false },
+    { label: 'Compliance', value: `${Math.round(sub.compliance * 100)}%`, delta: deltas.compliance, invert: false },
+    { label: 'Bloat', value: sub.bloat.toFixed(2), delta: deltas.bloat, invert: true },
   ];
 
   return (
     <div className="flex flex-wrap items-center gap-8">
       {/* gauge */}
       <div className="relative h-[240px] w-[240px] shrink-0">
-        {svg && (
-          <div
-            className="absolute inset-0 [&_svg]:h-full [&_svg]:w-full [&_#ring-outer]:[animation:spin-slow_20s_linear_infinite] [&_#ring-outer]:[transform-origin:256px_256px] [&_#ring-mid]:[animation:spin-slow_32s_linear_infinite_reverse] [&_#ring-mid]:[transform-origin:256px_256px] [&_#ring-inner]:[animation:spin-slow_26s_linear_infinite] [&_#ring-inner]:[transform-origin:256px_256px]"
-            style={{ filter: 'drop-shadow(0 0 18px rgba(0,212,255,0.25))' }}
-            // eslint-disable-next-line react/no-danger
-            dangerouslySetInnerHTML={{ __html: svg }}
-          />
-        )}
         {/* sub-score ring segments */}
         <svg viewBox="0 0 512 512" className="absolute inset-0 h-full w-full -rotate-90">
+          {rings.map((r) => (
+            <circle key={`track-${r.label}`} cx="256" cy="256" r={r.r} fill="none" stroke="#252a34" strokeWidth="9" />
+          ))}
           {rings.map((r) => (
             <motion.circle
               key={r.label}
@@ -128,12 +99,11 @@ export default function CortexGauge() {
               r={r.r}
               fill="none"
               stroke={r.color}
-              strokeWidth="7"
+              strokeWidth="9"
               strokeLinecap="round"
               initial={{ pathLength: 0 }}
               animate={{ pathLength: Math.min(1, Math.max(0, r.v)) }}
               transition={{ duration: 1.2, ease: [0.22, 1, 0.36, 1] }}
-              style={{ filter: `drop-shadow(0 0 5px ${r.color})` }}
             >
               <title>{r.label}</title>
             </motion.circle>
@@ -141,13 +111,13 @@ export default function CortexGauge() {
         </svg>
         {/* center score */}
         <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="font-display text-[52px] font-bold leading-none text-hi" style={{ textShadow: '0 0 24px rgba(0,212,255,0.7)' }}>
+          <span className="font-display text-[56px] font-bold leading-none tracking-[-0.04em] text-hi">
             {Math.round(score)}
           </span>
-          <span className="micro-label mt-1">cortex integrity</span>
+          <span className="micro-label mt-1">health score</span>
           <div className="mt-1.5 flex gap-2">
             {rings.map((r) => (
-              <span key={r.label} className="h-1 w-5 rounded-full" style={{ backgroundColor: r.color, boxShadow: `0 0 6px ${r.color}` }} />
+              <span key={r.label} className="h-1 w-5 rounded-full" style={{ backgroundColor: r.color }} />
             ))}
           </div>
         </div>
@@ -155,11 +125,12 @@ export default function CortexGauge() {
 
       {/* verdict + readouts */}
       <div className="min-w-[240px] flex-1">
-        <h2 className="font-display text-[18px] font-bold tracking-[0.14em] lg:text-[20px]" style={{ color: verdictColor, textShadow: `0 0 16px ${verdictColor}` }}>
-          <DecodeText text={verdict} duration={600} delay={1250} />
+        <h2 className="flex items-center gap-2.5 font-display text-[24px] font-semibold text-hi">
+          <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: verdictColor, boxShadow: `0 0 0 4px ${nominal ? 'rgba(34,197,94,.18)' : 'rgba(245,179,66,.18)'}` }} />
+          {verdict}
         </h2>
-        <p className="mt-1 font-mono text-[11px] text-dim">
-          composite = recall 50% · compliance 35% · inverse-bloat 15%
+        <p className="mt-1.5 text-[13px] text-dim">
+          Score = recall 50% + preference compliance 35% + low bloat 15%
         </p>
         <div className="mt-4 flex flex-wrap gap-x-8 gap-y-3">
           {readouts.map((r, i) => {
@@ -170,7 +141,7 @@ export default function CortexGauge() {
               <div key={r.label}>
                 <div className="micro-label">{r.label}</div>
                 <div className="mt-0.5 flex items-center gap-2">
-                  <span className="font-mono text-[22px] font-bold text-hi text-glow">{r.value}</span>
+                  <span className="font-display text-[26px] font-semibold text-hi">{r.value}</span>
                   <motion.span
                     initial={{ scale: 0 }}
                     animate={{ scale: 1 }}
@@ -182,7 +153,7 @@ export default function CortexGauge() {
                     {Math.abs(r.delta).toFixed(1)}
                   </motion.span>
                 </div>
-                <div className="font-mono text-[9px] text-dim">7d delta {r.invert ? '(lower is better)' : 'pp'}</div>
+                <div className="text-[11.5px] text-dim">vs. last week{r.invert ? ', lower is better' : ' (points)'}</div>
               </div>
             );
           })}

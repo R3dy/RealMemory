@@ -16,7 +16,7 @@ import MemoryTable, {
   type SortKey,
 } from '@/components/index-table/MemoryTable';
 import WeightHistogram, { type WeightBucket } from '@/components/index-table/WeightHistogram';
-import { CountUp, DecodeText, useLenis } from '@/components/index-table/hud';
+import { CountUp, useLenis } from '@/components/index-table/hud';
 import { cn } from '@/lib/utils';
 
 const PAGE_SIZE = 50;
@@ -46,7 +46,7 @@ function StatChip({
         style={{ backgroundColor: led, boxShadow: `0 0 6px ${led}` }}
       />
       <span className="micro-label">{label}</span>
-      <CountUp value={value} decimals={decimals} className="font-mono text-[13px] font-bold text-hi text-glow" />
+      <CountUp value={value} decimals={decimals} className="font-mono text-[13px] font-bold text-hi" />
     </motion.span>
   );
 }
@@ -164,18 +164,19 @@ export default function Memories() {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
             onClick={() => setSelectedId(null)}
-            className="fixed inset-0 top-[60px] z-30 bg-[rgba(2,6,14,0.2)]"
+            className="fixed inset-0 top-[60px] z-30 bg-[rgba(11,15,20,0.2)]"
           />
         )}
       </AnimatePresence>
 
       {/* ---- SECTION 1+2 · sticky header + filter command bar ---- */}
-      <div className="sticky top-[60px] z-30 border-b border-panel-border bg-[rgba(2,6,14,0.72)] backdrop-blur-[14px]">
+      <div className="relative z-30 border-b border-panel-border bg-void">
         <div className="px-6 pt-4">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <h1 className="font-display text-[26px] font-bold leading-none tracking-[0.14em] text-hi text-glow">
-                <DecodeText text="MEMORY INDEX" />
+              <p className="rh-eyebrow">Memory index</p>
+              <h1 className="rh-h1">
+                Everything your agent knows<span className="text-arc">.</span>
               </h1>
               <motion.p
                 initial={{ opacity: 0, y: 12 }}
@@ -183,13 +184,13 @@ export default function Memories() {
                 transition={{ duration: 0.4, delay: 0.15, ease: [0.22, 1, 0.36, 1] }}
                 className="micro-label mt-2"
               >
-                <CountUp value={sorted.length} className="text-arc" /> ENGRAMS · SORTED BY {sortLabel}
+                <CountUp value={sorted.length} className="text-hi" /> memories · sorted by {sortLabel}
               </motion.p>
             </div>
             <div className="flex items-center gap-2">
-              <StatChip label="Active" value={headerStats.active} led="#22ff88" delay={0.2} />
-              <StatChip label="Archived" value={headerStats.archived} led="#8a97ab" delay={0.26} />
-              <StatChip label="Avg Confidence" value={headerStats.avgConf} led="#00d4ff" decimals={2} delay={0.32} />
+              <StatChip label="Active" value={headerStats.active} led="#22c55e" delay={0.2} />
+              <StatChip label="Archived" value={headerStats.archived} led="#9ba5a7" delay={0.26} />
+              <StatChip label="Avg Confidence" value={headerStats.avgConf} led="#dce8f8" decimals={2} delay={0.32} />
             </div>
           </div>
           <motion.div
@@ -216,7 +217,7 @@ export default function Memories() {
           animate={{ clipPath: 'inset(0 0 0% 0)', opacity: 1 }}
           transition={{ duration: 0.45, delay: 0.35, ease: [0.22, 1, 0.36, 1] }}
         >
-          <HoloPanel title="ENGRAM MATRIX" corners>
+          <HoloPanel title="All memories" corners>
             <div className="max-h-[870px] overflow-y-auto">
               <MemoryTable
                 rows={pageRows}
@@ -253,7 +254,7 @@ export default function Memories() {
                   aria-label="Previous page"
                   disabled={safePage === 0}
                   onClick={() => setPage(safePage - 1)}
-                  className="text-dim transition-colors hover:text-arc disabled:opacity-30 disabled:hover:text-dim"
+                  className="text-dim transition-colors hover:text-hi disabled:opacity-30 disabled:hover:text-dim"
                 >
                   <ChevronLeft size={15} />
                 </button>
@@ -265,7 +266,7 @@ export default function Memories() {
                   aria-label="Next page"
                   disabled={safePage >= pageCount - 1}
                   onClick={() => setPage(safePage + 1)}
-                  className="text-dim transition-colors hover:text-arc disabled:opacity-30 disabled:hover:text-dim"
+                  className="text-dim transition-colors hover:text-hi disabled:opacity-30 disabled:hover:text-dim"
                 >
                   <ChevronRight size={15} />
                 </button>
@@ -291,9 +292,9 @@ export default function Memories() {
         <div className="fixed right-[46px] top-[71px] z-50 flex items-center gap-1">
           <button
             type="button"
-            aria-label="Previous engram"
+            aria-label="Previous memory"
             onClick={() => step(-1)}
-            className="rounded border border-panel-border bg-[rgba(2,6,14,0.6)] p-1 text-dim transition-colors hover:border-panel-hot hover:text-arc"
+            className="rounded border border-panel-border bg-[rgba(11,15,20,0.6)] p-1 text-dim transition-colors hover:border-panel-hot hover:text-hi"
           >
             <ChevronLeft size={13} />
           </button>
@@ -302,9 +303,9 @@ export default function Memories() {
           </span>
           <button
             type="button"
-            aria-label="Next engram"
+            aria-label="Next memory"
             onClick={() => step(1)}
-            className="rounded border border-panel-border bg-[rgba(2,6,14,0.6)] p-1 text-dim transition-colors hover:border-panel-hot hover:text-arc"
+            className="rounded border border-panel-border bg-[rgba(11,15,20,0.6)] p-1 text-dim transition-colors hover:border-panel-hot hover:text-hi"
           >
             <ChevronRight size={13} />
           </button>

@@ -40,23 +40,23 @@ export default function ArousalGauge() {
     <div className="w-[280px]">
       <div className="mb-1.5 flex items-baseline justify-between">
         <span className="micro-label">Arousal</span>
-        <span className="font-mono text-[13px] font-bold text-reactor" style={{ textShadow: '0 0 12px rgba(255,182,39,.6)' }}>
+        <span className="font-mono text-[13px] font-bold text-reactor" style={{ textShadow: '0 0 12px rgba(245,179,66,.6)' }}>
           {v.toFixed(2)} <span className="text-dim">→</span> TEMP ×{temp.toFixed(2)}
         </span>
       </div>
-      <div className="relative h-[10px] overflow-hidden rounded-full border border-[rgba(255,182,39,0.35)] bg-[rgba(2,6,14,0.6)]">
+      <div className="relative h-[10px] overflow-hidden rounded-full border border-[rgba(245,179,66,0.35)] bg-[rgba(11,15,20,0.6)]">
         {/* fill */}
         <div
           className="absolute inset-y-0 left-0 rounded-full"
           style={{
             width: `${v * 100}%`,
-            background: 'linear-gradient(90deg, rgba(255,182,39,0.15), rgba(255,182,39,0.65))',
-            boxShadow: '0 0 10px rgba(255,182,39,0.35)',
+            background: 'linear-gradient(90deg, rgba(245,179,66,0.15), rgba(245,179,66,0.65))',
+            boxShadow: '0 0 10px rgba(245,179,66,0.35)',
           }}
         />
         {/* tick marks */}
         {[0.25, 0.5, 0.75].map((t) => (
-          <span key={t} className="absolute inset-y-0 w-px bg-[rgba(255,182,39,0.3)]" style={{ left: `${t * 100}%` }} />
+          <span key={t} className="absolute inset-y-0 w-px bg-[rgba(245,179,66,0.3)]" style={{ left: `${t * 100}%` }} />
         ))}
         {/* needle */}
         <span

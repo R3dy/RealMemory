@@ -74,7 +74,7 @@ export function DecayCurve() {
 
   return (
     <HoloPanel
-      title="DECAY CURVE · w(t) = w₀·e^(−λt)"
+      title="Decay curve · w(t) = w₀·e^(−λt)"
       className="h-full"
       headerRight={<span className="micro-label">half-life 30d</span>}
     >
@@ -83,14 +83,14 @@ export function DecayCurve() {
           {/* grid */}
           {[0, 0.25, 0.5, 0.75, 1].map((t) => (
             <g key={t}>
-              <line x1={PL} y1={y(t)} x2={W - PR} y2={y(t)} stroke="rgba(0,212,255,.07)" />
-              <text x={PL - 6} y={y(t) + 3} textAnchor="end" fill="#4b5f7c" fontSize="9" fontFamily="'JetBrains Mono', monospace">
+              <line x1={PL} y1={y(t)} x2={W - PR} y2={y(t)} stroke="rgba(205,215,220,0.049)" />
+              <text x={PL - 6} y={y(t) + 3} textAnchor="end" fill="#8b959b" fontSize="9" fontFamily="'JetBrains Mono', monospace">
                 {t.toFixed(2)}
               </text>
             </g>
           ))}
           {[0, 30, 60, 90].map((d) => (
-            <text key={d} x={x(d)} y={H - 8} textAnchor="middle" fill="#4b5f7c" fontSize="9" fontFamily="Orbitron, sans-serif">
+            <text key={d} x={x(d)} y={H - 8} textAnchor="middle" fill="#8b959b" fontSize="9" fontFamily="Orbitron, sans-serif">
               {d === 90 ? 'today' : `-${90 - d}d`}
             </text>
           ))}
@@ -119,15 +119,15 @@ export function DecayCurve() {
                 y1={y(ARCHIVE_THRESHOLD)}
                 x2={W - PR}
                 y2={y(ARCHIVE_THRESHOLD)}
-                stroke="#ff3355"
+                stroke="#fa2f4c"
                 strokeWidth="1.2"
                 strokeDasharray="6 4"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: [0, 1, 0.35, 1, 0.35, 0.9] }}
                 transition={{ delay: 1.2, duration: 1.6 }}
-                style={{ filter: 'drop-shadow(0 0 5px rgba(255,51,85,0.7))' }}
+                style={{ filter: 'drop-shadow(0 0 5px rgba(250,47,76,0.7))' }}
               />
-              <text x={W - PR - 4} y={y(ARCHIVE_THRESHOLD) - 5} textAnchor="end" fill="#ff3355" fontSize="9" fontFamily="Orbitron, sans-serif" fontWeight="700">
+              <text x={W - PR - 4} y={y(ARCHIVE_THRESHOLD) - 5} textAnchor="end" fill="#fa2f4c" fontSize="9" fontFamily="Orbitron, sans-serif" fontWeight="700">
                 0.05 = AUTO-ARCHIVE
               </text>
 
@@ -137,7 +137,7 @@ export function DecayCurve() {
                 y1={PT}
                 x2={x(90)}
                 y2={H - PB}
-                stroke="rgba(125,233,255,0.6)"
+                stroke="rgba(220,232,248,0.6)"
                 strokeWidth="1"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: [0.4, 1, 0.4] }}
@@ -154,7 +154,7 @@ export function DecayCurve() {
                   animate={{ r: hover === i ? 6.5 : 4.5 }}
                   transition={{ delay: 1.3 + i * 0.15, type: 'spring', stiffness: 300, damping: 12 }}
                   fill={weightColor(s.m.weight)}
-                  stroke="#02060e"
+                  stroke="#0b0f14"
                   strokeWidth="1.5"
                   style={{ cursor: 'crosshair', filter: `drop-shadow(0 0 6px ${weightColor(s.m.weight)})` }}
                   onMouseEnter={() => setHover(i)}
@@ -216,27 +216,27 @@ export function WeightHistogram() {
   const barH = (c: number) => ((H - PT - PB) * c) / max;
 
   const colorFor = (i: number) => {
-    if (i === 0) return '#ff3355';
+    if (i === 0) return '#fa2f4c';
     const mid = i * 0.05 + 0.025;
     return weightColor(mid);
   };
 
   return (
     <HoloPanel
-      title="WEIGHT DISTRIBUTION"
+      title="Weight distribution"
       className="h-full"
       headerRight={<span className="micro-label">{MEMORIES.length} engrams</span>}
     >
       <div ref={ref} className="p-3">
         <svg viewBox={`0 0 ${W} ${H}`} className="w-full">
           {/* archive zone shading */}
-          <rect x={0} y={PT} width={bw} height={H - PT - PB} fill="rgba(255,51,85,0.07)" />
-          <text x={bw / 2} y={PT + 10} textAnchor="middle" fill="#ff3355" fontSize="6.5" fontFamily="Orbitron, sans-serif" fontWeight="700">
+          <rect x={0} y={PT} width={bw} height={H - PT - PB} fill="rgba(250,47,76,0.07)" />
+          <text x={bw / 2} y={PT + 10} textAnchor="middle" fill="#fa2f4c" fontSize="6.5" fontFamily="Orbitron, sans-serif" fontWeight="700">
             ARCHIVE
           </text>
           {/* grid */}
           {[0.25, 0.5, 0.75, 1].map((f) => (
-            <line key={f} x1={0} y1={PT + (1 - f) * (H - PT - PB)} x2={W} y2={PT + (1 - f) * (H - PT - PB)} stroke="rgba(0,212,255,.07)" />
+            <line key={f} x1={0} y1={PT + (1 - f) * (H - PT - PB)} x2={W} y2={PT + (1 - f) * (H - PT - PB)} stroke="rgba(205,215,220,0.049)" />
           ))}
           {buckets.map((c, i) => (
             <g key={i}>
@@ -271,16 +271,16 @@ export function WeightHistogram() {
           ))}
           {/* x ticks */}
           {[0, 0.25, 0.5, 0.75, 1].map((t) => (
-            <text key={t} x={t * W} y={H - 8} textAnchor="middle" fill="#4b5f7c" fontSize="8.5" fontFamily="Orbitron, sans-serif">
+            <text key={t} x={t * W} y={H - 8} textAnchor="middle" fill="#8b959b" fontSize="8.5" fontFamily="Orbitron, sans-serif">
               {t.toFixed(2)}
             </text>
           ))}
           {/* archive threshold marker */}
-          <line x1={bw} y1={PT} x2={bw} y2={H - PB} stroke="#ff3355" strokeWidth="1" strokeDasharray="4 3" opacity={0.8} />
+          <line x1={bw} y1={PT} x2={bw} y2={H - PB} stroke="#fa2f4c" strokeWidth="1" strokeDasharray="4 3" opacity={0.8} />
         </svg>
         <div className="mt-1 flex justify-between px-1 font-mono text-[9.5px] text-dim">
           <span>
-            tiers: <span className="text-ok">STRONG</span> · <span className="text-[#ffd319]">STABLE</span> ·{' '}
+            tiers: <span className="text-ok">STRONG</span> · <span className="text-[#f5b342]">STABLE</span> ·{' '}
             <span className="text-danger">FADING</span>
           </span>
           <span className="text-danger">{archived} archived &lt; 0.05</span>

@@ -1,18 +1,22 @@
 <div align="center">
 
-# 🧠 realmemory
+<img src="./ui/public/brand/realhax-app-icon.svg" alt="RealHax" width="72" height="72"/>
+
+# RealMemory
+
+<sub><code>AN OPEN-SOURCE TOOL BY REALHAX</code> · <code>TRY AND STOP ME</code></sub>
 
 **Persistent memory for AI agents.** A weighted, indexed, relationship-graphed
 database that stores what your agent learns across sessions and recalls it
 automatically when relevant — local-first, no cloud, installable from git or npm.
 
-[![version](https://img.shields.io/badge/version-0.15.0-7c5cff?style=flat-square&logo=semver&logoColor=white)](https://github.com/R3dy/RealMemory/releases)
+[![version](https://img.shields.io/badge/version-0.15.0-FA2F4C?style=flat-square&logo=semver&logoColor=white)](https://github.com/R3dy/RealMemory/releases)
 [![license](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](./LICENSE)
 [![tests](https://img.shields.io/badge/tests-722%20passing-22c55e?style=flat-square&logo=vitest&logoColor=white)](./tests)
 [![node](https://img.shields.io/badge/node-%3E%3D18-0f172a?style=flat-square&logo=node.js&logoColor=5fa04e)](https://nodejs.org)
 [![type](https://img.shields.io/badge/type-TypeScript-3178c6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![deps](https://img.shields.io/badge/runtime%20deps-3-0f172a?style=flat-square)](#how-it-works)
-[![local-first](https://img.shields.io/badge/local-first-7c5cff?style=flat-square&logo=sqlite&logoColor=white)](#how-it-works)
+[![local-first](https://img.shields.io/badge/local-first-FA2F4C?style=flat-square&logo=sqlite&logoColor=white)](#how-it-works)
 [![MCP](https://img.shields.io/badge/MCP-compatible-0f172a?style=flat-square)](#mcp-tools)
 
 </div>
@@ -21,7 +25,7 @@ automatically when relevant — local-first, no cloud, installable from git or n
 
 <div align="center">
 
-### The 3D Brain Graph — memories rendered as color-coded neurons clustered by domain
+### The memory graph: every memory is a neuron, clustered by domain
 
 <img src="./docs/screenshots/hero-brain.png" alt="3D Brain Graph — memories as neurons clustered by domain, color-coded" width="100%"/>
 
@@ -107,6 +111,10 @@ To store or recall memories explicitly from any MCP client, point an MCP config 
 
 ## The UI
 
+The UI follows the RealHax brand (Night and Canvas surfaces, Steel text, Signal
+Red accent; Bricolage Grotesque, Inter and JetBrains Mono, bundled so the page
+makes no network calls) and is laid out like the RealHax Lab Workspace.
+
 The graph browser is **opt-in-via-default, localhost-only, and read-only** — it
 binds to `127.0.0.1` (never the network) and cannot mutate the store. It
 auto-starts as a side channel inside the MCP server process (defeatable via
@@ -116,11 +124,11 @@ auto-starts as a side channel inside the MCP server process (defeatable via
 
 | Page | Screenshot |
 |---|---|
-| **Neural Graph** — 3D force-directed graph of every memory and its typed relationships. Color by domain (default) or type. | <img src="./docs/screenshots/hero-brain.png" alt="Neural Graph" width="100%"/> |
-| **Memory Index** — searchable, filterable table of every memory with weight, scope, type, and tags. | <img src="./docs/screenshots/memories.png" alt="Memory Index" width="100%"/> |
-| **Domain Atlas** — memories grouped by domain, with per-domain stats and chord-map visualization. | <img src="./docs/screenshots/domains.png" alt="Domain Atlas" width="100%"/> |
-| **Synthetic Brain** — live telemetry of the six cognitive subsystems: brain-loop, reflex, predict, working-memory, consolidate, scrub. | <img src="./docs/screenshots/brain-page.png" alt="Synthetic Brain" width="100%"/> |
-| **Brain Health** — recall hit rate, correction retention, duplicate rate, memory bloat ratio, preference compliance. | <img src="./docs/screenshots/vitals.png" alt="Brain Health" width="100%"/> |
+| **Graph** — 3D force-directed graph of every memory and its typed relationships. Color by domain (default) or type. | <img src="./docs/screenshots/hero-brain.png" alt="Memory graph" width="100%"/> |
+| **Memories** — searchable, filterable table of every memory with weight, scope, type, and tags. | <img src="./docs/screenshots/memories.png" alt="Memory index" width="100%"/> |
+| **Domains** — memories grouped by domain, with per-domain stats and a map of links between domains. | <img src="./docs/screenshots/domains.png" alt="Domains" width="100%"/> |
+| **Brain** — live view of the six cognitive subsystems: brain loop, reflexes, prediction, working memory, consolidation, scrub. | <img src="./docs/screenshots/brain-page.png" alt="Synthetic brain" width="100%"/> |
+| **Health** — recall hit rate, correction retention, duplicate rate, memory bloat ratio, preference compliance. | <img src="./docs/screenshots/vitals.png" alt="Memory health" width="100%"/> |
 
 </div>
 

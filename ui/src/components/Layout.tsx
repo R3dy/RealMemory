@@ -4,23 +4,26 @@ import NavRail from './NavRail';
 import Footer from './Footer';
 
 /**
- * App shell — Navbar (top HUD) + NavRail (left) + content slot + Footer strip.
- * Content slot owns the remaining viewport; pages must not add nav offsets.
+ * App shell, laid out like the RealHax Lab Workspace console: the rail runs
+ * the full height on the left (a bottom bar on phones), the header sits over
+ * the content, and a thin status line closes the bottom. The document itself
+ * scrolls (charts reveal on scroll), so the rail and header are sticky.
  */
 export default function Layout() {
   return (
-    <div className="flex min-h-[100dvh] flex-col bg-void text-hi">
-      <div className="nebula-backdrop" />
-      <div className="vignette" />
-      <div className="scanlines" />
-      <Navbar />
-      <div className="flex min-h-0 flex-1">
+    <div className="flex min-h-[100dvh] flex-col-reverse bg-void text-mid md:flex-row">
+      <div className="sticky bottom-0 z-40 md:top-0 md:h-[100dvh]">
         <NavRail />
+      </div>
+      <div className="flex min-h-[100dvh] min-w-0 flex-1 flex-col">
+        <div className="sticky top-0 z-50">
+          <Navbar />
+        </div>
         <main className="relative min-w-0 flex-1">
           <Outlet />
         </main>
+        <Footer />
       </div>
-      <Footer />
     </div>
   );
 }

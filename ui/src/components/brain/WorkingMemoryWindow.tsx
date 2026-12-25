@@ -28,10 +28,10 @@ interface Slot {
 }
 
 const SLOTS: Slot[] = [
-  { id: 'identity', label: 'IDENTITY', budget: 150, color: '#00d4ff', metric: 'working_memory:goal', memType: 'user_preference', take: 2 },
-  { id: 'taskFrame', label: 'TASK FRAME', budget: 200, color: '#4da6ff', metric: 'working_memory:plan', memType: 'task_pattern', take: 2 },
-  { id: 'activeLessons', label: 'ACTIVE LESSONS', budget: 300, color: '#ff3355', metric: 'working_memory:facts', memType: 'lesson_learned', take: 3 },
-  { id: 'openPredictions', label: 'OPEN PREDICTIONS', budget: 150, color: '#b26bff', metric: 'working_memory:scratch' },
+  { id: 'identity', label: 'IDENTITY', budget: 150, color: '#dce8f8', metric: 'working_memory:goal', memType: 'user_preference', take: 2 },
+  { id: 'taskFrame', label: 'TASK FRAME', budget: 200, color: '#6ea8fe', metric: 'working_memory:plan', memType: 'task_pattern', take: 2 },
+  { id: 'activeLessons', label: 'ACTIVE LESSONS', budget: 300, color: '#fa2f4c', metric: 'working_memory:facts', memType: 'lesson_learned', take: 3 },
+  { id: 'openPredictions', label: 'OPEN PREDICTIONS', budget: 150, color: '#a78bfa', metric: 'working_memory:scratch' },
 ];
 
 export default function WorkingMemoryWindow() {
@@ -93,7 +93,7 @@ export default function WorkingMemoryWindow() {
 
   return (
     <HoloPanel
-      title="WORKING MEMORY WINDOW"
+      title="Working memory"
       className="h-full"
       headerRight={
         <motion.span
@@ -112,7 +112,7 @@ export default function WorkingMemoryWindow() {
           {SLOTS.map((s) => (
             <div key={s.id} style={{ flexGrow: s.budget, flexBasis: 0 }} className="min-w-0">
               <div className="flex items-baseline justify-between gap-1 px-0.5">
-                <span className="truncate font-display text-[9px] font-bold tracking-[0.14em]" style={{ color: s.color }}>
+                <span className="truncate font-mono text-[11px] font-medium uppercase tracking-[0.12em]" style={{ color: s.color }}>
                   {s.label}
                 </span>
                 <span className="shrink-0 font-mono text-[10px] text-mid">
@@ -181,7 +181,7 @@ export default function WorkingMemoryWindow() {
               transition={{ duration: 0.3, type: 'spring', stiffness: 260, damping: 30 }}
               className="overflow-hidden"
             >
-              <div className="mt-3 rounded-md border border-panel-border bg-[rgba(2,6,14,0.5)] p-3">
+              <div className="mt-3 rounded-md border border-panel-border bg-[rgba(11,15,20,0.5)] p-3">
                 <div className="mb-2 flex items-center gap-2">
                   <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: openSlot.color, boxShadow: `0 0 6px ${openSlot.color}` }} />
                   <span className="micro-label" style={{ color: openSlot.color }}>
@@ -210,7 +210,7 @@ export default function WorkingMemoryWindow() {
                         initial={{ opacity: 0, y: 8 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ delay: i * 0.04, duration: 0.3 }}
-                        className="flex items-baseline gap-2 rounded border border-panel-border bg-[rgba(8,20,38,0.45)] px-2.5 py-1.5 font-mono text-[11px]"
+                        className="flex items-baseline gap-2 rounded border border-panel-border bg-[rgba(19,26,32,0.45)] px-2.5 py-1.5 font-mono text-[11px]"
                       >
                         <span className="text-reactor">⧗</span>
                         <span className="min-w-0 truncate text-hi">{p.text}</span>

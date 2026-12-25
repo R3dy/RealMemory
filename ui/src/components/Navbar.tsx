@@ -1,55 +1,30 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, NavLink } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { FileJson, Loader2, RotateCcw, Search, Settings, Upload } from 'lucide-react';
 import { uiStore, useUiStore, requestCommandPalette } from '@/lib/ui-store';
 import { connectLive, getDataSourceInfo, importDataset, resetToDemo } from '@/lib/data';
 import { cn } from '@/lib/utils';
-
-const NAV = [
-  { to: '/', label: 'Neural Graph' },
-  { to: '/memories', label: 'Memory Index' },
-  { to: '/domains', label: 'Domain Atlas' },
-  { to: '/brain', label: 'Synthetic Brain' },
-  { to: '/vitals', label: 'Brain Health' },
-];
-
-function LiveClock() {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const iv = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(iv);
-  }, []);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return (
-    <span className="hidden font-mono text-[12px] text-mid md:inline">
-      {pad(now.getUTCHours())}
-      <span className="animate-led">:</span>
-      {pad(now.getUTCMinutes())}
-      <span className="animate-led">:</span>
-      {pad(now.getUTCSeconds())} UTC
-    </span>
-  );
-}
+import { NAV_ITEMS } from '@/lib/nav';
 
 function ScopeToggle() {
   const { scope } = useUiStore();
   const options = ['project', 'global', 'all'] as const;
   return (
-    <div className="relative hidden items-center rounded-full border border-panel-border bg-[rgba(2,6,14,0.5)] p-[3px] lg:flex">
+    <div role="group" aria-label="Memory scope" className="relative hidden items-center rounded-full border border-[#333b47] bg-space p-[3px] lg:flex">
       {options.map((o) => (
         <button
           key={o}
           type="button"
           onClick={() => uiStore.set({ scope: o })}
           className={cn(
-            'relative z-10 rounded-full px-3 py-1 font-display text-[10px] font-bold tracking-[0.14em] transition-colors duration-200',
-            scope === o ? 'text-void' : 'text-dim hover:text-arc',
+            'relative z-10 rounded-full px-3 py-1 text-[12.5px] font-semibold capitalize transition-colors duration-200',
+            scope === o ? 'text-hi' : 'text-dim hover:text-hi',
           )}
         >
           {scope === o && (
-            <span className="absolute inset-0 -z-10 rounded-full bg-arc shadow-[0_0_10px_rgba(0,212,255,0.5)] transition-all" />
+            <span className="absolute inset-0 -z-10 rounded-full bg-raise-2 ring-1 ring-[#3d4552] transition-all" />
           )}
-          {o.toUpperCase()}
+          {o}
         </button>
       ))}
     </div>
@@ -76,28 +51,28 @@ function SettingsMenu() {
         aria-label="Display settings"
         onClick={() => setOpen((o) => !o)}
         className={cn(
-          'rounded-md border border-transparent p-1.5 text-dim transition-colors hover:border-panel-border hover:text-arc',
-          open && 'border-panel-border text-arc',
+          'grid h-[34px] w-[34px] place-items-center rounded-full border border-[#333b47] bg-space text-dim transition-colors hover:bg-raise hover:text-hi',
+          open && 'bg-raise text-hi',
         )}
       >
         <Settings size={16} />
       </button>
       {open && (
-        <div className="holo-panel holo-panel-solid holo-corners absolute right-0 top-9 z-50 w-64 animate-holo-reveal p-4">
-          <div className="micro-label mb-3">Cortex Display</div>
+        <div className="holo-panel holo-panel-solid absolute right-0 top-11 z-50 w-64 p-4">
+          <div className="micro-label mb-3">Graph display</div>
           <label className="flex cursor-pointer items-center justify-between py-1.5 text-[13px] text-mid">
             Auto-rotation
             <input
               type="checkbox"
               checked={ui.autoRotate}
               onChange={(e) => uiStore.set({ autoRotate: e.target.checked })}
-              className="h-3.5 w-3.5 accent-[#00d4ff]"
+              className="h-3.5 w-3.5 accent-[#fa2f4c]"
             />
           </label>
           <label className="block py-1.5 text-[13px] text-mid">
             <span className="mb-1 flex justify-between">
               Pulse density
-              <span className="font-mono text-[11px] text-arc">{ui.pulseDensity.toFixed(2)}</span>
+              <span className="font-mono text-[11px] text-hi">{ui.pulseDensity.toFixed(2)}</span>
             </span>
             <input
               type="range"
@@ -106,13 +81,13 @@ function SettingsMenu() {
               step={0.05}
               value={ui.pulseDensity}
               onChange={(e) => uiStore.set({ pulseDensity: Number(e.target.value) })}
-              className="w-full accent-[#ffb627]"
+              className="w-full accent-[#fa2f4c]"
             />
           </label>
           <label className="block py-1.5 text-[13px] text-mid">
             <span className="mb-1 flex justify-between">
               Glow
-              <span className="font-mono text-[11px] text-arc">{ui.glowIntensity.toFixed(2)}</span>
+              <span className="font-mono text-[11px] text-hi">{ui.glowIntensity.toFixed(2)}</span>
             </span>
             <input
               type="range"
@@ -121,7 +96,7 @@ function SettingsMenu() {
               step={0.05}
               value={ui.glowIntensity}
               onChange={(e) => uiStore.set({ glowIntensity: Number(e.target.value) })}
-              className="w-full accent-[#00d4ff]"
+              className="w-full accent-[#fa2f4c]"
             />
           </label>
           <label className="flex cursor-pointer items-center justify-between py-1.5 text-[13px] text-mid">
@@ -130,7 +105,7 @@ function SettingsMenu() {
               type="checkbox"
               checked={ui.reducedMotion}
               onChange={(e) => uiStore.set({ reducedMotion: e.target.checked })}
-              className="h-3.5 w-3.5 accent-[#00d4ff]"
+              className="h-3.5 w-3.5 accent-[#fa2f4c]"
             />
           </label>
         </div>
@@ -144,18 +119,9 @@ function SettingsMenu() {
 // ---------------------------------------------------------------------------
 
 const CHIP_STYLES = {
-  live: {
-    chip: 'border-[rgba(34,255,136,0.45)] bg-[rgba(34,255,136,0.08)] text-ok',
-    dot: 'bg-ok shadow-[0_0_6px_#22ff88]',
-  },
-  import: {
-    chip: 'border-[rgba(0,212,255,0.45)] bg-[rgba(0,212,255,0.08)] text-arc',
-    dot: 'bg-arc shadow-[0_0_6px_var(--arc)]',
-  },
-  demo: {
-    chip: 'border-[rgba(255,182,39,0.4)] bg-[rgba(255,182,39,0.08)] text-reactor',
-    dot: 'bg-reactor shadow-[0_0_6px_var(--reactor)]',
-  },
+  live: { chip: 'is-ok', dot: 'bg-ok' },
+  import: { chip: 'is-info', dot: 'bg-mid' },
+  demo: { chip: 'is-warn', dot: 'bg-reactor' },
 } as const;
 
 function ConnectionChip() {
@@ -186,10 +152,10 @@ function ConnectionChip() {
   const style = CHIP_STYLES[info.mode];
   const chipLabel =
     info.mode === 'live'
-      ? `LIVE LINKED ${info.baseUrl?.replace(/^https?:\/\//, '') ?? ''}`
+      ? `Live · ${info.baseUrl?.replace(/^https?:\/\//, '') ?? ''}`
       : info.mode === 'import'
-        ? 'IMPORTED DATASET'
-        : 'SIMULATION MODE';
+        ? 'Imported dataset'
+        : 'Demo data';
 
   const handleConnect = async () => {
     setBusy(true);
@@ -198,7 +164,7 @@ function ConnectionChip() {
     setBusy(false);
     setMsg(
       res.ok
-        ? { ok: true, text: `Linked — ${getDataSourceInfo().nodeCount} engrams streaming from ${url}` }
+        ? { ok: true, text: `Connected. ${getDataSourceInfo().nodeCount} memories from ${url}` }
         : { ok: false, text: res.error ?? 'Connection failed.' },
     );
   };
@@ -218,7 +184,7 @@ function ConnectionChip() {
       res.ok
         ? {
             ok: true,
-            text: `Imported ${res.nodeCount} engrams · ${res.edgeCount} synapses${res.persisted ? '' : ' (session only — storage full)'}`,
+            text: `Imported ${res.nodeCount} memories and ${res.edgeCount} links${res.persisted ? '' : ' (this session only: browser storage is full)'}`,
           }
         : { ok: false, text: res.error },
     );
@@ -229,28 +195,27 @@ function ConnectionChip() {
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className={cn(
-          'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] transition-shadow hover:shadow-glow-arc',
-          style.chip,
-        )}
+        aria-expanded={open}
+        title="Data source"
+        className={cn('rh-chip', style.chip)}
       >
-        <span className={cn('animate-led h-1.5 w-1.5 rounded-full', style.dot)} />
+        <i />
         {chipLabel}
       </button>
 
       {open && (
-        <div className="holo-panel holo-panel-solid holo-corners absolute left-0 top-9 z-50 w-[340px] animate-holo-reveal p-4">
+        <div className="holo-panel holo-panel-solid absolute right-0 top-11 z-50 w-[360px] p-4">
           {/* current mode */}
           <div className="mb-3 flex items-center gap-2">
-            <span className={cn('animate-led h-1.5 w-1.5 rounded-full', style.dot)} />
-            <span className="font-display text-[11px] font-bold tracking-[0.16em] text-hi">{chipLabel}</span>
-            <span className="ml-auto font-mono text-[10px] text-dim">
-              {info.nodeCount}N · {info.edgeCount}E
+            <span className={cn('h-2 w-2 rounded-full', style.dot)} />
+            <span className="font-display text-[15px] font-semibold text-hi">{chipLabel}</span>
+            <span className="ml-auto font-mono text-[11px] text-dim">
+              {info.nodeCount} memories · {info.edgeCount} links
             </span>
           </div>
 
           {/* live connect */}
-          <div className="micro-label mb-1.5">Live API Link</div>
+          <div className="micro-label mb-1.5">Connect to a running server</div>
           <div className="flex gap-1.5">
             <input
               value={url}
@@ -260,21 +225,21 @@ function ConnectionChip() {
               }}
               placeholder="http://127.0.0.1:9333"
               spellCheck={false}
-              className="min-w-0 flex-1 rounded-md border border-panel-border bg-[rgba(2,6,14,0.5)] px-2 py-1.5 font-mono text-[11px] text-hi outline-none placeholder:text-dim focus:border-panel-hot"
+              className="min-w-0 flex-1 rounded-lg border border-[#333b47] bg-void px-2.5 py-2 font-mono text-[12px] text-hi outline-none placeholder:text-dim focus:border-arc"
             />
             <button
               type="button"
               disabled={busy}
               onClick={() => void handleConnect()}
-              className="flex shrink-0 items-center gap-1 rounded-md border border-panel-hot px-2.5 font-display text-[10px] font-bold tracking-[0.14em] text-arc transition-shadow hover:shadow-glow-arc disabled:opacity-50"
+              className="rh-btn rh-btn-primary shrink-0 disabled:opacity-50"
             >
-              {busy && <Loader2 size={11} className="animate-spin" />}
-              CONNECT
+              {busy && <Loader2 size={12} className="animate-spin" />}
+              Connect
             </button>
           </div>
 
           {/* file import */}
-          <div className="micro-label mb-1.5 mt-4">Import Dataset</div>
+          <div className="micro-label mb-1.5 mt-4">Or import a JSON export</div>
           <div
             role="button"
             tabIndex={0}
@@ -293,18 +258,18 @@ function ConnectionChip() {
               void handleFile(e.dataTransfer.files?.[0]);
             }}
             className={cn(
-              'flex cursor-pointer flex-col items-center gap-1.5 rounded-md border border-dashed px-3 py-4 text-center transition-colors',
-              drag ? 'border-panel-hot bg-[rgba(0,212,255,0.08)]' : 'border-panel-border hover:border-panel-hot',
+              'flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border border-dashed px-3 py-4 text-center transition-colors',
+              drag ? 'border-arc bg-[rgba(250,47,76,0.06)]' : 'border-[#333b47] hover:border-[#4a5361] hover:bg-raise',
             )}
           >
-            <Upload size={16} className="text-arc" />
-            <span className="font-mono text-[11px] text-mid">
+            <Upload size={16} className="text-mid" />
+            <span className="text-[12.5px] text-mid">
               Drop <span className="text-hi">my-memories.json</span> here or click to browse
             </span>
-            <span className="font-mono text-[9px] leading-relaxed text-dim">
-              Run <code className="text-arc">npx realmemory-mcp --ui</code> locally, then
+            <span className="font-mono text-[10.5px] leading-relaxed text-dim">
+              Run <code className="text-mid">npx realmemory-mcp --ui</code> locally, then
               <br />
-              <code className="text-arc">curl http://127.0.0.1:9333/api/graph?limit=2000 &gt; my-memories.json</code>
+              <code className="text-mid">curl http://127.0.0.1:9333/api/graph?limit=2000 &gt; my-memories.json</code>
               <br />
               and drop the file here
             </span>
@@ -324,10 +289,10 @@ function ConnectionChip() {
           {msg && (
             <div
               className={cn(
-                'mt-3 flex items-start gap-1.5 rounded-md border px-2 py-1.5 font-mono text-[10px] leading-snug',
+                'mt-3 flex items-start gap-1.5 rounded-lg border px-2.5 py-2 text-[12px] leading-snug',
                 msg.ok
-                  ? 'border-[rgba(34,255,136,0.35)] bg-[rgba(34,255,136,0.06)] text-ok'
-                  : 'border-[rgba(255,51,85,0.35)] bg-[rgba(255,51,85,0.06)] text-danger',
+                  ? 'border-[rgba(34,197,94,0.35)] bg-[rgba(34,197,94,0.07)] text-[#86efac]'
+                  : 'border-[rgba(250,47,76,0.35)] bg-[rgba(250,47,76,0.07)] text-arc-soft',
               )}
             >
               <FileJson size={11} className="mt-[1px] shrink-0" />
@@ -338,11 +303,11 @@ function ConnectionChip() {
             type="button"
             onClick={() => {
               resetToDemo();
-              setMsg({ ok: true, text: 'Demo simulation restored.' });
+              setMsg({ ok: true, text: 'Demo data restored.' });
             }}
-            className="mt-3 flex w-full items-center justify-center gap-2 rounded-md border border-panel-border py-1.5 font-display text-[10px] font-bold tracking-[0.16em] text-dim transition-colors hover:border-panel-hot hover:text-reactor"
+            className="rh-btn mt-3 w-full"
           >
-            <RotateCcw size={11} /> RESET TO DEMO DATA
+            <RotateCcw size={13} /> Back to demo data
           </button>
         </div>
       )}
@@ -350,11 +315,15 @@ function ConnectionChip() {
   );
 }
 
-/** Top HUD Bar — design.md §7.1. Sticky, 60px, glass. */
+/**
+ * Header, built like the Lab Workspace header: product name on the left,
+ * then search, data-source chip, scope and display settings on the right.
+ */
 export default function Navbar() {
   // Live version badge — fetched from the backend /version route
   // (single source: src/version.ts). Degrades to no suffix on failure.
   const [appVersion, setAppVersion] = useState<string | null>(null);
+  const { pathname } = useLocation();
   useEffect(() => {
     let alive = true;
     fetch("/version")
@@ -371,55 +340,35 @@ export default function Navbar() {
       alive = false;
     };
   }, []);
+  const page =
+    NAV_ITEMS.find((n) => (n.to === '/' ? pathname === '/' : pathname.startsWith(n.to)))?.title ?? 'Memory graph';
   return (
-    <header className="sticky top-0 z-50 flex h-[60px] w-full items-center gap-4 border-b border-panel-border bg-[rgba(8,20,38,0.55)] px-4 backdrop-blur-[14px]">
-      {/* Logo + wordmark */}
-      <Link to="/" className="flex shrink-0 items-center gap-2.5">
-        <img src="/logo.svg" alt="RealMemory" className="animate-spin-slow h-8 w-8" />
-        <span className="hidden flex-col leading-tight sm:flex">
-          <span className="font-display text-[13px] font-black text-hi">REALMEMORY</span>
-          <span className="micro-label">Neural Interface{appVersion ? ` v${appVersion}` : ""}</span>
+    <header className="relative z-50 flex h-[60px] w-full items-center gap-3 border-b border-panel-border bg-void px-3 md:px-4">
+      <Link to="/" className="flex min-w-0 shrink-0 items-center gap-2.5 rounded-xl py-1 pl-1 pr-2.5 hover:bg-space">
+        <img src="/brand/realhax-app-icon.svg" alt="" className="h-[30px] w-[30px] rounded-lg md:hidden" />
+        <span className="grid min-w-0 leading-[1.2]">
+          <strong className="font-display text-[18px] font-semibold text-hi">RealMemory</strong>
+          <small className="truncate text-[12.5px] text-dim">
+            {page}
+            <span className="hidden sm:inline">{appVersion ? ` · v${appVersion}` : ''} · by RealHax</span>
+          </small>
         </span>
       </Link>
 
-      {/* Connection chip — live link / import / simulation panel */}
-      <ConnectionChip />
-
-      {/* Route links */}
-      <nav className="hidden items-center gap-1 xl:flex">
-        {NAV.map((n) => (
-          <NavLink
-            key={n.to}
-            to={n.to}
-            end={n.to === '/'}
-            className={({ isActive }) =>
-              cn(
-                'rounded-md px-2.5 py-1 font-display text-[10px] font-bold tracking-[0.14em] transition-colors',
-                isActive ? 'text-arc shadow-[inset_0_-2px_0_var(--arc)]' : 'text-dim hover:text-hi',
-              )
-            }
-          >
-            {n.label}
-          </NavLink>
-        ))}
-      </nav>
-
-      {/* Center search */}
-      <div className="mx-auto w-full max-w-[360px]">
+      <div className="ml-auto hidden w-full max-w-[340px] md:block">
         <button
           type="button"
           onClick={requestCommandPalette}
-          className="flex w-full items-center gap-2 rounded-lg border border-panel-border bg-[rgba(2,6,14,0.5)] px-3 py-1.5 text-left text-[13px] text-dim transition-all duration-200 hover:border-panel-hot hover:shadow-glow-arc"
+          className="flex h-[34px] w-full items-center gap-2 rounded-full border border-[#333b47] bg-space px-3.5 text-left text-[13px] text-dim transition-colors hover:border-[#4a5361] hover:bg-raise"
         >
-          <Search size={14} className="text-arc" />
-          <span className="flex-1">Search engrams…</span>
-          <kbd className="rounded border border-panel-border px-1.5 font-mono text-[10px] text-dim">⌘K</kbd>
+          <Search size={14} />
+          <span className="flex-1">Search memories</span>
+          <kbd className="rounded border border-[#333b47] px-1.5 font-mono text-[10.5px] text-dim">⌘K</kbd>
         </button>
       </div>
 
-      {/* Right cluster */}
-      <div className="ml-auto flex shrink-0 items-center gap-4">
-        <LiveClock />
+      <div className="ml-auto flex shrink-0 items-center gap-2 md:ml-0">
+        <ConnectionChip />
         <ScopeToggle />
         <SettingsMenu />
       </div>

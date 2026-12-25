@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import type { ThreeEvent } from '@react-three/fiber';
-import { Line, OrbitControls, Stars } from '@react-three/drei';
+import { Line, OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { EffectComposer, Bloom, Vignette } from '@react-three/postprocessing';
 import * as THREE from 'three';
@@ -233,7 +233,7 @@ function Neurons({
   // material with per-instance emissive (instanceColor drives emissive via shader patch)
   const material = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#0a1626'),
+      color: new THREE.Color('#131a20'),
       emissive: new THREE.Color('#ffffff'),
       emissiveIntensity: g.emissive,
       roughness: 0.35,
@@ -419,11 +419,11 @@ function SelectionRings({
     <group position={[x, y, z]}>
       <mesh ref={g1} rotation={[Math.PI / 2.6, 0, 0]}>
         <torusGeometry args={[r, 0.012, 8, 64]} />
-        <meshBasicMaterial color="#00d4ff" transparent opacity={g.ring} blending={THREE.AdditiveBlending} depthWrite={false} />
+        <meshBasicMaterial color="#dce8f8" transparent opacity={g.ring} blending={THREE.AdditiveBlending} depthWrite={false} />
       </mesh>
       <mesh ref={g2} rotation={[Math.PI / 1.8, Math.PI / 5, 0]}>
         <torusGeometry args={[r * 1.25, 0.008, 8, 64]} />
-        <meshBasicMaterial color="#7de9ff" transparent opacity={g.ring2} blending={THREE.AdditiveBlending} depthWrite={false} />
+        <meshBasicMaterial color="#dce8f8" transparent opacity={g.ring2} blending={THREE.AdditiveBlending} depthWrite={false} />
       </mesh>
     </group>
   );
@@ -699,7 +699,7 @@ function HexFloor() {
   return (
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -8, 0]}>
       <planeGeometry args={[70, 70]} />
-      <meshBasicMaterial map={texture} transparent opacity={0.5} depthWrite={false} color="#00d4ff" />
+      <meshBasicMaterial map={texture} transparent opacity={0.3} depthWrite={false} color="#cdd7dc" />
     </mesh>
   );
 }
@@ -875,7 +875,7 @@ function CameraRig({
 }
 
 // ---------------------------------------------------------------------------
-// BrainCanvas — default export. Transparent canvas over the CSS nebula layer.
+// BrainCanvas — default export. Transparent canvas over the CSS dot-grid surface.
 // ---------------------------------------------------------------------------
 
 function SceneContent({
@@ -901,14 +901,13 @@ function SceneContent({
     <>
       {/* exponential fog: depth attenuation so distant neurons fade into the void —
           strong depth cue both outside and inside the cortical cavern */}
-      <fogExp2 attach="fog" args={['#02060e', 0.042]} />
+      <fogExp2 attach="fog" args={['#0b0f14', 0.042]} />
       <ambientLight intensity={0.5} />
-      <pointLight position={[-10, 7, 9]} intensity={140} color="#00d4ff" />
-      <pointLight position={[10, -5, -8]} intensity={90} color="#ffb627" />
+      <pointLight position={[-10, 7, 9]} intensity={140} color="#dce8f8" />
+      <pointLight position={[10, -5, -8]} intensity={90} color="#fa2f4c" />
       {/* interior lights so neuron cores stay lit when the camera is inside */}
-      <pointLight position={[-2.2, 1.2, 1.5]} intensity={36} distance={11} decay={2} color="#00d4ff" />
-      <pointLight position={[2.4, -0.6, -1.8]} intensity={26} distance={10} decay={2} color="#ffb627" />
-      <Stars radius={90} depth={60} count={2000} factor={4} saturation={0.4} fade speed={0.6} />
+      <pointLight position={[-2.2, 1.2, 1.5]} intensity={36} distance={11} decay={2} color="#dce8f8" />
+      <pointLight position={[2.4, -0.6, -1.8]} intensity={26} distance={10} decay={2} color="#fa2f4c" />
       <HexFloor />
       <group rotation={[0.18, 0, 0]}>
         <BrainShell />
@@ -956,7 +955,7 @@ function SceneContent({
       />
       <CameraRig nodes={nodes} data={data} selectedId={selectedId} focusId={focusId} booted={booted} />
       <EffectComposer multisampling={0}>
-        <Bloom luminanceThreshold={0.2} intensity={g.bloom} mipmapBlur />
+        <Bloom luminanceThreshold={0.35} intensity={g.bloom * 0.75} mipmapBlur />
         <Vignette eskil={false} offset={0.25} darkness={0.72} />
       </EffectComposer>
     </>

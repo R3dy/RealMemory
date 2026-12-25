@@ -2,57 +2,71 @@
 @tailwind components;
 @tailwind utilities;
 
+@font-face { font-family: 'Bricolage Grotesque'; font-style: normal; font-weight: 600; font-display: swap; src: url('/fonts/bricolage-grotesque-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Bricolage Grotesque'; font-style: normal; font-weight: 700 800; font-display: swap; src: url('/fonts/bricolage-grotesque-latin-800-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Inter'; font-style: normal; font-weight: 400; font-display: swap; src: url('/fonts/inter-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Inter'; font-style: normal; font-weight: 500; font-display: swap; src: url('/fonts/inter-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Inter'; font-style: normal; font-weight: 600 800; font-display: swap; src: url('/fonts/inter-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'JetBrains Mono'; font-style: normal; font-weight: 400 500; font-display: swap; src: url('/fonts/jetbrains-mono-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'JetBrains Mono'; font-style: normal; font-weight: 600 800; font-display: swap; src: url('/fonts/jetbrains-mono-latin-700-normal.woff2') format('woff2'); }
+
 @layer base {
   :root {
-    /* RealMemory neural-interface design tokens (design.md §2) */
-    --void: #02060e;
-    --space: #050b18;
-    --panel-glass: rgba(8, 20, 38, 0.55);
-    --panel-glass-solid: rgba(8, 20, 38, 0.72);
-    --panel-glass-ghost: rgba(8, 20, 38, 0.45);
-    --panel-border: rgba(0, 212, 255, 0.22);
-    --panel-border-hot: rgba(0, 212, 255, 0.6);
-    --arc: #00d4ff;
-    --arc-soft: #7de9ff;
-    --arc-dim: #0e5d75;
-    --reactor: #ffb627;
-    --danger: #ff3355;
-    --ok: #22ff88;
-    --text-hi: #e8f6ff;
-    --text-mid: #8fa9c7;
-    --text-dim: #4b5f7c;
-    --grid-line: rgba(0, 212, 255, 0.05);
-    --glow-arc: 0 0 16px rgba(0, 212, 255, 0.45), 0 0 48px rgba(0, 212, 255, 0.15);
+    /*
+     * RealHax brand tokens (brand package v1.1), mapped onto the variable
+     * names the components already use. Matches the RealHax Lab Workspace:
+     * Night page, Canvas cards, Graphite lines, Steel text, Signal Red accent.
+     */
+    --void: #0b0f14; /* Night */
+    --space: #131a20; /* Canvas */
+    --raise: #1a2129;
+    --raise-2: #212934;
+    --panel-glass: #131a20;
+    --panel-glass-solid: #131a20;
+    --panel-glass-ghost: rgba(19, 26, 32, 0.88);
+    --panel-border: #252a34; /* Graphite */
+    --panel-border-hot: #3d4552;
+    --arc: #fa2f4c; /* Signal Red: active, focus, primary action */
+    --arc-soft: #ff6b80; /* red text on dark */
+    --arc-dim: #ab2b41; /* Ember: hairlines, never text */
+    --reactor: #f5b342; /* amber: caution */
+    --danger: #ff4d66;
+    --ok: #22c55e; /* Solve Green: status only */
+    --text-hi: #f4f2ee; /* Bone */
+    --text-mid: #cdd7dc; /* Steel */
+    --text-dim: #8b959b; /* Muted, nudged for 4.5:1 on Canvas */
+    --grid-line: rgba(205, 215, 220, 0.05);
+    --glow-arc: 0 0 0 3px rgba(250, 47, 76, 0.16);
 
     /* shadcn/ui compatibility (dark-only app) */
-    --background: 216 71% 3%;
-    --foreground: 203 100% 95%;
-    --card: 215 56% 6%;
-    --card-foreground: 203 100% 95%;
-    --popover: 215 56% 6%;
-    --popover-foreground: 203 100% 95%;
-    --primary: 192 100% 50%;
-    --primary-foreground: 216 71% 3%;
-    --secondary: 213 40% 14%;
-    --secondary-foreground: 203 100% 95%;
-    --muted: 213 40% 14%;
-    --muted-foreground: 211 28% 67%;
-    --accent: 213 40% 14%;
-    --accent-foreground: 203 100% 95%;
-    --destructive: 348 100% 60%;
+    --background: 213 29% 6%;
+    --foreground: 40 18% 95%;
+    --card: 208 25% 10%;
+    --card-foreground: 40 18% 95%;
+    --popover: 208 25% 10%;
+    --popover-foreground: 40 18% 95%;
+    --primary: 352 95% 58%;
+    --primary-foreground: 213 29% 6%;
+    --secondary: 212 20% 14%;
+    --secondary-foreground: 40 18% 95%;
+    --muted: 212 20% 14%;
+    --muted-foreground: 200 6% 58%;
+    --accent: 212 20% 14%;
+    --accent-foreground: 40 18% 95%;
+    --destructive: 352 100% 65%;
     --destructive-foreground: 0 0% 98%;
-    --border: 192 100% 50% / 0.22;
-    --input: 192 100% 50% / 0.22;
-    --ring: 192 100% 50%;
-    --radius: 0.5rem;
-    --sidebar-background: 215 56% 6%;
-    --sidebar-foreground: 203 100% 95%;
-    --sidebar-primary: 192 100% 50%;
-    --sidebar-primary-foreground: 216 71% 3%;
-    --sidebar-accent: 213 40% 14%;
-    --sidebar-accent-foreground: 203 100% 95%;
-    --sidebar-border: 192 100% 50% / 0.22;
-    --sidebar-ring: 192 100% 50%;
+    --border: 220 16% 17%;
+    --input: 220 16% 17%;
+    --ring: 352 95% 58%;
+    --radius: 0.75rem;
+    --sidebar-background: 208 25% 10%;
+    --sidebar-foreground: 40 18% 95%;
+    --sidebar-primary: 352 95% 58%;
+    --sidebar-primary-foreground: 213 29% 6%;
+    --sidebar-accent: 212 20% 14%;
+    --sidebar-accent-foreground: 40 18% 95%;
+    --sidebar-border: 220 16% 17%;
+    --sidebar-ring: 352 95% 58%;
   }
 
   html,
@@ -64,13 +78,14 @@
   body {
     background-color: var(--void);
     color: var(--text-hi);
-    font-family: 'Rajdhani', system-ui, sans-serif;
-    letter-spacing: 0.02em;
-    overflow-x: hidden;
+    font-family: 'Inter', system-ui, sans-serif;
+    font-size: 15px;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: clip; /* clip, not hidden: hidden would make body a scroller and break the sticky header and rail */
   }
 
   ::selection {
-    background: rgba(0, 212, 255, 0.3);
+    background: #bf2945;
     color: var(--text-hi);
   }
 
@@ -83,129 +98,172 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: rgba(0, 212, 255, 0.25);
+    background: #333b47;
     border-radius: 3px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(0, 212, 255, 0.45);
-    box-shadow: 0 0 8px rgba(0, 212, 255, 0.4);
+    background: #4a5361;
   }
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgba(0, 212, 255, 0.25) transparent;
+    scrollbar-color: #333b47 transparent;
   }
 }
 
 @layer components {
-  /* ---- Holo panel anatomy (design.md §4 / §7.4) ---- */
+  /* ---- Card (was the holo panel): flat Canvas card, Graphite hairline, 14px radius ---- */
   .holo-panel {
     position: relative;
     background: var(--panel-glass);
     border: 1px solid var(--panel-border);
-    border-radius: 8px;
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-  }
-  .holo-panel::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: 8px;
-    pointer-events: none;
-    background: linear-gradient(180deg, rgba(125, 233, 255, 0.08), transparent 40%);
+    border-radius: 14px;
   }
   .holo-panel-solid {
     background: var(--panel-glass-solid);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
   }
   .holo-panel-ghost {
     background: var(--panel-glass-ghost);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
   }
-  /* corner brackets */
+  /* The sci-fi corner brackets are gone; the class stays so call sites need no edits. */
   .holo-corners::after {
-    content: '';
-    position: absolute;
-    inset: -1px;
-    border-radius: 8px;
-    pointer-events: none;
-    background:
-      linear-gradient(var(--arc), var(--arc)) top left / 14px 1px,
-      linear-gradient(var(--arc), var(--arc)) top left / 1px 14px,
-      linear-gradient(var(--arc), var(--arc)) top right / 14px 1px,
-      linear-gradient(var(--arc), var(--arc)) top right / 1px 14px,
-      linear-gradient(var(--arc), var(--arc)) bottom left / 14px 1px,
-      linear-gradient(var(--arc), var(--arc)) bottom left / 1px 14px,
-      linear-gradient(var(--arc), var(--arc)) bottom right / 14px 1px,
-      linear-gradient(var(--arc), var(--arc)) bottom right / 1px 14px;
-    background-repeat: no-repeat;
-    opacity: 0.6;
+    content: none;
   }
 
-  /* gradient divider line */
   .holo-divider {
     height: 1px;
-    background: linear-gradient(90deg, transparent, var(--arc-dim), transparent);
+    background: var(--panel-border);
   }
 
-  /* text glow for key numerals */
+  /* numerals stay flat; no neon */
   .text-glow {
-    text-shadow: 0 0 12px rgba(0, 212, 255, 0.6);
+    text-shadow: none;
   }
+  /* Eyebrow label, as on the RealHax landing page: mono, uppercase, wide tracking. */
   .micro-label {
-    font-family: 'Orbitron', sans-serif;
-    font-size: 10.5px;
-    font-weight: 700;
-    letter-spacing: 0.18em;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.14em;
     text-transform: uppercase;
     color: var(--text-dim);
   }
 
-  /* ---- scanline overlay + vignette (design.md §4) ---- */
-  .scanlines {
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-    z-index: 20;
-    background: repeating-linear-gradient(
-      0deg,
-      rgba(255, 255, 255, 0.015) 0 1px,
-      transparent 1px 3px
-    );
-  }
-  .scanlines::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: -120px;
-    height: 120px;
-    background: linear-gradient(180deg, transparent, rgba(0, 212, 255, 0.04), transparent);
-    animation: scan-sweep 9s linear infinite;
-  }
-  .vignette {
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-    z-index: 15;
-    background: radial-gradient(ellipse at center, transparent 45%, rgba(2, 6, 14, 0.55) 100%);
+  /* Retired effects (scanlines, vignette, nebula). Kept as no-ops for old markup. */
+  .scanlines,
+  .vignette,
+  .nebula-backdrop {
+    display: none;
   }
 
-  /* page backdrop for non-home pages */
-  .nebula-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: -1;
-    background:
-      linear-gradient(rgba(2, 6, 14, 0.6), rgba(2, 6, 14, 0.6)),
-      url('/nebula-bg.png') center / cover no-repeat,
-      var(--void);
+  /* Dot-grid surface behind the graph canvas. */
+  .dot-grid {
+    background-color: var(--void);
+    background-image: radial-gradient(rgba(205, 215, 220, 0.09) 1px, transparent 1px);
+    background-size: 22px 22px;
+  }
+
+  /* Status chip, same anatomy as the Workspace lab chip. */
+  .rh-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 34px;
+    padding: 0 12px 0 11px;
+    border: 1px solid #333b47;
+    border-radius: 999px;
+    background: var(--space);
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-mid);
+    white-space: nowrap;
+  }
+  .rh-chip:hover {
+    background: var(--raise);
+  }
+  .rh-chip > i {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--text-dim);
+  }
+  .rh-chip.is-ok > i {
+    background: var(--ok);
+    box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.18);
+  }
+  .rh-chip.is-warn > i {
+    background: var(--reactor);
+    box-shadow: 0 0 0 3px rgba(245, 179, 66, 0.16);
+  }
+  .rh-chip.is-info > i {
+    background: var(--text-mid);
+  }
+
+  /* Page eyebrow with the short red rule, as on the RealHax landing hero. */
+  .rh-eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 12px;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 12px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: #b6bbc5;
+  }
+  .rh-eyebrow::before {
+    content: '';
+    width: 18px;
+    height: 2px;
+    background: var(--arc);
+    box-shadow: 0 0 14px rgba(244, 72, 99, 0.38);
+  }
+  .rh-h1 {
+    font-family: 'Bricolage Grotesque', 'Inter', system-ui, sans-serif;
+    font-weight: 700;
+    font-size: clamp(30px, 3.2vw, 42px);
+    line-height: 1.04;
+    letter-spacing: -0.045em;
+    color: var(--text-hi);
+  }
+
+  /* Buttons, from the landing page. */
+  .rh-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 0 14px;
+    border-radius: 8px;
+    border: 1px solid #333b47;
+    background: #15181e;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-hi);
+    transition: background 0.2s, border-color 0.2s;
+  }
+  .rh-btn:hover {
+    background: #242832;
+  }
+  .rh-btn-primary {
+    background: var(--arc);
+    border-color: #ff5570;
+    color: var(--void);
+    box-shadow: 0 4px 20px rgba(216, 43, 67, 0.19), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  }
+  .rh-btn-primary:hover {
+    background: #ff4561;
   }
 }
 
 @layer utilities {
   .font-display {
-    font-family: 'Orbitron', sans-serif;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
+    font-family: 'Bricolage Grotesque', 'Inter', system-ui, sans-serif;
+    letter-spacing: -0.02em;
   }
   .font-mono2 {
     font-family: 'JetBrains Mono', monospace;
@@ -264,8 +322,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .scanlines::after,
-  .animate-led,
+    .animate-led,
   .animate-spin-slow {
     animation: none !important;
   }

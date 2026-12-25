@@ -23,10 +23,10 @@ import { AXIS_TICK, GRID_PROPS, TooltipRow, TooltipShell, metric } from './Chart
  */
 
 const SLOTS = [
-  { key: 'identity', metric: 'working_memory:goal', color: '#00d4ff' },
-  { key: 'taskFrame', metric: 'working_memory:plan', color: '#4da6ff' },
-  { key: 'activeLessons', metric: 'working_memory:facts', color: '#ff3355' },
-  { key: 'openPredictions', metric: 'working_memory:scratch', color: '#b26bff' },
+  { key: 'identity', metric: 'working_memory:goal', color: '#dce8f8' },
+  { key: 'taskFrame', metric: 'working_memory:plan', color: '#6ea8fe' },
+  { key: 'activeLessons', metric: 'working_memory:facts', color: '#fa2f4c' },
+  { key: 'openPredictions', metric: 'working_memory:scratch', color: '#a78bfa' },
 ] as const;
 
 interface TEntry {
@@ -53,7 +53,7 @@ function GenericTooltip({
       {payload.map((p) => (
         <TooltipRow
           key={String(p.dataKey)}
-          color={p.color ?? '#00d4ff'}
+          color={p.color ?? '#dce8f8'}
           name={String(p.name)}
           value={`${typeof p.value === 'number' ? p.value.toFixed(1) : p.value}${suffix}`}
         />
@@ -75,7 +75,7 @@ export function SlotUtilizationChart() {
 
   return (
     <HoloPanel
-      title="WORKING MEMORY · SLOT UTILIZATION"
+      title="Working memory · slot use"
       className="h-full"
       headerRight={<span className="micro-label">token fill % · 30d</span>}
     >
@@ -85,14 +85,14 @@ export function SlotUtilizationChart() {
             <CartesianGrid {...GRID_PROPS} />
             <XAxis dataKey="date" tick={AXIS_TICK} tickLine={false} axisLine={false} interval={4} />
             <YAxis tick={AXIS_TICK} tickLine={false} axisLine={false} domain={[0, 100]} unit="%" />
-            <Tooltip content={<GenericTooltip suffix="%" />} cursor={{ stroke: 'rgba(0,212,255,0.35)' }} />
+            <Tooltip content={<GenericTooltip suffix="%" />} cursor={{ stroke: 'rgba(205,215,220,0.245)' }} />
             <ReferenceLine
               y={90}
-              stroke="#ffb627"
+              stroke="#f5b342"
               strokeWidth={1.2}
               strokeDasharray="6 4"
               style={{ animation: 'dash-flow 8s linear infinite' }}
-              label={{ value: '90%', position: 'insideTopRight', fill: '#ffb627', fontSize: 9, fontFamily: 'Orbitron, sans-serif' }}
+              label={{ value: '90%', position: 'insideTopRight', fill: '#f5b342', fontSize: 9, fontFamily: 'Orbitron, sans-serif' }}
             />
             {SLOTS.map((s, i) => (
               <Line
@@ -130,7 +130,7 @@ export function ArousalChart() {
 
   return (
     <HoloPanel
-      title="AROUSAL MODULATION · 30D"
+      title="Arousal modulation · 30 days"
       className="h-full"
       headerRight={<span className="micro-label">temp = 1 − 0.2·arousal</span>}
     >
@@ -139,8 +139,8 @@ export function ArousalChart() {
           <ComposedChart data={data} margin={{ top: 8, right: -6, bottom: 0, left: -24 }}>
             <defs>
               <linearGradient id="arousalFill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#ffb627" stopOpacity={0.22} />
-                <stop offset="100%" stopColor="#ffb627" stopOpacity={0.02} />
+                <stop offset="0%" stopColor="#f5b342" stopOpacity={0.22} />
+                <stop offset="100%" stopColor="#f5b342" stopOpacity={0.02} />
               </linearGradient>
             </defs>
             <CartesianGrid {...GRID_PROPS} />
@@ -149,31 +149,31 @@ export function ArousalChart() {
             <YAxis
               yAxisId="t"
               orientation="right"
-              tick={{ ...AXIS_TICK, fill: '#ffb627' }}
+              tick={{ ...AXIS_TICK, fill: '#f5b342' }}
               tickLine={false}
               axisLine={false}
               domain={[0.8, 1]}
               tickFormatter={(v: number) => `×${v.toFixed(2)}`}
             />
-            <Tooltip content={<GenericTooltip />} cursor={{ stroke: 'rgba(255,182,39,0.35)' }} />
+            <Tooltip content={<GenericTooltip />} cursor={{ stroke: 'rgba(245,179,66,0.35)' }} />
             <Area
               yAxisId="a"
               type="monotone"
               dataKey="arousal"
               name="arousal"
-              stroke="#ffb627"
+              stroke="#f5b342"
               strokeWidth={2}
               fill="url(#arousalFill)"
               isAnimationActive={inView}
               animationDuration={900}
-              style={{ filter: 'drop-shadow(0 0 6px rgba(255,182,39,0.5))' }}
+              style={{ filter: 'drop-shadow(0 0 6px rgba(245,179,66,0.5))' }}
             />
             <Line
               yAxisId="t"
               type="monotone"
               dataKey="temp"
               name="temp ×"
-              stroke="#7de9ff"
+              stroke="#dce8f8"
               strokeWidth={1.5}
               strokeDasharray="4 3"
               dot={false}

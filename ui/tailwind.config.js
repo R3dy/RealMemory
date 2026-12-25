@@ -5,13 +5,15 @@ module.exports = {
   theme: {
     extend: {
       fontFamily: {
-        display: ['Orbitron', 'sans-serif'],
-        body: ['Rajdhani', 'sans-serif'],
+        display: ['"Bricolage Grotesque"', 'Inter', 'sans-serif'],
+        body: ['Inter', 'sans-serif'],
         mono: ['"JetBrains Mono"', 'monospace'],
+        sans: ['Inter', 'system-ui', 'sans-serif'],
       },
       colors: {
         void: 'var(--void)',
         space: 'var(--space)',
+        raise: { DEFAULT: 'var(--raise)', 2: 'var(--raise-2)' },
         arc: {
           DEFAULT: 'var(--arc)',
           soft: 'var(--arc-soft)',

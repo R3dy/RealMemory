@@ -34,8 +34,8 @@ export default memo(function MemoryCard({
     <article
       onClick={() => onClick?.(memory)}
       className={cn(
-        'group relative border border-panel-border bg-[rgba(8,20,38,0.45)] backdrop-blur-sm transition-all duration-200',
-        onClick && 'cursor-pointer hover:-translate-y-px hover:border-panel-hot hover:shadow-glow-arc',
+        'group relative border border-panel-border bg-[rgba(19,26,32,0.45)] backdrop-blur-sm transition-all duration-200',
+        onClick && 'cursor-pointer hover:-translate-y-px hover:border-panel-hot hover:bg-raise',
         active && 'border-panel-hot shadow-glow-arc',
         compact ? 'rounded-md p-2.5 pl-3' : 'rounded-lg p-3.5 pl-4',
         className,
@@ -49,7 +49,7 @@ export default memo(function MemoryCard({
       {!compact && (
         <div className="mb-1.5 flex items-center gap-2">
           <SynapseTag label={memory.type} color={typeColor} />
-          <SynapseTag label={memory.scope} color={memory.scope === 'project' ? '#00d4ff' : '#b26bff'} />
+          <SynapseTag label={memory.scope} color={memory.scope === 'project' ? '#dce8f8' : '#a78bfa'} />
         </div>
       )}
       <p
@@ -61,8 +61,8 @@ export default memo(function MemoryCard({
         {memory.content}
       </p>
       <div className={cn('flex flex-wrap items-center gap-1.5', compact ? 'mt-1.5' : 'mt-2.5')}>
-        {memory.domain && <SynapseTag label={memory.domain} color="#7de9ff" dot={false} />}
-        {!compact && memory.category && <SynapseTag label={memory.category} color="#8fa9c7" dot={false} />}
+        {memory.domain && <SynapseTag label={memory.domain} color="#dce8f8" dot={false} />}
+        {!compact && memory.category && <SynapseTag label={memory.category} color="#cdd7dc" dot={false} />}
         <span
           className="ml-auto inline-flex items-center gap-1 rounded-full border px-2 py-[2px] font-mono text-[11px] font-bold"
           style={{

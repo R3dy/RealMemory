@@ -66,23 +66,23 @@ export default function BrainShell() {
   const g = glowScale(glowIntensity);
   const materials = useMemo(
     () => ({
-      cerebrum: makeFresnelMaterial('#00d4ff', 1.5, 2.4),
-      cerebellum: makeFresnelMaterial('#2fb8e6', 1.1, 2.6),
-      stem: makeFresnelMaterial('#2fb8e6', 1.0, 2.4),
+      cerebrum: makeFresnelMaterial('#8a9bb0', 0.55, 2.8),
+      cerebellum: makeFresnelMaterial('#7a8a9c', 0.45, 3.0),
+      stem: makeFresnelMaterial('#7a8a9c', 0.4, 2.8),
       wireCerebrum: new THREE.MeshBasicMaterial({
-        color: '#5fdcff',
+        color: '#4f5d6c',
         wireframe: true,
         transparent: true,
-        opacity: 0.09,
+        opacity: 0.05,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
       }),
       wireSub: new THREE.MeshBasicMaterial({
-        color: '#3fc4ef',
+        color: '#45525f',
         wireframe: true,
         transparent: true,
-        opacity: 0.08,
+        opacity: 0.045,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,

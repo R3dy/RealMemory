@@ -14,11 +14,11 @@ import { useBrainEventsByKind } from '@/lib/use-brain-stream';
 type Lane = 'correction' | 'repetition' | 'preference' | 'tool_outcome' | 'generic';
 
 const LANES: { id: Lane; color: string; autoStore?: boolean; base: number }[] = [
-  { id: 'correction', color: '#ff9f1c', autoStore: true, base: 0 },
-  { id: 'repetition', color: '#8a97ab', base: 0 },
-  { id: 'preference', color: '#4da6ff', autoStore: true, base: 0 },
-  { id: 'tool_outcome', color: '#00d4ff', base: 0 },
-  { id: 'generic', color: '#4b5f7c', base: 0 },
+  { id: 'correction', color: '#fb8a3c', autoStore: true, base: 0 },
+  { id: 'repetition', color: '#9ba5a7', base: 0 },
+  { id: 'preference', color: '#6ea8fe', autoStore: true, base: 0 },
+  { id: 'tool_outcome', color: '#dce8f8', base: 0 },
+  { id: 'generic', color: '#8b959b', base: 0 },
 ];
 
 interface Packet {
@@ -67,7 +67,7 @@ export default function BrainLoopPipeline() {
         [
           {
             id: seq.current,
-            text: `${tsNow()} ▸ ${lane} → AUTO-STORE ENGRAM · w +0.0${1 + (seq.current % 3)}`,
+            text: `${tsNow()} ▸ ${lane} → AUTO-STORE MEMORY · w +0.0${1 + (seq.current % 3)}`,
             color: meta.color,
           },
           ...rows,
@@ -79,24 +79,24 @@ export default function BrainLoopPipeline() {
 
   return (
     <HoloPanel
-      title="BRAIN-LOOP · INTENT PIPELINE"
+      title="Brain loop · intent pipeline"
       headerRight={<span className="micro-label">metric: correction_stored</span>}
       className="h-full"
     >
       <div className="flex flex-col gap-4 p-4 lg:flex-row">
         {/* Left: turn signal + classifier core */}
         <div className="flex shrink-0 flex-row items-center gap-3 lg:w-[150px] lg:flex-col lg:items-stretch lg:gap-2">
-          <div className="holo-corners relative rounded-md border border-panel-border bg-[rgba(2,6,14,0.5)] px-3 py-2 text-center">
+          <div className="holo-corners relative rounded-md border border-panel-border bg-[rgba(11,15,20,0.5)] px-3 py-2 text-center">
             <div className="micro-label">Turn Signal</div>
             <div className="mt-0.5 font-mono text-[10px] text-mid">user + tool stream</div>
           </div>
           {/* inlet track */}
-          <div ref={inletRef} className="relative h-[3px] min-w-10 flex-1 rounded bg-[rgba(0,212,255,0.12)] lg:h-[3px]">
+          <div ref={inletRef} className="relative h-[3px] min-w-10 flex-1 rounded bg-[rgba(205,215,220,0.084)] lg:h-[3px]">
             {packet?.phase === 'in' && (
               <motion.span
                 key={`in-${packet.id}`}
                 className="absolute top-1/2 h-[7px] w-[7px] -translate-y-1/2 rounded-full bg-arc"
-                style={{ boxShadow: '0 0 10px var(--arc), 0 0 20px rgba(0,212,255,.5)' }}
+                style={{ boxShadow: '0 0 10px var(--arc), 0 0 20px rgba(205,215,220,0.35)' }}
                 initial={{ x: -4, opacity: 0 }}
                 animate={{ x: (inletRef.current?.clientWidth ?? 60) - 3, opacity: 1 }}
                 transition={{ duration: 0.35, ease: 'easeIn' }}
@@ -112,14 +112,13 @@ export default function BrainLoopPipeline() {
             <motion.div
               key={burst}
               className="h-full w-full"
-              style={{ filter: 'drop-shadow(0 0 10px rgba(0,212,255,0.45))' }}
               animate={{ scale: burst === 0 ? 1 : [1, 1.15, 1] }}
               transition={{ duration: 0.3, ease: 'easeOut' }}
             >
-              <img
-                src="/boot-reactor.svg"
-                alt="Intent classifier core"
-                className="animate-spin-slow h-full w-full"
+              <span
+                role="img"
+                aria-label="Intent classifier core"
+                className="animate-spin-slow block h-full w-full rounded-full border-[3px] border-[#252a34] border-r-[#fa2f4c] border-t-[#fa2f4c]"
               />
             </motion.div>
             <span className="micro-label absolute -bottom-4 left-1/2 -translate-x-1/2 whitespace-nowrap">
@@ -191,17 +190,17 @@ export default function BrainLoopPipeline() {
               {lane.autoStore ? (
                 <motion.span
                   key={`engram-${counts[lane.id]}`}
-                  className="hidden shrink-0 items-center gap-1.5 rounded border border-[rgba(34,255,136,0.4)] bg-[rgba(34,255,136,0.08)] px-2 py-1 font-mono text-[10px] text-ok md:flex"
+                  className="hidden shrink-0 items-center gap-1.5 rounded border border-[rgba(34,197,94,0.4)] bg-[rgba(34,197,94,0.08)] px-2 py-1 font-mono text-[10px] text-ok md:flex"
                   animate={{
                     boxShadow:
                       counts[lane.id] === lane.base
-                        ? '0 0 0px rgba(34,255,136,0)'
-                        : ['0 0 0px rgba(34,255,136,0)', '0 0 16px rgba(34,255,136,0.7)', '0 0 0px rgba(34,255,136,0)'],
+                        ? '0 0 0px rgba(34,197,94,0)'
+                        : ['0 0 0px rgba(34,197,94,0)', '0 0 16px rgba(34,197,94,0.7)', '0 0 0px rgba(34,197,94,0)'],
                   }}
                   transition={{ duration: 0.5 }}
                 >
                   <span className="h-1.5 w-1.5 rounded-full bg-ok shadow-[0_0_6px_var(--ok)]" />
-                  → AUTO-STORE ENGRAM
+                  → AUTO-STORE MEMORY
                 </motion.span>
               ) : (
                 <span className="hidden w-[150px] shrink-0 font-mono text-[10px] text-dim md:block">
@@ -216,7 +215,7 @@ export default function BrainLoopPipeline() {
       {/* engram log */}
       <div className="holo-divider mx-4" />
       <div className="flex min-h-[46px] flex-wrap items-center gap-x-5 gap-y-1 px-4 py-2.5">
-        <span className="micro-label shrink-0">engram log</span>
+        <span className="micro-label shrink-0">memory log</span>
         <AnimatePresence initial={false}>
           {log.slice(0, 3).map((row, i) => (
             <motion.span

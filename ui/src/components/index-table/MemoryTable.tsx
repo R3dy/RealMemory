@@ -105,9 +105,9 @@ const Row = memo(function Row({
         }
       }}
       className={cn(
-        'group relative h-[52px] cursor-pointer border-b border-[rgba(0,212,255,0.06)] transition-colors duration-200',
-        index % 2 === 1 && 'bg-[rgba(0,212,255,0.02)]',
-        'hover:bg-[rgba(0,212,255,0.06)]',
+        'group relative h-[52px] cursor-pointer border-b border-[rgba(205,215,220,0.042)] transition-colors duration-200',
+        index % 2 === 1 && 'bg-[rgba(205,215,220,0.014)]',
+        'hover:bg-[rgba(205,215,220,0.042)]',
       )}
     >
       {/* TYPE — 10px neuron dot + micro label (+ 3px left bar via first cell) */}
@@ -120,17 +120,17 @@ const Row = memo(function Row({
         <span className="relative flex items-center gap-2">
           <span
             className="h-2.5 w-2.5 shrink-0 rounded-full"
-            style={{ backgroundColor: typeColor, boxShadow: `0 0 6px ${typeColor}` }}
+            style={{ backgroundColor: typeColor }}
           />
-          <span className="font-display text-[9px] font-bold tracking-[0.12em] text-mid">
-            {memory.type.replace('_', ' ').toUpperCase()}
+          <span className="text-[13px] font-medium leading-tight whitespace-nowrap text-mid first-letter:uppercase">
+            {memory.type.replace('_', ' ')}
           </span>
         </span>
       </td>
       {/* DOMAIN */}
       <td className="px-2 py-0">
         {memory.domain ? (
-          <SynapseTag label={memory.domain} color="#7de9ff" dot={false} />
+          <SynapseTag label={memory.domain} color="#dce8f8" dot={false} />
         ) : (
           <span className="text-dim">—</span>
         )}
@@ -138,7 +138,7 @@ const Row = memo(function Row({
       {/* CATEGORY */}
       <td className="px-2 py-0">
         {memory.category ? (
-          <SynapseTag label={memory.category} color="#ffb627" dot={false} />
+          <SynapseTag label={memory.category} color="#9ba5a7" dot={false} />
         ) : (
           <span className="text-dim">—</span>
         )}
@@ -146,7 +146,7 @@ const Row = memo(function Row({
       {/* WEIGHT — mini bar + mono */}
       <td className="px-2 py-0">
         <span className="flex items-center gap-2">
-          <span className="h-[5px] w-[60px] overflow-hidden rounded-full bg-[rgba(0,212,255,0.1)]">
+          <span className="h-[5px] w-[60px] overflow-hidden rounded-full bg-[rgba(205,215,220,0.07)]">
             <motion.span
               className="block h-full rounded-full"
               initial={{ width: 0 }}
@@ -170,7 +170,7 @@ const Row = memo(function Row({
           {shownTags.map((t) => (
             <span
               key={t}
-              className="shrink-0 rounded border border-panel-border bg-[rgba(0,212,255,0.06)] px-1.5 py-[1px] font-mono text-[10px] text-mid"
+              className="shrink-0 rounded border border-panel-border bg-[rgba(205,215,220,0.042)] px-1.5 py-[1px] font-mono text-[10px] text-mid"
             >
               {t}
             </span>
@@ -190,17 +190,17 @@ const Row = memo(function Row({
       <td className="py-0 pl-2 pr-3">
         <span className="flex items-center justify-end gap-2">
           {archived && (
-            <span className="rounded border border-[rgba(138,151,171,0.4)] bg-[rgba(138,151,171,0.12)] px-1.5 py-[1px] font-mono text-[9px] uppercase text-[#8a97ab]">
+            <span className="rounded border border-[rgba(138,151,171,0.4)] bg-[rgba(138,151,171,0.12)] px-1.5 py-[1px] font-mono text-[9px] uppercase text-[#9ba5a7]">
               Archived
             </span>
           )}
           <span className="flex items-center gap-0.5 font-mono text-[11px] text-dim" title={`${memory.accessCount} recalls`}>
-            <RotateCw size={10} className="text-arc-dim" />
+            <RotateCw size={10} className="text-dim" />
             {memory.accessCount}
           </span>
           <ChevronRight
             size={14}
-            className="text-dim transition-all duration-200 group-hover:translate-x-0.5 group-hover:text-arc"
+            className="text-dim transition-all duration-200 group-hover:translate-x-0.5 group-hover:text-hi"
           />
         </span>
       </td>
@@ -233,7 +233,7 @@ export default function MemoryTable({
   return (
     <table className="w-full border-collapse" style={{ tableLayout: 'fixed' }}>
       <thead className="sticky top-0 z-20">
-        <tr className="bg-[rgba(5,11,24,0.95)] backdrop-blur-[14px]">
+        <tr className="bg-[rgba(11,15,20,0.95)] backdrop-blur-[14px]">
           {COLUMNS.map((col) => {
             const active = sortKey === col.key;
             return (
@@ -242,7 +242,7 @@ export default function MemoryTable({
                   type="button"
                   onClick={() => onSort(col.key)}
                   className={cn(
-                    'flex items-center gap-1 font-display text-[10px] font-bold tracking-[0.16em] transition-colors',
+                    'flex items-center gap-1 font-mono text-[11px] font-medium uppercase tracking-[0.12em] transition-colors',
                     active ? 'text-arc' : 'text-dim hover:text-hi',
                   )}
                 >
@@ -260,7 +260,7 @@ export default function MemoryTable({
             );
           })}
           <th className="w-[110px] border-b border-panel-border py-2 pl-2 pr-3 text-right">
-            <span className="font-display text-[10px] font-bold tracking-[0.16em] text-dim">RECALLS</span>
+            <span className="font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-dim">RECALLS</span>
           </th>
         </tr>
       </thead>
@@ -287,7 +287,7 @@ export default function MemoryTable({
                   size={44}
                   className="text-dim"
                   style={{
-                    filter: 'drop-shadow(0 0 8px rgba(0,212,255,0.2))',
+                    filter: 'drop-shadow(0 0 8px rgba(205,215,220,0.14))',
                     // hex texture hint via the shared grid asset
                     WebkitMaskImage: 'none',
                     backgroundImage: 'url(/grid-hex.svg)',
@@ -295,16 +295,14 @@ export default function MemoryTable({
                     backgroundBlendMode: 'overlay',
                   }}
                 />
-                <span className="font-display text-[13px] font-bold tracking-[0.2em] text-mid">
-                  NO ENGRAMS IN THIS SLICE
-                </span>
+                <span className="font-display text-[18px] font-semibold text-hi">No memories match these filters</span>
                 <button
                   type="button"
                   onClick={onReset}
-                  className="flex items-center gap-1.5 rounded-md border border-panel-hot px-4 py-1.5 font-display text-[10px] font-bold tracking-[0.18em] text-arc transition-shadow hover:shadow-glow-arc"
+                  className="rh-btn"
                 >
-                  <RotateCcw size={12} />
-                  RESET MATRIX
+                  <RotateCcw size={13} />
+                  Reset filters
                 </button>
               </div>
             </td>

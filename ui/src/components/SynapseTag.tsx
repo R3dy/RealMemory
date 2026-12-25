@@ -9,12 +9,11 @@ function hexToRgba(hex: string, alpha: number): string {
 }
 
 /**
- * SynapseTag — design.md §7.7.
- * Pill: 1px semantic-colored border, 10% fill, mono 11px uppercase, colored left dot.
+ * Tag pill: hairline border and a light fill in the semantic color, optional dot.
  */
 export default function SynapseTag({
   label,
-  color = '#00d4ff',
+  color = '#dce8f8',
   dot = true,
   active = false,
   onClick,
@@ -33,15 +32,14 @@ export default function SynapseTag({
       type={onClick ? 'button' : undefined}
       onClick={onClick}
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-full border px-2 py-[3px] font-mono text-[11px] uppercase leading-none tracking-wide transition-all duration-200',
+        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-[4px] text-[12px] font-medium leading-none transition-colors duration-200',
         onClick && 'cursor-pointer hover:-translate-y-px',
         className,
       )}
       style={{
-        borderColor: hexToRgba(color, active ? 0.8 : 0.45),
-        backgroundColor: hexToRgba(color, active ? 0.2 : 0.1),
+        borderColor: hexToRgba(color, active ? 0.7 : 0.3),
+        backgroundColor: hexToRgba(color, active ? 0.18 : 0.07),
         color,
-        boxShadow: active ? `0 0 10px ${hexToRgba(color, 0.35)}` : undefined,
       }}
     >
       {dot && <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: color }} />}

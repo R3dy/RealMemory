@@ -283,20 +283,21 @@ async function handleRequest(
   }
 
   // Serve specific known static files from the UI root.
-  const uiRootFiles = [
-    "/logo.svg", "/boot-reactor.svg", "/grid-hex.svg", "/nebula-bg.png",
-    "/favicon.ico",
-  ];
+  const uiRootFiles = ["/grid-hex.svg", "/favicon.ico"];
   if (uiRootFiles.includes(normalizedPath)) {
-    const filePath = join(uiDir, normalizedPath === "/favicon.ico" ? "logo.svg" : normalizedPath.slice(1));
+    const filePath = join(
+      uiDir,
+      normalizedPath === "/favicon.ico" ? "brand/realhax-app-icon.svg" : normalizedPath.slice(1),
+    );
     if (existsSync(filePath)) {
       serveStaticFile(res, filePath);
       return;
     }
   }
 
-  // Serve /assets/* from the UI assets directory.
-  if (normalizedPath.startsWith("/assets/")) {
+  // Serve the built bundle (/assets/*), the bundled fonts (/fonts/*) and the
+  // RealHax brand marks (/brand/*). The UI loads nothing from the network.
+  if (["/assets/", "/fonts/", "/brand/"].some((prefix) => normalizedPath.startsWith(prefix))) {
     const filePath = join(uiDir, normalizedPath.slice(1));
     if (existsSync(filePath)) {
       serveStaticFile(res, filePath);

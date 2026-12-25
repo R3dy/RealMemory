@@ -33,7 +33,7 @@ function JsonView({ value }: { value: unknown }) {
         let color = 'var(--text-mid)';
         if (p.startsWith('"')) color = p.trimEnd().endsWith(':') ? 'var(--arc-soft)' : 'var(--ok)';
         else if (/^-?\d/.test(p)) color = 'var(--reactor)';
-        else if (/^(true|false|null)$/.test(p)) color = '#b26bff';
+        else if (/^(true|false|null)$/.test(p)) color = '#a78bfa';
         return (
           <span key={i} style={{ color }}>
             {p}
@@ -70,19 +70,19 @@ function DrawerBody({ memory, onNavigate }: { memory: Memory; onNavigate: (id: s
       <button
         type="button"
         onClick={copyId}
-        title="Copy ULID"
-        className="group flex items-center gap-2 font-mono text-[12px] text-mid transition-colors hover:text-arc"
+        title="Copy ID"
+        className="group flex items-center gap-2 font-mono text-[12px] text-mid transition-colors hover:text-hi"
       >
-        <span className="truncate">ENGRAM {memory.id}</span>
+        <span className="truncate">{memory.id}</span>
         {copied ? <Check size={12} className="text-ok" /> : <Copy size={12} className="opacity-40 group-hover:opacity-100" />}
       </button>
 
       {/* Badges row */}
       <div className="mt-3 flex flex-wrap items-center gap-1.5">
         <SynapseTag label={memory.type} color={typeColor} active />
-        <SynapseTag label={memory.scope} color={memory.scope === 'project' ? '#00d4ff' : '#b26bff'} />
-        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase text-ok">
-          <span className="animate-led h-1.5 w-1.5 rounded-full bg-ok shadow-[0_0_6px_var(--ok)]" />
+        <SynapseTag label={memory.scope} color={memory.scope === 'project' ? '#cdd7dc' : '#a78bfa'} />
+        <span className="ml-1 inline-flex items-center gap-1.5 text-[12px] font-medium capitalize text-mid">
+          <span className="h-2 w-2 rounded-full bg-ok" />
           {memory.status}
         </span>
       </div>
@@ -93,26 +93,26 @@ function DrawerBody({ memory, onNavigate }: { memory: Memory; onNavigate: (id: s
 
       {/* Domain / category / tags */}
       <div className="mt-3 flex flex-wrap gap-1.5">
-        {memory.domain && <SynapseTag label={memory.domain} color="#7de9ff" />}
-        {memory.category && <SynapseTag label={memory.category} color="#8fa9c7" />}
+        {memory.domain && <SynapseTag label={memory.domain} color="#dce8f8" />}
+        {memory.category && <SynapseTag label={memory.category} color="#cdd7dc" />}
         {memory.tags.map((t) => (
-          <SynapseTag key={t} label={t} color="#4da6ff" dot={false} />
+          <SynapseTag key={t} label={`#${t}`} color="#9ba5a7" dot={false} />
         ))}
       </div>
 
       {/* Gauges */}
-      <div className="mt-5 grid grid-cols-[auto_1fr] items-center gap-4 rounded-lg border border-panel-border bg-[rgba(2,6,14,0.4)] p-3">
+      <div className="mt-5 grid grid-cols-[auto_1fr] items-center gap-4 rounded-lg border border-panel-border bg-[rgba(11,15,20,0.4)] p-3">
         <WeightGauge weight={memory.weight} size={124} />
         <div className="flex flex-col gap-4">
           <ConfidenceBar confidence={memory.confidence} />
           <div className="grid grid-cols-2 gap-2">
             <div>
               <div className="micro-label">Accessed</div>
-              <div className="font-mono text-lg font-bold text-hi text-glow">{memory.accessCount}×</div>
+              <div className="font-mono text-lg font-bold text-hi">{memory.accessCount}×</div>
             </div>
             <div>
               <div className="micro-label">Reinforced</div>
-              <div className="font-mono text-lg font-bold text-hi text-glow">{memory.reinforcementCount}×</div>
+              <div className="font-mono text-lg font-bold text-hi">{memory.reinforcementCount}×</div>
             </div>
           </div>
         </div>
@@ -122,7 +122,7 @@ function DrawerBody({ memory, onNavigate }: { memory: Memory; onNavigate: (id: s
       {memory.source && (
         <>
           <SectionLabel>Source</SectionLabel>
-          <div className="space-y-1 rounded-lg border border-panel-border bg-[rgba(2,6,14,0.4)] p-3 font-mono text-[11px]">
+          <div className="space-y-1 rounded-lg border border-panel-border bg-[rgba(11,15,20,0.4)] p-3 font-mono text-[11px]">
             {memory.source.project && (
               <div className="flex justify-between gap-2">
                 <span className="text-dim">project</span>
@@ -156,7 +156,7 @@ function DrawerBody({ memory, onNavigate }: { memory: Memory; onNavigate: (id: s
       <div className="relative flex items-center justify-between px-1 font-mono text-[11px]">
         <span className="absolute left-4 right-4 top-[3px] h-px bg-gradient-to-r from-transparent via-[var(--arc-dim)] to-transparent" />
         <div className="relative flex flex-col gap-1">
-          <span className="h-[7px] w-[7px] rounded-full bg-arc shadow-[0_0_6px_var(--arc)]" />
+          <span className="h-[7px] w-[7px] rounded-full bg-arc" />
           <span className="text-mid">created {day(memory.createdAt)}</span>
           <span className="text-dim">{rel(memory.createdAt)}</span>
         </div>
@@ -174,14 +174,14 @@ function DrawerBody({ memory, onNavigate }: { memory: Memory; onNavigate: (id: s
           <div className="space-y-2">
             {(
               [
-                ['ASSUMED', memory.metadata.assumed, '#ff3355'],
-                ['REALITY', memory.metadata.reality, '#ffd319'],
-                ['LESSON', memory.metadata.lesson, '#22ff88'],
+                ['ASSUMED', memory.metadata.assumed, '#fa2f4c'],
+                ['REALITY', memory.metadata.reality, '#f5b342'],
+                ['LESSON', memory.metadata.lesson, '#22c55e'],
               ] as const
             ).map(([label, text, color]) => (
               <div
                 key={label}
-                className="rounded-r-md border border-panel-border bg-[rgba(2,6,14,0.4)] p-2.5"
+                className="rounded-r-md border border-panel-border bg-[rgba(11,15,20,0.4)] p-2.5"
                 style={{ borderLeft: `3px solid ${color}` }}
               >
                 <div className="micro-label" style={{ color }}>
@@ -212,7 +212,7 @@ function DrawerBody({ memory, onNavigate }: { memory: Memory; onNavigate: (id: s
           <SectionLabel>Codebase Fact</SectionLabel>
           <div className="space-y-2">
             {memory.metadata.location && (
-              <SynapseTag label={String(memory.metadata.location)} color="#ffd319" dot={false} />
+              <SynapseTag label={String(memory.metadata.location)} color="#f5b342" dot={false} />
             )}
             {memory.metadata.evidence && (
               <p className="font-mono text-[11px] leading-snug text-mid">{String(memory.metadata.evidence)}</p>
@@ -241,11 +241,11 @@ function DrawerBody({ memory, onNavigate }: { memory: Memory; onNavigate: (id: s
         onClick={() => setJsonOpen((o) => !o)}
         className="mt-5 flex items-center gap-2 text-left"
       >
-        <span className="micro-label">Raw Metadata JSON</span>
+        <span className="micro-label">Raw metadata (JSON)</span>
         <ChevronDown size={12} className={cn('text-dim transition-transform', jsonOpen && 'rotate-180')} />
       </button>
       {jsonOpen && (
-        <div className="mt-2 rounded-lg border border-panel-border bg-[rgba(2,6,14,0.5)] p-3">
+        <div className="mt-2 rounded-lg border border-panel-border bg-[rgba(11,15,20,0.5)] p-3">
           <JsonView value={memory.metadata} />
         </div>
       )}
@@ -258,12 +258,12 @@ function DrawerBody({ memory, onNavigate }: { memory: Memory; onNavigate: (id: s
             key={r.id}
             type="button"
             onClick={() => onNavigate(r.other.id)}
-            className="group flex w-full items-start gap-2 rounded-lg border border-panel-border bg-[rgba(8,20,38,0.4)] p-2.5 text-left transition-all duration-200 hover:translate-x-1 hover:border-panel-hot hover:shadow-glow-arc"
+            className="group flex w-full items-start gap-2 rounded-lg border border-panel-border bg-[rgba(19,26,32,0.4)] p-2.5 text-left transition-all duration-200 hover:translate-x-1 hover:border-panel-hot hover:bg-raise"
           >
             <SynapseTag label={r.type} color={EDGE_COLORS[r.type]} dot={false} />
             <span
               className="mt-0.5 flex items-center gap-1 font-mono text-[10px] uppercase"
-              style={{ color: r.direction === 'out' ? 'var(--arc)' : '#b26bff' }}
+              style={{ color: r.direction === 'out' ? 'var(--arc)' : '#a78bfa' }}
             >
               {r.direction === 'out' ? <ArrowUpRight size={12} /> : <ArrowDownLeft size={12} />}
               {r.direction}
@@ -316,14 +316,14 @@ export default function NodeDetailDrawer({
         >
           <HoloPanel variant="solid" corners className="flex h-full flex-col">
             <div className="flex items-center justify-between border-b border-panel-border px-4 py-2.5">
-              <span className="font-display text-[12px] font-bold tracking-[0.14em] text-hi">
-                ENGRAM DETAIL
+              <span className="font-display text-[16px] font-semibold text-hi">
+                Memory
               </span>
               <button
                 type="button"
                 aria-label="Close drawer"
                 onClick={onClose}
-                className="text-dim transition-colors hover:text-arc"
+                className="text-dim transition-colors hover:text-hi"
               >
                 <X size={16} />
               </button>
