@@ -1,0 +1,67 @@
+{
+  "fixtureKind": "synthetic-ui-reference",
+  "productionSeed": false,
+  "note": "Selected illustrative records only. Display totals are not backed by thousands of records in this fixture.",
+  "workspace": {
+    "name": "Atlas Engineering",
+    "snapshotLabel": "024",
+    "displayInventory": {
+      "total": 4812,
+      "episodic": 2846,
+      "semantic": 1312,
+      "procedural": 612,
+      "working": 42,
+      "schemas": 196,
+      "domains": 12
+    }
+  },
+  "episodes": [
+    {
+      "id": "EP-012",
+      "title": "Tests passed. Staging caught it.",
+      "description": "A rehearsal exposed a schema mismatch before release.",
+      "contribution": "Representative state matters",
+      "role": "supports"
+    },
+    {
+      "id": "EP-019",
+      "title": "Forward worked. Reverse failed.",
+      "description": "The migration passed; its rollback failed during rehearsal.",
+      "contribution": "Recovery needs its own proof",
+      "role": "supports"
+    },
+    {
+      "id": "EP-027",
+      "title": "Two checks. A sound release.",
+      "description": "Representative validation and recovery verification both passed.",
+      "contribution": "Combined procedure supported",
+      "role": "supports"
+    },
+    {
+      "id": "EP-031",
+      "title": "Recovery can take another form.",
+      "description": "An irreversible transform used a tested snapshot restoration.",
+      "contribution": "Qualifies the recovery method",
+      "role": "qualifies"
+    }
+  ],
+  "schema": {
+    "id": "K-0196",
+    "title": "Prove the change. Prove the recovery.",
+    "when": "A deployment changes durable data or its structure.",
+    "then": "Independently verify forward correctness and a viable recovery path against representative state.",
+    "steps": [
+      "Verify the current environment.",
+      "Rehearse on representative state.",
+      "Test recovery independently.",
+      "Promote when both checks pass."
+    ],
+    "sourceIds": [
+      "EP-012",
+      "EP-019",
+      "EP-027",
+      "EP-031"
+    ],
+    "exception": "When a reverse migration is not viable, use a tested restoration path or an explicitly approved forward-repair plan."
+  }
+}

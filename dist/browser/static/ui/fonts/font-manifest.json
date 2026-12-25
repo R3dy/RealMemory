@@ -1,0 +1,54 @@
+[
+  {
+    "family": "Bricolage Grotesque",
+    "filename": "bricolage-grotesque-latin.woff2",
+    "bytes": 77836,
+    "internal_families": [
+      "Bricolage Grotesque 96pt ExtraBold"
+    ],
+    "axes": {
+      "opsz": [
+        12.0,
+        96.0
+      ],
+      "wght": [
+        200.0,
+        800.0
+      ]
+    },
+    "css_weights": "400 800",
+    "source": "https://fonts.gstatic.com/s/bricolagegrotesque/v10/3y9K6as8bTXq_nANBjzKo3IeZx8z6up5BeSl9D4dj_x9PpZBMlGIInE.woff2"
+  },
+  {
+    "family": "Inter",
+    "filename": "inter-latin.woff2",
+    "bytes": 48368,
+    "internal_families": [
+      "Inter"
+    ],
+    "axes": {
+      "wght": [
+        100.0,
+        900.0
+      ]
+    },
+    "css_weights": "400 600",
+    "source": "https://fonts.gstatic.com/s/inter/v21/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa1ZL7.woff2"
+  },
+  {
+    "family": "JetBrains Mono",
+    "filename": "jetbrains-mono-latin.woff2",
+    "bytes": 31432,
+    "internal_families": [
+      "JetBrains Mono"
+    ],
+    "axes": {
+      "wght": [
+        400.0,
+        800.0
+      ]
+    },
+    "css_weights": "500 700",
+    "source": "https://fonts.gstatic.com/s/jetbrainsmono/v24/tDbv2o-flEEny0FZhsfKu5WU4zr3E_BX0PnT8RD8yKwBNntkaToggR7BYRbKPxDcwg.woff2"
+  }
+]

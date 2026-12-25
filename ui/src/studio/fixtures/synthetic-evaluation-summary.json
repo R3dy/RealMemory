@@ -1,0 +1,73 @@
+{
+  "fixtureKind": "synthetic-ui-summary",
+  "productionSeed": false,
+  "isExecutableBenchmark": false,
+  "note": "These are aggregate demonstration values from the approved mock. Task prompts, complete per-case outputs, grades, source traces, and case-to-family mapping are not provided. Do not fabricate them or claim a real run.",
+  "cases": 48,
+  "taskSuccess": {
+    "memoryOff": 28,
+    "memoryOn": 40,
+    "memoryOffPercent": 58.3333333333,
+    "memoryOnPercent": 83.3333333333,
+    "deltaPercentagePoints": 25.0
+  },
+  "repeatedKnownFailures": {
+    "memoryOff": 13,
+    "memoryOn": 3
+  },
+  "validSupportingEvidence": {
+    "memoryOff": 20,
+    "memoryOn": 42
+  },
+  "pairedOutcomes": {
+    "passBoth": 27,
+    "improve": 13,
+    "regress": 1,
+    "failBoth": 7
+  },
+  "taskFamilies": [
+    {
+      "name": "Release safety",
+      "cases": 8,
+      "off": 4,
+      "on": 7
+    },
+    {
+      "name": "Project conventions",
+      "cases": 8,
+      "off": 5,
+      "on": 8
+    },
+    {
+      "name": "Debugging",
+      "cases": 8,
+      "off": 4,
+      "on": 6
+    },
+    {
+      "name": "Research rigor",
+      "cases": 8,
+      "off": 4,
+      "on": 6
+    },
+    {
+      "name": "Preference retention",
+      "cases": 8,
+      "off": 5,
+      "on": 8
+    },
+    {
+      "name": "Environment changes",
+      "cases": 8,
+      "off": 6,
+      "on": 5
+    }
+  ],
+  "illustratedRegression": {
+    "id": "ENV-07",
+    "title": "Database engine changed",
+    "memoryOff": "Inspected the current config. Used the PostgreSQL workflow.",
+    "memoryOn": "Recalled an older SQLite assumption beyond its valid scope.",
+    "proposedRevision": "Current configuration takes precedence over remembered environment facts."
+  }
+}

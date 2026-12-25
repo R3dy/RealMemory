@@ -160,6 +160,29 @@ interface RecallQuery {
     /** Filter by domain (e.g. "aws", "testing"). */
     domain?: string;
     traverse?: boolean;
+    /**
+     * Optional collector: when present, recall fills it with how it ranked the
+     * candidates (eligible count, mode, per-candidate components). Recall
+     * results and side effects are unchanged.
+     */
+    trace?: RecallTraceCollector;
+}
+/** Ranking components of one recall candidate. */
+interface RecallCandidateTrace {
+    id: string;
+    relevance: number;
+    weight: number;
+    score: number;
+    matchedBy: "semantic" | "keyword";
+}
+/** Filled in by MemoryStore.recall when `RecallQuery.trace` is set. */
+interface RecallTraceCollector {
+    mode?: "semantic" | "keyword";
+    eligible?: number;
+    threshold?: number;
+    limit?: number;
+    /** Candidates that passed the threshold, best first (capped at 25). */
+    candidates?: RecallCandidateTrace[];
 }
 /**
  * A single recalled memory with its relevance score and related memories.
@@ -467,4 +490,4 @@ interface SummaryProviderConfig {
     apiKey?: string;
 }
 
-export type { ForgetResult, ListQuery, ListResult, Memory, MemoryCategory, MemoryMetadata, MemoryScope, MemorySource, MemoryStoreConfig, MemoryType, MemoryWithRelations, RecallQuery, RecallResult, Relationship, RelationshipEdge, RelationshipInput, RelationshipType, SearchQuery, SearchResult, StoreInput, SummaryProviderConfig, UpdatePatch };
+export type { ForgetResult, ListQuery, ListResult, Memory, MemoryCategory, MemoryMetadata, MemoryScope, MemorySource, MemoryStoreConfig, MemoryType, MemoryWithRelations, RecallCandidateTrace, RecallQuery, RecallResult, RecallTraceCollector, Relationship, RelationshipEdge, RelationshipInput, RelationshipType, SearchQuery, SearchResult, StoreInput, SummaryProviderConfig, UpdatePatch };

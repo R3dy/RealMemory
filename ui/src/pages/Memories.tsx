@@ -1,315 +1,255 @@
-import { useCallback, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
-import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import type { GraphFilters, Memory } from '@/lib/data';
-import { MEMORIES, getGraph, getDomains } from '@/lib/data';
-import HoloPanel from '@/components/HoloPanel';
-import NodeDetailDrawer from '@/components/NodeDetailDrawer';
-import FilterCommandBar, {
-  EMPTY_INDEX_FILTERS,
-  type IndexFilters,
-} from '@/components/index-table/FilterCommandBar';
-import MemoryTable, {
-  sortMemories,
-  type SortDir,
-  type SortKey,
-} from '@/components/index-table/MemoryTable';
-import WeightHistogram, { type WeightBucket } from '@/components/index-table/WeightHistogram';
-import { CountUp, DecodeText, useLenis } from '@/components/index-table/hud';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { ArrowLeft, BrainCircuit, Search, X } from 'lucide-react';
+import MemoryDossier from '@/components/memory/MemoryDossier';
+import { Hex, WeightBar } from '@/components/memory/parts';
+import { getMemory, type Memory, type MemoryType } from '@/lib/data';
+import { NO_DOMAIN } from '@/lib/field-layout';
+import { TYPE_COLOR, TYPE_LABEL, TYPE_ORDER, daysUntilArchive, headlineOf, isRecent, relativeTime, strengthOf, type Strength } from '@/lib/memory-model';
+import { useMemories } from '@/lib/use-memories';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/utils';
 
-const PAGE_SIZE = 50;
+type SortKey = 'strongest' | 'newest' | 'used' | 'fading';
+const SORTS: { key: SortKey; label: string }[] = [
+  { key: 'strongest', label: 'Strongest' },
+  { key: 'newest', label: 'Newest' },
+  { key: 'used', label: 'Most used' },
+  { key: 'fading', label: 'Fading soonest' },
+];
 
-function StatChip({
-  label,
-  value,
-  led,
-  decimals = 0,
-  delay = 0,
-}: {
-  label: string;
-  value: number;
-  led: string;
-  decimals?: number;
-  delay?: number;
-}) {
+/**
+ * LIBRARY: a reading view. The list on the left, one memory read in full on
+ * the right, like a mail client. On phones the two become separate screens.
+ */
+export default function Memories() {
+  const { memories } = useMemories();
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const isMobile = useIsMobile();
+  const [q, setQ] = useState('');
+  const [strength, setStrength] = useState<'all' | Strength>('all');
+  const [types, setTypes] = useState<Set<MemoryType>>(new Set());
+  const [domain, setDomain] = useState<string>('all');
+  const [sort, setSort] = useState<SortKey>('strongest');
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const domains = useMemo(() => {
+    const c = new Map<string, number>();
+    for (const m of memories) c.set(m.domain || NO_DOMAIN, (c.get(m.domain || NO_DOMAIN) ?? 0) + 1);
+    return [...c.entries()].sort((a, b) => b[1] - a[1]);
+  }, [memories]);
+
+  const list = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    const out = memories.filter((m) => {
+      if (strength !== 'all' && strengthOf(m) !== strength) return false;
+      if (types.size && !types.has(m.type)) return false;
+      if (domain !== 'all' && (m.domain || NO_DOMAIN) !== domain) return false;
+      if (needle && !`${m.content} ${m.tags.join(' ')} ${m.domain ?? ''} ${m.id}`.toLowerCase().includes(needle)) return false;
+      return true;
+    });
+    const fade = (m: Memory) => daysUntilArchive(m) ?? Infinity;
+    out.sort((a, b) =>
+      sort === 'newest'
+        ? b.createdAt.localeCompare(a.createdAt)
+        : sort === 'used'
+          ? b.accessCount - a.accessCount
+          : sort === 'fading'
+            ? fade(a) - fade(b)
+            : b.weight - a.weight,
+    );
+    return out;
+  }, [memories, q, strength, types, domain, sort]);
+
+  const counts = useMemo(() => {
+    const c: Record<string, number> = { all: memories.length, strong: 0, stable: 0, fading: 0, archived: 0 };
+    for (const m of memories) c[strengthOf(m)]++;
+    return c;
+  }, [memories]);
+
+  // desktop: always show something on the right
+  useEffect(() => {
+    if (!id && window.matchMedia('(min-width: 768px)').matches && list.length) navigate(`/memories/${list[0].id}`, { replace: true });
+  }, [id, list, navigate]);
+
+  const selected = id ? getMemory(id) : undefined;
+  const filtersOn = q || strength !== 'all' || types.size || domain !== 'all';
+
+  const reset = () => {
+    setQ('');
+    setStrength('all');
+    setTypes(new Set());
+    setDomain('all');
+  };
+
+  // phone: detail is its own screen
+  if (isMobile && selected) {
+    return (
+      <div className="safe-bottom min-h-[calc(100dvh-var(--topbar))] bg-bg">
+        <div className="sticky top-[var(--topbar)] z-20 flex items-center gap-2 border-b border-line bg-[rgba(9,11,14,0.92)] px-3 py-2.5 backdrop-blur">
+          <button type="button" onClick={() => navigate('/memories')} className="rm-btn rm-btn-quiet h-9 px-2">
+            <ArrowLeft size={16} /> Library
+          </button>
+          <Link to={`/atlas?m=${selected.id}`} className="rm-btn rm-btn-quiet ml-auto h-9 px-2 text-[13px]">
+            <BrainCircuit size={14} /> In the cortex
+          </Link>
+        </div>
+        <div className="px-4 py-6">
+          <MemoryDossier memory={selected} onOpenMemory={(mid) => navigate(`/memories/${mid}`)} />
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <motion.span
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4, delay, ease: [0.22, 1, 0.36, 1] }}
-      className="holo-panel-ghost flex items-center gap-2 rounded-full border border-panel-border px-3 py-1.5 backdrop-blur-[14px]"
-    >
-      <span
-        className="animate-led h-1.5 w-1.5 rounded-full"
-        style={{ backgroundColor: led, boxShadow: `0 0 6px ${led}` }}
-      />
-      <span className="micro-label">{label}</span>
-      <CountUp value={value} decimals={decimals} className="font-mono text-[13px] font-bold text-hi text-glow" />
-    </motion.span>
+    <div className="grid h-[calc(100dvh-var(--topbar))] grid-cols-1 bg-bg md:grid-cols-[minmax(360px,440px)_1fr]">
+      {/* list */}
+      <section className="flex min-h-0 flex-col border-line md:border-r">
+        <div className="shrink-0 px-5 pb-4 pt-6">
+          <p className="rm-eyebrow">Library</p>
+          <h1 className="rm-display mt-3 text-[34px]">
+            Everything it remembers<span className="dot">.</span>
+          </h1>
+          <label className="relative mt-5 flex items-center">
+            <Search size={15} className="pointer-events-none absolute left-3 text-faint" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search text, tags, IDs" className="rm-input pl-9" aria-label="Search memories" />
+            {q && (
+              <button type="button" onClick={() => setQ('')} className="absolute right-2 text-faint hover:text-hi" aria-label="Clear search">
+                <X size={15} />
+              </button>
+            )}
+          </label>
+
+          <div className="rm-seg mt-3 flex w-full" role="group" aria-label="Strength">
+            {(['all', 'strong', 'stable', 'fading', 'archived'] as const).map((s) => (
+              <button key={s} type="button" aria-pressed={strength === s} onClick={() => setStrength(s)} className="flex-1 px-1 capitalize">
+                {s} <span className="rm-mono hidden text-[10.5px] text-faint sm:inline">{counts[s]}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+            {TYPE_ORDER.map((t) => {
+              const on = types.has(t);
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() =>
+                    setTypes((prev) => {
+                      const n = new Set(prev);
+                      if (n.has(t)) n.delete(t);
+                      else n.add(t);
+                      return n;
+                    })
+                  }
+                  className={cn('rm-chip h-[30px] shrink-0 font-sans text-[12px] tracking-normal transition-colors', on ? 'border-[#4a525d] bg-[#1c2129] text-hi' : 'text-dim hover:text-hi')}
+                >
+                  <i style={{ background: TYPE_COLOR[t], borderRadius: 2, transform: 'rotate(45deg)' }} />
+                  {TYPE_LABEL[t]}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-3 flex items-center gap-2">
+            <select value={domain} onChange={(e) => setDomain(e.target.value)} className="rm-input h-[34px] w-auto flex-1 cursor-pointer text-[13px]" aria-label="Domain">
+              <option value="all">All domains</option>
+              {domains.map(([d, n]) => (
+                <option key={d} value={d}>
+                  {d} ({n})
+                </option>
+              ))}
+            </select>
+            <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} className="rm-input h-[34px] w-auto flex-1 cursor-pointer text-[13px]" aria-label="Sort">
+              {SORTS.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="mt-4 flex items-center justify-between">
+            <span className="rm-label">{list.length} shown</span>
+            {filtersOn ? (
+              <button type="button" onClick={reset} className="rm-mono text-[10.5px] uppercase tracking-[0.14em] text-red-soft hover:text-hi">
+                Clear filters
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        <div ref={listRef} className="safe-bottom min-h-0 flex-1 overflow-y-auto border-t border-line md:pb-0">
+          {list.length === 0 ? (
+            <div className="px-6 py-16 text-center">
+              <Hex size={28} fill="#252a34" className="mx-auto" />
+              <p className="mt-4 text-[15px] text-hi">Nothing matches</p>
+              <button type="button" onClick={reset} className="rm-btn mt-4">
+                Clear filters
+              </button>
+            </div>
+          ) : (
+            <ul>
+              {list.map((m) => (
+                <Row key={m.id} m={m} active={m.id === id} onClick={() => navigate(`/memories/${m.id}`)} sort={sort} />
+              ))}
+            </ul>
+          )}
+        </div>
+      </section>
+
+      {/* reading pane */}
+      <section className="hidden min-h-0 overflow-y-auto md:block">
+        {selected ? (
+          <div className="mx-auto max-w-[780px] px-8 pb-20 pt-10 xl:px-12">
+            <div className="mb-8 flex items-center gap-2">
+              <p className="rm-label">Memory {list.findIndex((m) => m.id === selected.id) + 1 || '–'} of {list.length}</p>
+              <Link to={`/atlas?m=${selected.id}`} className="rm-btn ml-auto h-9 text-[12.5px]">
+                <BrainCircuit size={14} /> Show in the cortex
+              </Link>
+            </div>
+            <MemoryDossier memory={selected} onOpenMemory={(mid) => navigate(`/memories/${mid}`)} />
+          </div>
+        ) : (
+          <div className="grid h-full place-items-center text-[14px] text-dim">Pick a memory to read it.</div>
+        )}
+      </section>
+    </div>
   );
 }
 
-export default function Memories() {
-  useLenis();
-  const navigate = useNavigate();
-  const [filters, setFilters] = useState<IndexFilters>(EMPTY_INDEX_FILTERS);
-  const [sortKey, setSortKey] = useState<SortKey>('weight');
-  const [sortDir, setSortDir] = useState<SortDir>('desc');
-  const [page, setPage] = useState(0);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [highlightBucket, setHighlightBucket] = useState<WeightBucket | null>(null);
-
-  const domains = useMemo(() => getDomains(), []);
-  const headerStats = useMemo(() => {
-    const active = MEMORIES.filter((m) => m.status === 'active').length;
-    const archived = MEMORIES.length - active;
-    const avgConf = MEMORIES.reduce((s, m) => s + m.confidence, 0) / MEMORIES.length;
-    return { active, archived, avgConf };
-  }, []);
-
-  // ---- filter → sort → paginate -------------------------------------------
-  const filtered = useMemo(() => {
-    const gf: GraphFilters = {
-      q: filters.q || undefined,
-      type: filters.types.size ? [...filters.types] : undefined,
-      category: filters.categories.size ? [...filters.categories] : undefined,
-      scope: filters.scope,
-      domain: filters.domain ?? undefined,
-      minWeight: filters.minWeight > 0 ? filters.minWeight : undefined,
-      createdAfter: filters.createdAfter || undefined,
-      createdBefore: filters.createdBefore ? `${filters.createdBefore}T23:59:59` : undefined,
-    };
-    return getGraph(gf).nodes;
-  }, [filters]);
-
-  const sorted = useMemo(() => sortMemories(filtered, sortKey, sortDir), [filtered, sortKey, sortDir]);
-
-  const pageCount = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
-  const safePage = Math.min(page, pageCount - 1);
-  const pageRows = useMemo(
-    () => sorted.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE),
-    [sorted, safePage],
-  );
-
-  const applyFilters = useCallback((f: IndexFilters) => {
-    setFilters(f);
-    setPage(0);
-  }, []);
-
-  const onSort = useCallback((key: SortKey) => {
-    setSortKey((prevKey) => {
-      if (prevKey === key) {
-        setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-        return prevKey;
-      }
-      setSortDir(key === 'weight' || key === 'createdAt' || key === 'updatedAt' ? 'desc' : 'asc');
-      return key;
-    });
-    setPage(0);
-  }, []);
-
-  // ---- drawer + prev/next ---------------------------------------------------
-  const selectedIndex = useMemo(
-    () => (selectedId ? sorted.findIndex((m) => m.id === selectedId) : -1),
-    [selectedId, sorted],
-  );
-  const step = useCallback(
-    (delta: number) => {
-      if (sorted.length === 0) return;
-      const next =
-        selectedIndex === -1
-          ? delta > 0
-            ? 0
-            : sorted.length - 1
-          : (selectedIndex + delta + sorted.length) % sorted.length;
-      setSelectedId(sorted[next].id);
-    },
-    [selectedIndex, sorted],
-  );
-
-  const focusInGraph = useCallback(
-    (m: Memory) => {
-      navigate(`/?focus=${encodeURIComponent(m.id)}`);
-    },
-    [navigate],
-  );
-
-  const resetFilters = useCallback(
-    () => applyFilters({ ...EMPTY_INDEX_FILTERS, types: new Set(), categories: new Set() }),
-    [applyFilters],
-  );
-
-  const pickBucket = useCallback(
-    (min: number) => {
-      applyFilters({
-        ...filters,
-        minWeight: filters.minWeight > 0 && Math.abs(filters.minWeight - min) < 1e-9 ? 0 : min,
-      });
-    },
-    [filters, applyFilters],
-  );
-
-  const sortLabel = `${sortKey === 'createdAt' ? 'CREATED' : sortKey === 'updatedAt' ? 'UPDATED' : sortKey.toUpperCase()} ${sortDir === 'asc' ? '↑' : '↓'}`;
-
+function Row({ m, active, onClick, sort }: { m: Memory; active: boolean; onClick: () => void; sort: SortKey }) {
+  const s = strengthOf(m);
+  const recent = s !== 'archived' && isRecent(m);
+  const fade = daysUntilArchive(m);
+  const right =
+    sort === 'used' ? `${m.accessCount}×` : sort === 'newest' ? relativeTime(m.createdAt) : sort === 'fading' ? (fade === null ? 'archived' : `${Math.round(fade)}d`) : m.weight.toFixed(2);
   return (
-    <div className="relative min-h-full pb-10">
-      {/* dim layer while drawer is open */}
-      <AnimatePresence>
-        {selectedId && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            onClick={() => setSelectedId(null)}
-            className="fixed inset-0 top-[60px] z-30 bg-[rgba(2,6,14,0.2)]"
-          />
+    <li>
+      <button
+        type="button"
+        onClick={onClick}
+        className={cn(
+          'relative flex w-full gap-3 border-b border-[#171b21] px-5 py-3.5 text-left transition-colors',
+          active ? 'bg-[#141920]' : 'hover:bg-[#0f1216]',
+          s === 'archived' && 'opacity-55',
         )}
-      </AnimatePresence>
-
-      {/* ---- SECTION 1+2 · sticky header + filter command bar ---- */}
-      <div className="sticky top-[60px] z-30 border-b border-panel-border bg-[rgba(2,6,14,0.72)] backdrop-blur-[14px]">
-        <div className="px-6 pt-4">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h1 className="font-display text-[26px] font-bold leading-none tracking-[0.14em] text-hi text-glow">
-                <DecodeText text="MEMORY INDEX" />
-              </h1>
-              <motion.p
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.4, delay: 0.15, ease: [0.22, 1, 0.36, 1] }}
-                className="micro-label mt-2"
-              >
-                <CountUp value={sorted.length} className="text-arc" /> ENGRAMS · SORTED BY {sortLabel}
-              </motion.p>
-            </div>
-            <div className="flex items-center gap-2">
-              <StatChip label="Active" value={headerStats.active} led="#22ff88" delay={0.2} />
-              <StatChip label="Archived" value={headerStats.archived} led="#8a97ab" delay={0.26} />
-              <StatChip label="Avg Confidence" value={headerStats.avgConf} led="#00d4ff" decimals={2} delay={0.32} />
-            </div>
-          </div>
-          <motion.div
-            initial={{ scaleX: 0 }}
-            animate={{ scaleX: 1 }}
-            transition={{ duration: 0.6, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
-            className="holo-divider mt-3 origin-left"
-          />
-        </div>
-        <motion.div
-          initial={{ y: -16, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          transition={{ duration: 0.4, delay: 0.25, ease: [0.22, 1, 0.36, 1] }}
-          className="px-6 py-3"
-        >
-          <FilterCommandBar filters={filters} onChange={applyFilters} domains={domains} />
-        </motion.div>
-      </div>
-
-      {/* ---- SECTION 3+4 · data table + weight distribution ---- */}
-      <div className={cn('px-6 pt-4 transition-opacity duration-200', selectedId && 'opacity-80')}>
-        <motion.div
-          initial={{ clipPath: 'inset(0 0 100% 0)', opacity: 0 }}
-          animate={{ clipPath: 'inset(0 0 0% 0)', opacity: 1 }}
-          transition={{ duration: 0.45, delay: 0.35, ease: [0.22, 1, 0.36, 1] }}
-        >
-          <HoloPanel title="ENGRAM MATRIX" corners>
-            <div className="max-h-[870px] overflow-y-auto">
-              <MemoryTable
-                rows={pageRows}
-                sortKey={sortKey}
-                sortDir={sortDir}
-                onSort={onSort}
-                highlightBucket={highlightBucket}
-                onOpen={(m) => setSelectedId(m.id)}
-                onFocusInGraph={focusInGraph}
-                onReset={resetFilters}
-              />
-            </div>
-
-            <WeightHistogram
-              rows={filtered}
-              minWeight={filters.minWeight}
-              onHoverBucket={setHighlightBucket}
-              onPick={pickBucket}
-            />
-
-            {/* pagination */}
-            <div className="flex items-center justify-between border-t border-panel-border px-4 py-2">
-              <span className="font-mono text-[11px] text-dim">
-                SHOWING{' '}
-                <span className="text-hi">
-                  {sorted.length === 0 ? 0 : safePage * PAGE_SIZE + 1}–
-                  {Math.min(sorted.length, safePage * PAGE_SIZE + PAGE_SIZE)}
-                </span>{' '}
-                OF <span className="text-arc">{sorted.length}</span> ENGRAMS
-              </span>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  aria-label="Previous page"
-                  disabled={safePage === 0}
-                  onClick={() => setPage(safePage - 1)}
-                  className="text-dim transition-colors hover:text-arc disabled:opacity-30 disabled:hover:text-dim"
-                >
-                  <ChevronLeft size={15} />
-                </button>
-                <span className="font-mono text-[12px] font-bold text-hi">
-                  {safePage + 1} / {pageCount}
-                </span>
-                <button
-                  type="button"
-                  aria-label="Next page"
-                  disabled={safePage >= pageCount - 1}
-                  onClick={() => setPage(safePage + 1)}
-                  className="text-dim transition-colors hover:text-arc disabled:opacity-30 disabled:hover:text-dim"
-                >
-                  <ChevronRight size={15} />
-                </button>
-              </div>
-              <span className="hidden font-mono text-[10px] text-dim md:inline">
-                CLICK row → detail · ⌘CLICK → focus in graph
-              </span>
-            </div>
-          </HoloPanel>
-        </motion.div>
-      </div>
-
-      {/* ---- SECTION 5 · detail drawer (shared component + prev/next) ---- */}
-      <div className="fixed bottom-0 right-0 top-[60px] z-40 flex">
-        <NodeDetailDrawer
-          memoryId={selectedId}
-          onClose={() => setSelectedId(null)}
-          onNavigate={setSelectedId}
-          className="h-full"
-        />
-      </div>
-      {selectedId && (
-        <div className="fixed right-[46px] top-[71px] z-50 flex items-center gap-1">
-          <button
-            type="button"
-            aria-label="Previous engram"
-            onClick={() => step(-1)}
-            className="rounded border border-panel-border bg-[rgba(2,6,14,0.6)] p-1 text-dim transition-colors hover:border-panel-hot hover:text-arc"
-          >
-            <ChevronLeft size={13} />
-          </button>
-          <span className="min-w-[44px] text-center font-mono text-[10px] text-dim">
-            {selectedIndex >= 0 ? selectedIndex + 1 : '–'} / {sorted.length}
+      >
+        {active && <span className="absolute inset-y-0 left-0 w-[2px] bg-red" />}
+        <i className="mt-[7px] h-2 w-2 shrink-0 rotate-45 rounded-[2px]" style={{ background: TYPE_COLOR[m.type] }} />
+        <span className="min-w-0 flex-1">
+          <span className={cn('line-clamp-2 text-[14px] leading-[1.45]', active ? 'text-hi' : 'text-steel')}>{headlineOf(m)}</span>
+          <span className="mt-2 flex items-center gap-2.5">
+            <span className="rm-mono truncate text-[10.5px] uppercase tracking-[0.1em] text-faint">{m.domain ?? NO_DOMAIN}</span>
+            {recent && <span className="rm-mono shrink-0 text-[10.5px] uppercase tracking-[0.1em] text-red-soft">in use</span>}
+            <WeightBar weight={m.weight} archived={s === 'archived'} className="ml-auto w-14 shrink-0" />
+            <span className={cn('rm-mono w-[52px] shrink-0 text-right text-[11px]', sort === 'fading' && fade !== null && fade < 20 ? 'text-red-soft' : 'text-dim')}>{right}</span>
           </span>
-          <button
-            type="button"
-            aria-label="Next engram"
-            onClick={() => step(1)}
-            className="rounded border border-panel-border bg-[rgba(2,6,14,0.6)] p-1 text-dim transition-colors hover:border-panel-hot hover:text-arc"
-          >
-            <ChevronRight size={13} />
-          </button>
-        </div>
-      )}
-    </div>
+        </span>
+      </button>
+    </li>
   );
 }

@@ -2,7 +2,7 @@ import {
   VERSION,
   createMcpTools,
   startMcpServer
-} from "./chunk-Z3UJCH3B.js";
+} from "./chunk-EG5VTMQB.js";
 import {
   classifyIntent,
   deriveProjectId,
@@ -23,7 +23,7 @@ import {
   loadConfig,
   scrubSecrets,
   validateConfig
-} from "./chunk-ASX5J2YN.js";
+} from "./chunk-OFJ4UXJU.js";
 import {
   computeFrequencyFactor,
   computeRecencyFactor,

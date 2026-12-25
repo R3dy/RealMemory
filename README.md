@@ -1,18 +1,22 @@
 <div align="center">
 
-# 🧠 realmemory
+<img src="./ui/public/brand/realhax-app-icon.svg" alt="RealHax" width="72" height="72"/>
+
+# RealMemory
+
+<sub><code>AN OPEN-SOURCE TOOL BY REALHAX</code> · <code>TRY AND STOP ME</code></sub>
 
 **Persistent memory for AI agents.** A weighted, indexed, relationship-graphed
 database that stores what your agent learns across sessions and recalls it
 automatically when relevant — local-first, no cloud, installable from git or npm.
 
-[![version](https://img.shields.io/badge/version-0.15.0-7c5cff?style=flat-square&logo=semver&logoColor=white)](https://github.com/R3dy/RealMemory/releases)
+[![version](https://img.shields.io/badge/version-0.15.0-FA2F4C?style=flat-square&logo=semver&logoColor=white)](https://github.com/R3dy/RealMemory/releases)
 [![license](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](./LICENSE)
 [![tests](https://img.shields.io/badge/tests-722%20passing-22c55e?style=flat-square&logo=vitest&logoColor=white)](./tests)
 [![node](https://img.shields.io/badge/node-%3E%3D18-0f172a?style=flat-square&logo=node.js&logoColor=5fa04e)](https://nodejs.org)
 [![type](https://img.shields.io/badge/type-TypeScript-3178c6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![deps](https://img.shields.io/badge/runtime%20deps-3-0f172a?style=flat-square)](#how-it-works)
-[![local-first](https://img.shields.io/badge/local-first-7c5cff?style=flat-square&logo=sqlite&logoColor=white)](#how-it-works)
+[![local-first](https://img.shields.io/badge/local-first-FA2F4C?style=flat-square&logo=sqlite&logoColor=white)](#how-it-works)
 [![MCP](https://img.shields.io/badge/MCP-compatible-0f172a?style=flat-square)](#mcp-tools)
 
 </div>
@@ -21,17 +25,35 @@ automatically when relevant — local-first, no cloud, installable from git or n
 
 <div align="center">
 
-### The 3D Brain Graph — memories rendered as color-coded neurons clustered by domain
+### Brain Studio: what your agent remembers, how it recalls, and whether it learns
 
-<img src="./docs/screenshots/hero-brain.png" alt="3D Brain Graph — memories as neurons clustered by domain, color-coded" width="100%"/>
+<img src="./docs/screenshots/brain-studio.jpg" alt="RealMemory Brain Studio: a brain anatomy view with episodic, semantic, procedural and working memory regions, stats, an inspector and an experience timeline" width="100%"/>
 
 </div>
 
 <div align="center">
 <sub>
-A live graph browser auto-starts as a localhost-only side channel inside the
-MCP server process — no separate flag, no network exposure. Each memory is a
-neuron positioned by physics simulation; each typed relationship is a synapse.
+A localhost-only studio auto-starts inside the MCP server process, with no
+separate flag and no network exposure. Every number on it comes from your
+store; the screenshots use a seeded example store.
+</sub>
+</div>
+
+---
+
+<div align="center">
+
+### The memory cortex: every memory is a neuron, every link a synapse, and recalls fire in real time
+
+<img src="./docs/screenshots/cortex.png" alt="RealMemory cortex view: memories as glowing neurons in a 3D brain, grouped into domain lobes and wired by their links; red neurons are in use" width="100%"/>
+
+</div>
+
+<div align="center">
+<sub>
+A localhost-only browser auto-starts inside the MCP server process, with no
+separate flag and no network exposure. Taller columns are stronger memories, red
+tops were used in the last few hours, and unused memories sink and archive.
 </sub>
 </div>
 
@@ -59,7 +81,7 @@ agent uses it.
 | 🪝 | **Automatic recall** | Event hooks inject relevant memories on `session.created` and `chat.message` — no agent action required. |
 | 📸 | **Automatic capture** | Tool results (config reads, failed commands) are stored as memories automatically. |
 | 🧠 | **Synthetic brain** | A reflex layer (block/rewrite/warn), prediction-error tracking, a working-memory window, and offline consolidation turn memories into cognition. |
-| 🖥️ | **3D brain UI** | A localhost-only browser auto-starts: memories as color-coded neurons clustered by domain into anatomical brain regions. |
+| 🖥️ | **Memory cortex UI** | A localhost-only browser auto-starts: a 3D neural map of every memory that fires as your agent recalls, a flat map view, a reading library, a live recall view and a health report. |
 | 🔌 | **MCP server** | The same memory is reachable from any MCP-compatible client — 12 tools over stdio. |
 | 🔒 | **Local-first** | Embedded SQLite + a local ONNX embedding model. No cloud backend, no network calls at runtime. Three runtime dependencies, period. |
 
@@ -76,7 +98,7 @@ Add realmemory to your `opencode.json`:
 After editing `opencode.json`, restart OpenCode. The plugin initializes a SQLite
 database at `~/.opencode/realmemory/data.db` (configurable — see
 [Configuration](#configuration)) and begins capturing and recalling immediately.
-The 3D brain browser auto-starts at `http://127.0.0.1:9333`.
+The memory browser auto-starts at `http://127.0.0.1:9333`.
 
 ### OpenCode skill
 
@@ -107,26 +129,60 @@ To store or recall memories explicitly from any MCP client, point an MCP config 
 
 ## The UI
 
-The graph browser is **opt-in-via-default, localhost-only, and read-only** — it
-binds to `127.0.0.1` (never the network) and cannot mutate the store. It
-auto-starts as a side channel inside the MCP server process (defeatable via
-`autoStartBrowser: false` config or the `--no-browser` CLI flag).
+RealMemory's UI is an open-source tool by RealHax, in the RealHax brand. Fonts
+and art are bundled, so the page makes no network calls. It binds to
+`127.0.0.1` and auto-starts inside the MCP server process (turn it off with
+`autoStartBrowser: false` or `--no-browser`). Press <kbd>⌘K</kbd> anywhere to
+jump to a memory.
 
-<div align="center">
-
-| Page | Screenshot |
+| Screen | Screenshot |
 |---|---|
-| **Neural Graph** — 3D force-directed graph of every memory and its typed relationships. Color by domain (default) or type. | <img src="./docs/screenshots/hero-brain.png" alt="Neural Graph" width="100%"/> |
-| **Memory Index** — searchable, filterable table of every memory with weight, scope, type, and tags. | <img src="./docs/screenshots/memories.png" alt="Memory Index" width="100%"/> |
-| **Domain Atlas** — memories grouped by domain, with per-domain stats and chord-map visualization. | <img src="./docs/screenshots/domains.png" alt="Domain Atlas" width="100%"/> |
-| **Synthetic Brain** — live telemetry of the six cognitive subsystems: brain-loop, reflex, predict, working-memory, consolidate, scrub. | <img src="./docs/screenshots/brain-page.png" alt="Synthetic Brain" width="100%"/> |
-| **Brain Health** — recall hit rate, correction retention, duplicate rate, memory bloat ratio, preference compliance. | <img src="./docs/screenshots/vitals.png" alt="Brain Health" width="100%"/> |
+| **Brain Studio** (`/`): the store as four memory systems (episodic, semantic, procedural, working) with live counts. Pick a system to step through its memories, open any one to manage it, switch to the connectome for the real link graph, and replay the experience timeline (built from recorded creation dates, not interpolated). **Trace a recall** runs the agent's own recall and shows every candidate with relevance × weight = score, what passed the threshold, and the links it followed. | <img src="./docs/screenshots/brain-studio.jpg" alt="Brain Studio" width="100%"/> |
+| **Knowledge Forge** (`/forge`): consolidates related experiences into a candidate rule with its sources, evidence notes, counterexamples (`contradicts`), exceptions (`exception_to`) and open issues. Candidates are reviewed, edited, promoted into recall, rejected or retired. Re-running reconciles with what exists (a changed source set becomes a new version of the same rule), so nothing is duplicated. Uses your configured summary model if there is one, otherwise a deterministic synthesis from the sources' own words, and says which. | <img src="./docs/screenshots/knowledge-forge.jpg" alt="Knowledge Forge" width="100%"/> |
+| **Learning Lab** (`/lab`): a paired evaluation. Each held-out task runs twice against a frozen snapshot of the store, memory off and memory on; the lab reports task success, repeated known failures, decisions backed by valid evidence, results by task family, and every regression. Shows "No evaluation yet" until you run one. | <img src="./docs/screenshots/learning-lab.jpg" alt="Learning Lab" width="100%"/> |
+| **Memory dialog**: reinforce, deweight, link, archive (restorable) and purge. Every change needs a reason and lands in an audit log. Purge shows its exact reach first (links, knowledge that cites it, recall traces that quote it) and what it cannot reach (backups, freed SQLite pages), then asks you to type the id. | <img src="./docs/screenshots/purge-reach.jpg" alt="Purge reach" width="100%"/> |
+| **Records**: the earlier views stay as secondary screens: Memory index (`/memories`), Domain atlas (`/atlas`, the 3D cortex and hex map), Telemetry (`/live`) and Vitals (`/health`). | <img src="./docs/screenshots/domain-atlas.jpg" alt="Domain atlas" width="100%"/> |
 
-</div>
+Open `http://127.0.0.1:9333` to see your own memory. Without a server the UI
+runs on synthetic demo data, marked **DEMO WORKSPACE**; demo numbers never
+appear on a live store. Old links (`/brain`, `/vitals`, `/domains`) redirect.
 
-Open `http://127.0.0.1:9333` in your browser to see your own memory graph.
-Routes: `/` (neural graph), `/memories` (index), `/domains` (atlas),
-`/brain` (synthetic brain), `/vitals` (health metrics).
+### Changing the store from the UI
+
+Reads (`GET /api/...`) never change anything. Changes go through
+`POST /api/command/<name>` only, and the server refuses a command unless the
+`Host` is loopback, the `Origin` is exactly the studio's own origin, the body is
+JSON, and it carries the per-process token that only the studio page receives.
+There are no CORS headers on commands, and a request with a foreign `Host` gets
+no page at all (DNS-rebinding guard). Every change is recorded in
+`memory_events`.
+
+### Running an evaluation
+
+Put a task set in `~/.config/realmemory/evals/<name>.json` (the lab only reads
+from that folder):
+
+```json
+{
+  "name": "my-heldout",
+  "version": "1",
+  "cases": [
+    {
+      "id": "REL-01",
+      "family": "Release safety",
+      "title": "Migration order",
+      "prompt": "We ship a schema change today. Do we deploy the API or run migrations first?",
+      "rubric": { "mustInclude": ["migrations before deploying"], "knownFailure": "deploy(ed)? (the )?code first" }
+    }
+  ]
+}
+```
+
+Choose **Run evaluation** in the lab. The provider is either the deterministic
+test provider (no credentials; it answers only from the memory context it is
+given, so it measures retrieval, not model quality) or your configured summary
+provider. The store is copied with `VACUUM INTO` and hashed before the first
+case, so the run cannot change your memory and is reproducible.
 
 ## How it works
 
@@ -342,7 +398,7 @@ Open a PR against `main`. Keep TSDoc on every exported symbol — the build chec
                     │        │                 │   + vector index)  │  │
                     │        ▼                 └─────────┬──────────┘  │
                     │  ┌─────────────┐                   │             │
-                    │  │ Brain UI    │◀──────────────────┘             │
+                    │  │ Memory UI   │◀──────────────────┘             │
                     │  │ (localhost  │   read-only HTTP /api           │
                     │  │  :9333)     │                                 │
                     │  └─────────────┘                                 │
@@ -362,6 +418,10 @@ and a two-pathway cognition model (deliberative hooks on
 `tool.execute.before`). Full design docs in [`docs/architecture/`](./docs/architecture/).
 
 ## Changelog
+
+### Unreleased
+
+- **Brain Studio.** New UI home with Knowledge Forge and Learning Lab, in the RealHax brand. Recall traces, audited lifecycle changes (reinforce, deweight, archive and restore, purge with its reach shown first), knowledge consolidation with versions and provenance, and paired memory-off/on evaluation on a frozen snapshot. Changes go through a guarded local command path. Schema v6 adds `memory_events`, `recall_traces`, `consolidation_runs`, `knowledge`, `eval_runs` and `eval_cases`; it migrates automatically on start. (#66)
 
 ### v0.19.0
 

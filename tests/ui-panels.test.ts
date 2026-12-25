@@ -11,21 +11,22 @@ function readFile(rel: string): string {
 /**
  * Synthetic-self Phase 8 — honesty assertions (§5.5).
  *
- * The data-driving Math.random must be DELETED from the 6 /brain panels +
- * the Home.tsx event ticker. Visual-effect Math.random (BrainCanvas particle
- * bursts, anim.tsx boot scramble, Home.tsx boot scramble) is RETAINED — those
- * are visual noise, not data. The "Live Telemetry (Simulated)" string must be
- * ABSENT from Brain.tsx.
+ * Nothing on screen may be driven by Math.random: the Live page and the
+ * Field's live pings come from the real brain stream, and the demo replay is
+ * a fixed script, not a simulation. The "Live Telemetry (Simulated)" string
+ * must be ABSENT from the Live page (pages/Brain.tsx).
  */
 describe("ui panels — Phase 8 honesty (no data-driving Math.random)", () => {
   const DATA_DRIVING_FILES = [
-    "components/brain/BrainLoopPipeline.tsx",
-    "components/brain/PredictPanel.tsx",
-    "components/brain/ReflexCore.tsx",
-    "components/brain/WorkingMemoryWindow.tsx",
-    "components/brain/ArousalGauge.tsx",
-    "components/brain/ConsolidationPanel.tsx",
+    "pages/Brain.tsx",
     "pages/Home.tsx",
+    "pages/Health.tsx",
+    "lib/live-events.ts",
+    "components/field/BasaltField.tsx",
+    "components/cortex/cortex-scene.ts",
+    "components/cortex/CortexView.tsx",
+    "components/cortex/LiveCortex.tsx",
+    "lib/cortex-layout.ts",
   ];
 
   for (const file of DATA_DRIVING_FILES) {
@@ -43,10 +44,7 @@ describe("ui panels — Phase 8 honesty (no data-driving Math.random)", () => {
             line.includes("no Math.random") ||
             line.includes("not Math.random") ||
             line.includes("Visual breathing effect");
-          // Home.tsx boot scramble is a visual effect (line ~133).
-          const isBootScramble =
-            file === "pages/Home.tsx" && line.includes("SCRAMBLE[");
-          expect(isComment || isBootScramble).toBe(true);
+          expect(isComment).toBe(true);
         }
       }
     });
@@ -75,17 +73,9 @@ describe("ui panels — Phase 8 honesty (no data-driving Math.random)", () => {
     const content = readFile("pages/Brain.tsx");
     expect(content).toContain("useBrainStream");
   });
-});
 
-describe("visual-effect Math.random RETAINED (not data)", () => {
-  it("BrainCanvas.tsx retains Math.random for particle bursts (visual)", () => {
-    const content = readFile("components/brain/BrainCanvas.tsx");
-    // Particle burst timing uses Math.random — this is visual noise, not data.
-    expect(content).toContain("Math.random");
-  });
-
-  it("anim.tsx retains Math.random for boot scramble (visual)", () => {
-    const content = readFile("components/brain/anim.tsx");
-    expect(content).toContain("Math.random");
+  it("the demo replay is labelled as a demo on screen", () => {
+    expect(readFile("pages/Brain.tsx")).toContain("DEMO REPLAY");
+    expect(readFile("lib/live-events.ts")).toContain("getDataSourceInfo().mode === 'demo'");
   });
 });

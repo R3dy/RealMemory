@@ -1,1225 +1,577 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
-import { AnimatePresence, motion } from 'framer-motion';
-import gsap from 'gsap';
-import {
-  ChevronDown,
-  ChevronsLeft,
-  ChevronsRight,
-  ListFilter,
-  RotateCcw,
-  Search,
-  X,
-} from 'lucide-react';
-import type { GraphFilters, Memory, MemoryType } from '@/lib/data';
-import { MEMORIES, EDGES, getGraph, getStats, getDomains, getMemory } from '@/lib/data';
-import { TYPE_COLORS, EDGE_COLORS, weightColor, weightLabel, SCOPE_COLORS } from '@/lib/colors';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
+import { ArrowUpRight, Maximize2, Minus, Plus, Search, X } from 'lucide-react';
+import BasaltField, { type FieldLens } from '@/components/field/BasaltField';
+import type { CortexHandle } from '@/components/cortex/CortexView';
+import { webglAvailable } from '@/components/cortex/webgl';
+import FieldTimeline from '@/components/field/FieldTimeline';
+import MemoryDossier from '@/components/memory/MemoryDossier';
+import { Hex, TypeTag } from '@/components/memory/parts';
+import { getDataSourceInfo, getMemory, type Memory } from '@/lib/data';
+import { NO_DOMAIN, layoutField } from '@/lib/field-layout';
+import { describeEvent, useLiveFeed, useLivePings } from '@/lib/live-events';
+import { TYPE_COLOR, TYPE_LABEL, TYPE_ORDER, daysUntilArchive, headlineOf, isRecent, relativeTime, strengthOf } from '@/lib/memory-model';
 import { uiStore, useUiStore } from '@/lib/ui-store';
-import { computeDomainRegionMap } from '@/lib/domain-regions';
-import { BRAIN_REGIONS } from '@/lib/domain-regions';
-import HoloPanel from '@/components/HoloPanel';
-import SynapseTag from '@/components/SynapseTag';
-import NodeDetailDrawer from '@/components/NodeDetailDrawer';
-import MemoryCard from '@/components/MemoryCard';
+import { useBrainStream } from '@/lib/use-brain-stream';
+import { useMemories } from '@/lib/use-memories';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/utils';
 
-const BrainCanvas = lazy(() => import('@/components/brain/BrainCanvas'));
+// three.js is only loaded for the cortex view
+const CortexView = lazy(() => import('@/components/cortex/CortexView'));
 
-// 3D perf discipline caps (degrade gracefully beyond)
-const MAX_NODES = 400;
-const MAX_EDGES = 800;
+type View = 'cortex' | 'map';
 
-const ALL_TYPES: MemoryType[] = [
-  'user_preference',
-  'task_pattern',
-  'codebase_fact',
-  'lesson_learned',
-  'session_summary',
-  'contextual_note',
-];
-const ALL_CATEGORIES = ['gotcha', 'cost', 'safety', 'integration', 'process', 'tooling', 'performance'];
-
-// ---------------------------------------------------------------------------
-// WebGL detection
-// ---------------------------------------------------------------------------
-
-function webglAvailable(): boolean {
-  try {
-    const c = document.createElement('canvas');
-    return !!(c.getContext('webgl2') ?? c.getContext('webgl'));
-  } catch {
-    return false;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Count-up numeral (800ms expo-out on mount)
-// ---------------------------------------------------------------------------
-
-function CountUp({ value, decimals = 0, className }: { value: number; decimals?: number; className?: string }) {
-  const [v, setV] = useState(0);
-  useEffect(() => {
-    let raf = 0;
-    const t0 = performance.now();
-    const tick = (t: number) => {
-      const p = Math.min(1, (t - t0) / 800);
-      setV(value * (1 - Math.pow(2, -10 * p)));
-      if (p < 1) raf = requestAnimationFrame(tick);
-      else setV(value);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [value]);
-  return <span className={className}>{v.toFixed(decimals)}</span>;
-}
-
-// ---------------------------------------------------------------------------
-// Boot sequence — home.md §1 (GSAP timeline, skippable, first visit only)
-// ---------------------------------------------------------------------------
-
-const SCRAMBLE = '01<>/\\|#$%&@*+=?ABCDEF';
-
-function BootSequence({ onDone }: { onDone: () => void }) {
-  const rootRef = useRef<HTMLDivElement>(null);
-  const wordRef = useRef<HTMLDivElement>(null);
-  const logRef = useRef<HTMLDivElement>(null);
-  const [svg, setSvg] = useState<string>('');
-  const stats = useMemo(() => getStats(), []);
-
-  useEffect(() => {
-    fetch('/boot-reactor.svg')
-      .then((r) => r.text())
-      .then(setSvg)
-      .catch(() => setSvg(''));
-  }, []);
-
-  useEffect(() => {
-    if (!svg || !rootRef.current) return;
-    const root = rootRef.current;
-    const ctx = gsap.context(() => {
-      const tl = gsap.timeline({ defaults: { ease: 'power2.out' } });
-      // rings
-      tl.to('#ring-outer', { rotation: 360, duration: 1.2, ease: 'none', transformOrigin: '50% 50%' }, 0);
-      tl.to('#ring-mid', { rotation: -180, duration: 2.2, ease: 'none', transformOrigin: '50% 50%' }, 0);
-      tl.to('#ring-inner', { rotation: 90, duration: 2.0, ease: 'none', transformOrigin: '50% 50%' }, 0);
-      // progress arc
-      tl.to('#progress-arc', { strokeDashoffset: 0, duration: 1.5, ease: 'expo.out' }, 0.1);
-      // core flare at 80%
-      tl.fromTo(
-        '#core',
-        { scale: 0.8, transformOrigin: '50% 50%' },
-        { scale: 1, duration: 0.4, ease: 'back.out(2)' },
-        1.7,
-      );
-      tl.to('#core-dot', { attr: { r: 14 }, duration: 0.3, yoyo: true, repeat: 1 }, 1.9);
-
-      // decode-scramble wordmark
-      const target = 'REALMEMORY // NEURAL INTERFACE';
-      const word = wordRef.current!;
-      const scramble = { p: 0 };
-      tl.to(
-        scramble,
-        {
-          p: 1,
-          duration: 0.6,
-          ease: 'none',
-          onUpdate: () => {
-            const n = Math.floor(scramble.p * target.length);
-            word.textContent =
-              target.slice(0, n) +
-              target
-                .slice(n)
-                .split('')
-                .map((c) => (c === ' ' ? ' ' : SCRAMBLE[Math.floor(Math.random() * SCRAMBLE.length)]))
-                .join('');
-          },
-          onComplete: () => {
-            word.textContent = target;
-          },
-        },
-        0.5,
-      );
-
-      // status log lines
-      const lines = [
-        '> establishing neural link ......... OK',
-        `> loading ${stats.totalMemories} engrams · ${stats.totalRelationships} synapses ... OK`,
-        '> cortical render online',
-      ];
-      lines.forEach((line, i) => {
-        tl.call(
-          () => {
-            const el = document.createElement('div');
-            el.textContent = line;
-            el.className = 'boot-log-line';
-            logRef.current?.appendChild(el);
-          },
-          undefined,
-          1.0 + i * 0.15,
-        );
-      });
-
-      // hint
-      tl.fromTo('.boot-hint', { opacity: 0 }, { opacity: 1, duration: 0.3 }, 2.0);
-
-      // exit
-      tl.to(root, {
-        clipPath: 'inset(0 0 100% 0)',
-        duration: 0.5,
-        ease: 'expo.inOut',
-        onComplete: onDone,
-      }, 2.4);
-    }, root);
-
-    const skip = () => {
-      ctx.revert();
-      onDone();
-    };
-    root.addEventListener('click', skip);
-    return () => {
-      root.removeEventListener('click', skip);
-      ctx.revert();
-    };
-  }, [svg, stats, onDone]);
-
-  return (
-    <div
-      ref={rootRef}
-      className="fixed inset-0 z-[100] flex cursor-pointer flex-col items-center justify-center bg-void"
-      style={{ clipPath: 'inset(0 0 0 0)' }}
-    >
-      <div
-        className="h-40 w-40 [&>svg]:h-full [&>svg]:w-full"
-        dangerouslySetInnerHTML={{ __html: svg }}
-      />
-      <div ref={wordRef} className="font-display mt-6 h-6 text-[18px] font-bold text-hi text-glow" />
-      <div ref={logRef} className="mt-4 h-16 font-mono text-[11px] leading-relaxed text-mid [&_.boot-log-line]:opacity-90" />
-      <div className="boot-hint micro-label mt-4 opacity-0">CLICK TO SKIP</div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Stats bar — home.md §2 (second row, five readouts)
-// ---------------------------------------------------------------------------
-
-function StatsBar({ booted }: { booted: boolean }) {
-  const { dataVersion, aggregateVersion } = useUiStore();
-  const ver = dataVersion + aggregateVersion;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const stats = useMemo(() => getStats(), [ver]);
-  const avgWeight = useMemo(
-    () => MEMORIES.reduce((s, m) => s + m.weight, 0) / Math.max(1, MEMORIES.length),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ver],
-  );
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const archived = useMemo(() => MEMORIES.filter((m) => m.status === 'archived').length, [ver]);
-  const projectPct = (stats.byScope.project / Math.max(1, stats.totalMemories)) * 100;
-
-  if (!booted) return <div className="h-11 shrink-0 border-b border-panel-border" />;
-  const cell = 'flex flex-col justify-center px-4';
-  return (
-    <motion.div
-      initial={{ y: '-100%' }}
-      animate={{ y: 0 }}
-      transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-      className="flex h-11 shrink-0 items-stretch divide-x divide-[rgba(0,212,255,0.08)] border-b border-panel-border bg-[rgba(5,11,24,0.5)] backdrop-blur-[14px]"
-    >
-      <div className={cell}>
-        <span className="micro-label">Total Memories</span>
-        <CountUp value={stats.totalMemories} className="font-mono text-[18px] font-bold leading-none text-hi text-glow" />
-      </div>
-      <div className={cell}>
-        <span className="micro-label">Synapses</span>
-        <CountUp value={stats.totalRelationships} className="font-mono text-[18px] font-bold leading-none text-hi text-glow" />
-      </div>
-      <div className={cn(cell, 'min-w-[170px]')}>
-        <span className="micro-label">Project / Global</span>
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-[13px] font-bold text-arc">{stats.byScope.project}</span>
-          <div className="h-1.5 w-16 overflow-hidden rounded-full bg-[rgba(178,107,255,0.35)]">
-            <div className="h-full bg-arc" style={{ width: `${projectPct}%` }} />
-          </div>
-          <span className="font-mono text-[13px] font-bold text-[#b26bff]">{stats.byScope.global}</span>
-        </div>
-      </div>
-      <div className={cell}>
-        <span className="micro-label">Avg Weight</span>
-        <CountUp value={avgWeight} decimals={2} className="font-mono text-[18px] font-bold leading-none text-reactor text-glow" />
-      </div>
-      <div className={cell}>
-        <span className="micro-label">Archived</span>
-        <CountUp value={archived} className="font-mono text-[18px] font-bold leading-none text-danger text-glow" />
-      </div>
-    </motion.div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Filter matrix panel — home.md §4
-// ---------------------------------------------------------------------------
-
-export interface FilterState {
-  domain: string | null;
-  types: Set<MemoryType>;
-  categories: Set<string>;
-  tags: string[];
-  minWeight: number;
-  createdAfter: string;
-  createdBefore: string;
-}
-
-export const EMPTY_FILTERS: FilterState = {
-  domain: null,
-  types: new Set(),
-  categories: new Set(),
-  tags: [],
-  minWeight: 0,
-  createdAfter: '',
-  createdBefore: '',
-};
-
-function FilterSection({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="border-b border-[rgba(0,212,255,0.08)] px-4 py-3 last:border-0">
-      <div className="micro-label mb-2">{label}</div>
-      {children}
-    </div>
-  );
-}
-
-function FilterPanel({
-  filters,
-  onChange,
-  booted,
-}: {
-  filters: FilterState;
-  onChange: (f: FilterState) => void;
-  booted: boolean;
-}) {
-  const [collapsed, setCollapsed] = useState(false);
-  const [openDomains, setOpenDomains] = useState<Set<string>>(new Set());
-  const [tagInput, setTagInput] = useState('');
-  const { dataVersion, aggregateVersion } = useUiStore();
-  const ver = dataVersion + aggregateVersion;
-  // eslint-disable-next-line react-hooks-exhaustive-deps
-  const domains = useMemo(() => getDomains(), [ver]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const stats = useMemo(() => getStats(), [ver]);
-
-  const patch = (p: Partial<FilterState>) => onChange({ ...filters, ...p });
-
-  const toggleDomainOpen = (d: string) =>
-    setOpenDomains((s) => {
-      const n = new Set(s);
-      if (n.has(d)) n.delete(d);
-      else n.add(d);
-      return n;
-    });
-
-  if (collapsed) {
-    return (
-      <button
-        type="button"
-        onClick={() => setCollapsed(false)}
-        className="holo-panel holo-panel-ghost absolute left-3 top-3 z-30 flex w-9 flex-col items-center gap-2 py-3"
-        aria-label="Expand filter matrix"
-      >
-        <ListFilter size={14} className="text-arc" />
-        <span className="micro-label" style={{ writingMode: 'vertical-rl' }}>
-          FILTER MATRIX
-        </span>
-        <ChevronsRight size={12} className="text-dim" />
-      </button>
-    );
-  }
-
-  return (
-    <motion.aside
-      initial={{ x: -16, opacity: 0 }}
-      animate={booted ? { x: 0, opacity: 1 } : {}}
-      transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1], delay: 0.1 }}
-      className="absolute left-3 top-3 z-30 flex max-h-[calc(100%-72px)] w-[300px] flex-col"
-    >
-      <HoloPanel variant="ghost" title="Filter Matrix" className="flex min-h-0 flex-1 flex-col"
-        headerRight={
-          <button type="button" aria-label="Collapse filters" onClick={() => setCollapsed(true)} className="text-dim hover:text-arc">
-            <ChevronsLeft size={14} />
-          </button>
-        }
-      >
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {/* Domains tree */}
-          <FilterSection label="Domains">
-            <div className="space-y-0.5">
-              {domains.map((d) => {
-                const active = filters.domain === d.name;
-                const open = openDomains.has(d.name);
-                return (
-                  <div key={d.name}>
-                    <div
-                      className={cn(
-                        'flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-1 transition-colors',
-                        active ? 'bg-[rgba(0,212,255,0.08)] text-hi shadow-[inset_2px_0_0_var(--arc)]' : 'text-mid hover:text-hi',
-                      )}
-                    >
-                      <button type="button" onClick={() => toggleDomainOpen(d.name)} aria-label="Expand domain" className="text-dim">
-                        <ChevronDown size={12} className={cn('transition-transform', !open && '-rotate-90')} />
-                      </button>
-                      <button
-                        type="button"
-                        className="flex-1 text-left font-body text-[14px] font-semibold"
-                        onClick={() => patch({ domain: active ? null : d.name })}
-                      >
-                        {d.name}
-                      </button>
-                      <span className="rounded border border-panel-border px-1 font-mono text-[10px] text-dim">{d.count}</span>
-                    </div>
-                    {open && (
-                      <div className="ml-6 space-y-0.5 border-l border-panel-border py-1 pl-2">
-                        <div className="micro-label">types</div>
-                        <div className="flex flex-wrap gap-1">
-                          {d.types.map((t) => (
-                            <span key={t} className="font-mono text-[10px]" style={{ color: TYPE_COLORS[t] }}>
-                              {t}
-                            </span>
-                          ))}
-                        </div>
-                        {d.categories.length > 0 && <div className="micro-label mt-1">categories</div>}
-                        <div className="flex flex-wrap gap-1">
-                          {d.categories.map((c) => (
-                            <span key={c} className="font-mono text-[10px] text-dim">
-                              {c}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </FilterSection>
-
-          {/* Memory type checkboxes */}
-          <FilterSection label="Memory Type">
-            <div className="space-y-1">
-              {ALL_TYPES.map((t) => {
-                const checked = filters.types.has(t);
-                return (
-                  <label key={t} className="flex cursor-pointer items-center gap-2 text-[13px] text-mid hover:text-hi">
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => {
-                        const n = new Set(filters.types);
-                        if (checked) n.delete(t);
-                        else n.add(t);
-                        patch({ types: n });
-                      }}
-                      className="h-3 w-3 accent-[#00d4ff]"
-                    />
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: TYPE_COLORS[t], boxShadow: `0 0 6px ${TYPE_COLORS[t]}` }} />
-                    <span className="flex-1 font-body">{t}</span>
-                    <span className="font-mono text-[10px] text-dim">{stats.byType[t] ?? 0}</span>
-                  </label>
-                );
-              })}
-            </div>
-          </FilterSection>
-
-          {/* Category pills */}
-          <FilterSection label="Category">
-            <div className="flex flex-wrap gap-1.5">
-              {ALL_CATEGORIES.map((c) => (
-                <SynapseTag
-                  key={c}
-                  label={c}
-                  color="#8fa9c7"
-                  dot={false}
-                  active={filters.categories.has(c)}
-                  onClick={() => {
-                    const n = new Set(filters.categories);
-                    if (n.has(c)) n.delete(c);
-                    else n.add(c);
-                    patch({ categories: n });
-                  }}
-                />
-              ))}
-            </div>
-          </FilterSection>
-
-          {/* Scope radio (mirrors top bar) */}
-          <FilterSection label="Scope">
-            <ScopeRow />
-          </FilterSection>
-
-          {/* Tags token input */}
-          <FilterSection label="Tags">
-            <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-panel-border bg-[rgba(2,6,14,0.5)] p-1.5">
-              {filters.tags.map((t) => (
-                <span key={t} className="inline-flex items-center gap-1 rounded-full border border-[rgba(0,212,255,0.4)] bg-[rgba(0,212,255,0.1)] px-2 py-[2px] font-mono text-[10px] text-arc">
-                  {t}
-                  <button type="button" aria-label={`Remove tag ${t}`} onClick={() => patch({ tags: filters.tags.filter((x) => x !== t) })}>
-                    <X size={10} />
-                  </button>
-                </span>
-              ))}
-              <input
-                value={tagInput}
-                onChange={(e) => setTagInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && tagInput.trim()) {
-                    patch({ tags: [...filters.tags, tagInput.trim().toLowerCase()] });
-                    setTagInput('');
-                  }
-                }}
-                placeholder="add tag + ↵"
-                className="min-w-[80px] flex-1 bg-transparent font-mono text-[11px] text-hi outline-none placeholder:text-dim"
-              />
-            </div>
-          </FilterSection>
-
-          {/* Min weight slider */}
-          <FilterSection label="Min Weight">
-            <div className="flex items-center gap-2">
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.01}
-                value={filters.minWeight}
-                onChange={(e) => patch({ minWeight: Number(e.target.value) })}
-                className="w-full accent-[#ffb627]"
-              />
-              <span className="w-10 text-right font-mono text-[11px] font-bold text-reactor">{filters.minWeight.toFixed(2)}</span>
-            </div>
-            <div className="relative mt-1 h-3">
-              <span className="absolute left-[5%] top-0 h-1.5 w-px bg-danger" />
-              <span className="absolute left-[5%] top-1.5 -translate-x-1/2 font-mono text-[8px] text-danger">AUTO-ARCHIVE</span>
-            </div>
-          </FilterSection>
-
-          {/* Created range */}
-          <FilterSection label="Created">
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                type="date"
-                value={filters.createdAfter}
-                onChange={(e) => patch({ createdAfter: e.target.value })}
-                className="rounded border border-panel-border bg-[rgba(2,6,14,0.5)] px-2 py-1 font-mono text-[10px] text-mid outline-none focus:border-panel-hot"
-              />
-              <input
-                type="date"
-                value={filters.createdBefore}
-                onChange={(e) => patch({ createdBefore: e.target.value })}
-                className="rounded border border-panel-border bg-[rgba(2,6,14,0.5)] px-2 py-1 font-mono text-[10px] text-mid outline-none focus:border-panel-hot"
-              />
-            </div>
-          </FilterSection>
-        </div>
-
-        {/* Footer */}
-        <div className="border-t border-panel-border p-3">
-          <button
-            type="button"
-            onClick={() => onChange({ ...EMPTY_FILTERS, types: new Set(), categories: new Set(), tags: [] })}
-            className="flex w-full items-center justify-center gap-2 rounded-md border border-panel-border py-1.5 font-display text-[10px] font-bold tracking-[0.18em] text-dim transition-all duration-300 hover:border-panel-hot hover:text-arc"
-          >
-            <RotateCcw size={12} /> RESET MATRIX
-          </button>
-        </div>
-      </HoloPanel>
-    </motion.aside>
-  );
-}
-
-function ScopeRow() {
-  const { scope } = useUiStore();
-  return (
-    <div className="flex gap-1">
-      {(['project', 'global', 'all'] as const).map((s) => (
-        <button
-          key={s}
-          type="button"
-          onClick={() => uiStore.set({ scope: s })}
-          className={cn(
-            'flex-1 rounded-md border px-2 py-1 font-display text-[10px] font-bold tracking-[0.14em] transition-colors',
-            scope === s ? 'border-panel-hot bg-[rgba(0,212,255,0.12)] text-arc' : 'border-panel-border text-dim hover:text-hi',
-          )}
-        >
-          {s.toUpperCase()}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Event ticker — design.md §7.10 / home.md §7
-// Driven by real brain events (synthetic-self Phase 8) — no Math.random.
-// Falls back to a static "awaiting events" message when the stream is empty.
-// ---------------------------------------------------------------------------
-
-import { useBrainStream } from '@/lib/use-brain-stream';
-
-function formatBrainEvent(ev: { kind: string; payload: Record<string, unknown> }): string {
-  switch (ev.kind) {
-    case 'perceive.intent':
-      return `▸ INTENT · ${ev.payload.intent ?? 'generic'} · ${(ev.payload.textSnippet as string ?? '').slice(0, 40)}`;
-    case 'reflex.fire':
-      return `▸ REFLEX FIRE · ${ev.payload.tool ?? 'unknown'} · ${(ev.payload.note as string ?? '').slice(0, 30)}`;
-    case 'reflex.block':
-      return `▸ REFLEX BLOCK · ${ev.payload.tool ?? 'unknown'} · blocked`;
-    case 'reflex.rewrite':
-      return `▸ REFLEX REWRITE · ${ev.payload.tool ?? 'unknown'} · args corrected`;
-    case 'reflex.override':
-      return `▸ REFLEX OVERRIDE · ${ev.payload.tool ?? 'unknown'} · confidence decremented`;
-    case 'predict.made':
-      return `▸ PREDICT · ${ev.payload.tool ?? 'unknown'} · willSucceed=${ev.payload.willSucceed} conf=${(ev.payload.confidence as number ?? 0).toFixed(2)}`;
-    case 'predict.resolved':
-      return `▸ PREDICTION ERROR · ${(ev.payload.bin as string ?? 'low')} · surprise=${(ev.payload.surprise as number ?? 0).toFixed(2)}`;
-    case 'wm.assembled':
-      return `▸ WORKING MEMORY · assembled · ${(ev.payload.delivered as unknown[] ?? []).length} IDs delivered`;
-    case 'encode.stored':
-      return `▸ ENCODE · ${ev.payload.type ?? 'memory'} stored · ${ev.payload.tool ?? ''}`;
-    case 'encode.reinforced':
-      return `▸ REINFORCE · ${(ev.payload.memoryId as string ?? '').slice(0, 8)}… · weight boosted`;
-    case 'consolidate.cluster':
-      return `▸ SCHEMA FORMATION · ${(ev.payload.rulesSynthesized as number ?? 1)} rule(s) synthesized`;
-    case 'decay.run':
-      return `▸ DECAY PASS · ran=${ev.payload.ran ?? false}`;
-    case 'arousal.change':
-      return `▸ AROUSAL · ${(ev.payload.arousal as number ?? 0).toFixed(2)}`;
-    default:
-      return `▸ ${ev.kind}`;
-  }
-}
-
-function EventTicker({ booted }: { booted: boolean }) {
-  const { events } = useBrainStream(booted);
-  const [items, setItems] = useState<string[]>(() => ['▸ awaiting brain events…']);
-  useEffect(() => {
-    if (!booted) return;
-    // Each new brain event adds a ticker line (most-recent first, bounded).
-    if (events.length === 0) return;
-    const latest = events[events.length - 1]!;
-    setItems((prev) => [...prev.slice(-2), formatBrainEvent(latest)]);
-  }, [events, booted]);
-  return (
-    <div className="flex min-w-0 flex-1 items-center gap-4 overflow-hidden font-mono text-[11px] text-mid">
-      <AnimatePresence initial={false} mode="popLayout">
-        {items.map((item, i) => (
-          <motion.span
-            key={`${item}-${i}`}
-            layout="position"
-            initial={{ x: 80, opacity: 0 }}
-            animate={{ x: 0, opacity: 1 }}
-            exit={{ x: -60, opacity: 0 }}
-            transition={{ duration: 0.35 }}
-            className="flex shrink-0 items-center gap-2 whitespace-nowrap"
-          >
-            <span className="h-3 w-[2px] bg-arc shadow-[0_0_6px_var(--arc)]" />
-            {item}
-          </motion.span>
-        ))}
-      </AnimatePresence>
-    </div>
-  );
-}
-
-/** HUD toggle for the floating memory labels on the 3D graph (default on). */
-function LabelsToggle() {
-  const { labels } = useUiStore();
-  return (
-    <button
-      type="button"
-      onClick={() => uiStore.set({ labels: !labels })}
-      aria-pressed={labels}
-      className={cn(
-        'flex shrink-0 items-center gap-1.5 font-display text-[10px] font-bold tracking-[0.18em] transition-colors',
-        labels ? 'text-arc' : 'text-dim hover:text-hi',
-      )}
-    >
-      <span
-        className={cn(
-          'h-1.5 w-1.5 rounded-full transition-shadow',
-          labels ? 'bg-arc shadow-[0_0_6px_var(--arc)]' : 'bg-dim',
-        )}
-      />
-      LABELS {labels ? 'ON' : 'OFF'}
-    </button>
-  );
-}
-
-/** HUD toggle for neuron coloring: domain (brain regions) ↔ type (memory type). */
-function ColorModeToggle() {
-  const { colorMode } = useUiStore();
-  const isDomain = colorMode === 'domain';
-  const color = isDomain ? '#ff3355' : '#ffd319';
-  return (
-    <button
-      type="button"
-      onClick={() => uiStore.set({ colorMode: isDomain ? 'type' : 'domain' })}
-      aria-pressed={isDomain}
-      className={cn(
-        'flex shrink-0 items-center gap-1.5 font-display text-[10px] font-bold tracking-[0.18em] transition-colors',
-        isDomain ? 'text-hi' : 'text-dim hover:text-hi',
-      )}
-    >
-      <span
-        className={cn(
-          'h-1.5 w-1.5 rounded-full transition-shadow',
-          isDomain ? '' : 'bg-dim',
-        )}
-        style={isDomain ? { backgroundColor: color, boxShadow: `0 0 6px ${color}` } : undefined}
-      />
-      COLOR: {isDomain ? 'DOMAIN' : 'TYPE'}
-    </button>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Legend — design.md §7.12
-// ---------------------------------------------------------------------------
-
-function Legend() {
-  const [open, setOpen] = useState(false);
-  const { colorMode, dataVersion } = useUiStore();
-  // Domain region map + counts for the domain legend view
-  const domainEntries = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const m of MEMORIES) if (m.domain) counts.set(m.domain, (counts.get(m.domain) ?? 0) + 1);
-    const rmap = computeDomainRegionMap(MEMORIES);
-    return [...counts.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .map(([domain, count]) => ({
-        domain,
-        count,
-        region: BRAIN_REGIONS[rmap.get(domain) ?? 9],
-      }));
-  }, [dataVersion]);
-  return (
-    <div className="relative shrink-0">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        className="flex items-center gap-1.5 font-display text-[10px] font-bold tracking-[0.18em] text-dim transition-colors hover:text-arc"
-      >
-        LEGEND <ChevronDown size={12} className={cn('transition-transform', open && 'rotate-180')} />
-      </button>
-      <AnimatePresence>
-        {open && (
-          <motion.div
-            initial={{ opacity: 0, y: 8, height: 0 }}
-            animate={{ opacity: 1, y: 0, height: 'auto' }}
-            exit={{ opacity: 0, y: 8, height: 0 }}
-            transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-            className="absolute bottom-8 right-0 z-40 w-[340px] overflow-hidden"
-          >
-            <HoloPanel variant="ghost" title="Legend" className="p-0">
-              <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 p-4">
-                {colorMode === 'domain' ? (
-                  <>
-                    <div className="micro-label col-span-2">Neuron color = domain → brain region</div>
-                    {domainEntries.map(({ domain, count, region }) => (
-                      <div key={domain} className="flex items-center gap-2">
-                        <span
-                          className="h-2 w-2 shrink-0 rounded-full"
-                          style={{ backgroundColor: region.color, boxShadow: `0 0 5px ${region.color}` }}
-                        />
-                        <span className="font-mono text-[10px] text-mid">{domain}</span>
-                        <span className="ml-auto font-mono text-[9px] text-dim">{region.name}</span>
-                        <span className="font-mono text-[9px] text-dim">{count}</span>
-                      </div>
-                    ))}
-                    <div className="micro-label col-span-2 mt-2 text-arc">EACH DOMAIN = A BRAIN REGION</div>
-                  </>
-                ) : (
-                  <>
-                    <div className="micro-label col-span-2">Neuron = memory type</div>
-                    {ALL_TYPES.map((t) => (
-                      <div key={t} className="flex items-center gap-2">
-                        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: TYPE_COLORS[t], boxShadow: `0 0 5px ${TYPE_COLORS[t]}` }} />
-                        <span className="font-mono text-[10px] text-mid">{t}</span>
-                      </div>
-                    ))}
-                    <div className="micro-label col-span-2 mt-2 text-arc">REGIONS UNCHANGED · COLOR = TYPE</div>
-                  </>
-                )}
-                <div className="micro-label col-span-2 mt-2">Synapse = relationship</div>
-                {Object.entries(EDGE_COLORS).map(([e, c]) => (
-                  <div key={e} className="flex items-center gap-2">
-                    <svg width="22" height="6">
-                      <line
-                        x1="0"
-                        y1="3"
-                        x2="22"
-                        y2="3"
-                        stroke={c}
-                        strokeWidth={e === 'derived_from' ? 3 : 1.5}
-                        strokeDasharray={e === 'contradicts' || e === 'exception_to' ? '4 3' : undefined}
-                        style={{ animation: 'dash-flow 1.2s linear infinite' }}
-                      />
-                    </svg>
-                    <span className="font-mono text-[10px] text-mid">{e}</span>
-                  </div>
-                ))}
-                <div className="micro-label col-span-2 mt-2">Weight tiers</div>
-                <div className="col-span-2 flex gap-2 font-mono text-[10px]">
-                  <span className="text-ok">STRONG &gt;.5</span>
-                  <span className="text-[#ffd319]">STABLE &gt;.25</span>
-                  <span className="text-danger">FADING ≤.25</span>
-                </div>
-                <div className="col-span-2 font-mono text-[10px] text-dim">IDLE ACTIVITY = spontaneous cascade</div>
-                <div className="col-span-2 font-mono text-[10px] text-dim">SCROLL TO ENTER THE CORTEX · DBL-CLICK VOID TO DIVE</div>
-              </div>
-            </HoloPanel>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Command palette — design.md §7.11 / home.md §8
-// ---------------------------------------------------------------------------
-
-function CommandPalette({
-  open,
-  onClose,
-  onPick,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onPick: (id: string) => void;
-}) {
-  const [q, setQ] = useState('');
-  const [cursor, setCursor] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const { dataVersion } = useUiStore();
-
-  const results = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    const pool = needle
-      ? MEMORIES.filter(
-          (m) =>
-            m.content.toLowerCase().includes(needle) ||
-            m.id.toLowerCase().includes(needle) ||
-            m.tags.some((t) => t.includes(needle)) ||
-            (m.domain ?? '').includes(needle),
-        )
-      : [...MEMORIES].sort((a, b) => b.weight - a.weight);
-    return pool.slice(0, 24);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, dataVersion]);
-
-  const grouped = useMemo(() => {
-    const map = new Map<MemoryType, Memory[]>();
-    for (const m of results) {
-      if (!map.has(m.type)) map.set(m.type, []);
-      map.get(m.type)!.push(m);
-    }
-    return [...map.entries()];
-  }, [results]);
-
-  useEffect(() => {
-    if (open) {
-      setQ('');
-      setCursor(0);
-      setTimeout(() => inputRef.current?.focus(), 30);
-    }
-  }, [open]);
-
-  useEffect(() => setCursor(0), [q]);
-
-  return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.2 }}
-          className="fixed inset-0 z-[90] flex items-start justify-center bg-[rgba(2,6,14,0.6)] pt-[14vh] backdrop-blur-[4px]"
-          onClick={onClose}
-        >
-          <motion.div
-            initial={{ clipPath: 'inset(0 0 100% 0)', opacity: 0 }}
-            animate={{ clipPath: 'inset(0 0 0% 0)', opacity: 1 }}
-            exit={{ clipPath: 'inset(0 0 100% 0)', opacity: 0 }}
-            transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-            className="holo-panel holo-panel-solid holo-corners w-[560px] max-w-[92vw]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center gap-2 border-b border-panel-border px-4 py-3">
-              <Search size={15} className="text-arc" />
-              <input
-                ref={inputRef}
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'ArrowDown') {
-                    e.preventDefault();
-                    setCursor((c) => Math.min(results.length - 1, c + 1));
-                  } else if (e.key === 'ArrowUp') {
-                    e.preventDefault();
-                    setCursor((c) => Math.max(0, c - 1));
-                  } else if (e.key === 'Enter' && results[cursor]) {
-                    onPick(results[cursor].id);
-                    onClose();
-                  } else if (e.key === 'Escape') onClose();
-                }}
-                placeholder="Search engrams by content, tag, ULID…"
-                className="flex-1 bg-transparent font-body text-[15px] text-hi caret-[#00d4ff] outline-none placeholder:text-dim"
-              />
-              <kbd className="rounded border border-panel-border px-1.5 font-mono text-[10px] text-dim">esc</kbd>
-            </div>
-            <div className="max-h-[46vh] overflow-y-auto p-2">
-              {results.length === 0 && (
-                <div className="p-6 text-center font-display text-[11px] tracking-[0.18em] text-dim">
-                  NO ENGRAMS MATCH
-                </div>
-              )}
-              {(() => {
-                let flat = -1;
-                return grouped.map(([type, mems]) => (
-                  <div key={type}>
-                    <div className="micro-label px-2 pb-1 pt-2" style={{ color: TYPE_COLORS[type] }}>
-                      {type}
-                    </div>
-                    {mems.map((m) => {
-                      flat++;
-                      const idx = flat;
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onMouseEnter={() => setCursor(idx)}
-                          onClick={() => {
-                            onPick(m.id);
-                            onClose();
-                          }}
-                          className={cn(
-                            'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors',
-                            idx === cursor ? 'bg-[rgba(0,212,255,0.1)]' : '',
-                          )}
-                        >
-                          <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: TYPE_COLORS[m.type] }} />
-                          <span className="line-clamp-1 flex-1 text-[13px] text-mid">{m.content}</span>
-                          {m.domain && <SynapseTag label={m.domain} color="#7de9ff" dot={false} />}
-                          <span className="font-mono text-[10px] font-bold" style={{ color: weightColor(m.weight) }}>
-                            {m.weight.toFixed(2)}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ));
-              })()}
-            </div>
-            <div className="border-t border-panel-border px-4 py-2 font-mono text-[10px] text-dim">
-              ↑↓ navigate · ↵ focus neuron · esc close
-            </div>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Neuron tooltip — ghost holo-card following the cursor (80ms lag)
-// ---------------------------------------------------------------------------
-
-function NeuronTooltip({ memoryId, containerRef }: { memoryId: string | null; containerRef: React.RefObject<HTMLDivElement | null> }) {
-  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
-  const memory = memoryId ? getMemory(memoryId) : undefined;
-
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const onMove = (e: PointerEvent) => {
-      const r = el.getBoundingClientRect();
-      setPos({ x: e.clientX - r.left, y: e.clientY - r.top });
-    };
-    el.addEventListener('pointermove', onMove);
-    return () => el.removeEventListener('pointermove', onMove);
-  }, [containerRef]);
-
-  if (!memory || !pos) return null;
-  return (
-    <div
-      className="holo-panel holo-panel-ghost pointer-events-none absolute z-40 w-[260px] p-3 transition-transform [transition-duration:80ms] ease-linear"
-      style={{ transform: `translate(${pos.x + 18}px, ${pos.y + 14}px)`, top: 0, left: 0 }}
-    >
-      <div className="mb-1.5 flex items-center gap-1.5">
-        <SynapseTag label={memory.type} color={TYPE_COLORS[memory.type]} />
-        <SynapseTag label={memory.scope} color={SCOPE_COLORS[memory.scope]} dot={false} />
-      </div>
-      <p className="line-clamp-2 text-[13px] leading-snug text-hi">{memory.content}</p>
-      <div className="mt-1.5 flex items-center gap-3 font-mono text-[10px]">
-        <span style={{ color: weightColor(memory.weight) }}>
-          WEIGHT {memory.weight.toFixed(2)} · {weightLabel(memory.weight)}
-        </span>
-        <span className="text-dim">accessed {memory.accessCount}×</span>
-        <span className="ml-auto text-dim">{memory.id.slice(0, 8)}…</span>
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// WebGL fallback — home.md §States
-// ---------------------------------------------------------------------------
-
-function WebGLFallback({ onSelect }: { onSelect: (id: string) => void }) {
-  const { dataVersion } = useUiStore();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const top = useMemo(() => [...MEMORIES].sort((a, b) => b.weight - a.weight).slice(0, 12), [dataVersion]);
-  return (
-    <div className="absolute inset-0 overflow-hidden">
-      <div
-        className="absolute inset-0"
-        style={{
-          background:
-            'radial-gradient(ellipse 60% 45% at 50% 42%, rgba(0,212,255,0.14), rgba(178,107,255,0.06) 55%, transparent 75%)',
-        }}
-      />
-      <div className="absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-full border border-[rgba(255,182,39,0.5)] bg-[rgba(255,182,39,0.1)] px-4 py-1.5 font-display text-[10px] font-bold tracking-[0.18em] text-reactor">
-        CORTEX RENDER OFFLINE — INDEX MODE
-      </div>
-      <div className="absolute inset-x-4 bottom-14 top-14 overflow-y-auto pr-1">
-        <div className="mx-auto grid max-w-4xl gap-2">
-          {top.map((m) => (
-            <MemoryCard key={m.id} memory={m} onClick={(mm) => onSelect(mm.id)} />
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// HOME — NEURAL GRAPH (/)
-// ---------------------------------------------------------------------------
-
+/**
+ * CORTEX: the home screen. Every memory is a neuron in a 3D cortex, every
+ * stored link a synapse, every domain a lobe; recalls light up and spread
+ * along links in real time. The Map view shows the same memories as a flat
+ * basalt field (and is the fallback without WebGL). Both answer "what does my
+ * agent know, what is strong, what is fading, what did it just use?"
+ */
 export default function Home() {
-  const [booted, setBooted] = useState(() => sessionStorage.getItem('rm-booted') === '1');
-  const [showBoot, setShowBoot] = useState(() => sessionStorage.getItem('rm-booted') !== '1');
-  const [webgl] = useState(webglAvailable);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [hoverId, setHoverId] = useState<string | null>(null);
-  const [focusId, setFocusId] = useState<string | null>(null);
-  const [fireAt, setFireAt] = useState(0);
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const { scope, dataVersion, colorMode } = useUiStore();
+  const { memories, edges } = useMemories();
+  const { scope, reducedMotion } = useUiStore();
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const isMobile = useIsMobile();
+  const isWide = useWide();
+  const fieldRef = useRef<CortexHandle>(null);
+  const [gl] = useState(() => webglAvailable());
+  const view: View = gl && params.get('view') !== 'map' ? 'cortex' : 'map';
 
-  const finishBoot = useCallback(() => {
-    sessionStorage.setItem('rm-booted', '1');
-    setShowBoot(false);
-    setBooted(true);
-  }, []);
+  const [lens, setLens] = useState<FieldLens>('state');
+  const [query, setQuery] = useState('');
+  const [playhead, setPlayhead] = useState<number | null>(null);
+  const [hover, setHover] = useState<{ id: string; x: number; y: number } | null>(null);
+  const selectedId = params.get('m');
+  const domainParam = params.get('domain');
+  const selected = selectedId ? getMemory(selectedId) : undefined;
 
-  // filters → match ids (scope from the global HUD toggle)
-  const matchIds = useMemo(() => {
-    const gf: GraphFilters = {
-      scope,
-      type: filters.types.size ? [...filters.types] : undefined,
-      domain: filters.domain ?? undefined,
-      category: filters.categories.size ? [...filters.categories] : undefined,
-      tags: filters.tags.length ? filters.tags : undefined,
-      minWeight: filters.minWeight > 0 ? filters.minWeight : undefined,
-      createdAfter: filters.createdAfter || undefined,
-      createdBefore: filters.createdBefore ? `${filters.createdBefore}T23:59:59` : undefined,
+  const layout = useMemo(() => layoutField(memories, isMobile ? 0.7 : 3.2), [memories, isMobile]);
+
+  const matches = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle && !domainParam) return null;
+    return new Set(
+      memories
+        .filter((m) => (!domainParam || (m.domain || NO_DOMAIN) === domainParam) && (!needle || `${m.content} ${m.tags.join(' ')} ${m.domain ?? ''}`.toLowerCase().includes(needle)))
+        .map((m) => m.id),
+    );
+  }, [memories, query, domainParam]);
+
+  // live pings from the brain stream (or the demo replay)
+  const stream = useBrainStream();
+  const live = useLiveFeed(stream);
+  const pings = useLivePings(live.events);
+  const lastEvent = live.events[live.events.length - 1];
+
+  const [now] = useState(() => Date.now());
+  const stats = useMemo(() => {
+    const active = memories.filter((m) => m.status === 'active');
+    return {
+      total: memories.length,
+      domains: new Set(memories.map((m) => m.domain || NO_DOMAIN)).size,
+      fading: active.filter((m) => strengthOf(m) === 'fading').length,
+      recent: active.filter((m) => isRecent(m, now)).length,
+      archived: memories.length - active.length,
     };
-    return new Set(getGraph(gf).nodes.map((m) => m.id));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters, scope, dataVersion]);
+  }, [memories, now]);
 
-  // Canvas dataset — re-sliced on every dataset swap (dataVersion) so the
-  // brain re-lays-out and re-renders without a reload. Perf caps: ≤400
-  // neurons / ≤800 synapses, heaviest memories win.
-  const canvasGraph = useMemo(() => {
-    let nodes = [...MEMORIES];
-    if (nodes.length > MAX_NODES) nodes = nodes.sort((a, b) => b.weight - a.weight).slice(0, MAX_NODES);
-    const ids = new Set(nodes.map((n) => n.id));
-    let edges = EDGES.filter((e) => ids.has(e.source) && ids.has(e.target));
-    if (edges.length > MAX_EDGES) edges = edges.slice(0, MAX_EDGES);
-    return { nodes, edges };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dataVersion]);
-
-  // Domain → brain region map (deterministic, recomputed on dataset swap).
-  // Shared by BrainCanvas (neuron colors) + Legend (domain→region→color grid).
-  const regionMap = useMemo(() => computeDomainRegionMap(MEMORIES), [dataVersion]);
-
-  const select = useCallback((id: string | null) => {
-    setSelectedId(id);
-    if (id) setFireAt(performance.now());
-  }, []);
-
-  const navigateTo = useCallback(
-    (id: string) => {
-      // relationship jump: fly camera + open that engram's drawer
-      setFocusId(id);
-      select(id);
-      setTimeout(() => setFocusId(null), 100);
+  const select = useCallback(
+    (id: string | null) => {
+      const next = new URLSearchParams(params);
+      if (id) next.set('m', id);
+      else next.delete('m');
+      setParams(next, { replace: true });
     },
-    [select],
+    [params, setParams],
   );
 
-  // palette open requests (navbar ⌘K button)
-  useEffect(() => {
-    const onPalette = () => setPaletteOpen(true);
-    window.addEventListener('realmemory:palette', onPalette);
-    return () => window.removeEventListener('realmemory:palette', onPalette);
-  }, []);
+  const showDomain = useCallback(
+    (d: string | null) => {
+      const next = new URLSearchParams(params);
+      if (d) next.set('domain', d);
+      else next.delete('domain');
+      next.delete('m');
+      setParams(next, { replace: true });
+      if (d) fieldRef.current?.flyTo(d);
+      else fieldRef.current?.fit();
+    },
+    [params, setParams],
+  );
 
-  // deep links: /?focus=<memoryId> (fly-to + drawer) · /?domain=<name> (filter matrix)
-  const [searchParams, setSearchParams] = useSearchParams();
+  const setView = useCallback(
+    (v: View) => {
+      const next = new URLSearchParams(params);
+      if (v === 'map') next.set('view', 'map');
+      else next.delete('view');
+      setParams(next, { replace: true });
+      setHover(null);
+    },
+    [params, setParams],
+  );
+
+  // honour ?domain= on first load
   useEffect(() => {
-    const focus = searchParams.get('focus');
-    const domain = searchParams.get('domain');
-    if (!focus && !domain) return;
-    if (domain && getDomains().some((d) => d.name === domain)) {
-      setFilters((f) => ({ ...f, domain }));
+    if (domainParam) {
+      const t = setTimeout(() => fieldRef.current?.flyTo(domainParam), 450);
+      return () => clearTimeout(t);
     }
-    if (focus && MEMORIES.some((m) => m.id === focus)) {
-      setFocusId(focus);
-      select(focus);
-      setTimeout(() => setFocusId(null), 100);
-    }
-    setSearchParams({}, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [layout, view]);
 
-  // keyboard: ⌘K / '/' palette · arrows cycle filtered nodes with fly-to
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      const typing = tag === 'INPUT' || tag === 'TEXTAREA';
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setPaletteOpen((o) => !o);
-        return;
-      }
-      if (typing) return;
-      if (e.key === '/') {
-        e.preventDefault();
-        setPaletteOpen(true);
-      } else if (e.key === 'Escape') {
-        setSelectedId(null);
-        setPaletteOpen(false);
-      } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-        const pool = MEMORIES.filter((m) => matchIds.has(m.id));
-        if (pool.length === 0) return;
-        e.preventDefault();
-        const cur = pool.findIndex((m) => m.id === selectedId);
-        const next = e.key === 'ArrowRight' ? (cur + 1) % pool.length : (cur - 1 + pool.length) % pool.length;
-        navigateTo(pool[next].id);
-      }
+      if (e.key === 'Escape' && !(e.target as HTMLElement)?.closest('input')) select(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [matchIds, selectedId, navigateTo]);
+  }, [select]);
+
+  const short = useShort();
+  const insets = useMemo(
+    () =>
+      isWide
+        ? { top: short ? 220 : 300, right: 450, bottom: 140, left: 40 }
+        : isMobile
+          ? { top: 172, right: 10, bottom: 168, left: 10 }
+          : { top: short ? 220 : 290, right: 24, bottom: 150, left: 24 },
+    [isWide, isMobile, short],
+  );
+
+  const onSelect = useCallback((id: string | null) => select(id && id === selectedId ? null : id), [select, selectedId]);
+  const onHover = useCallback((id: string | null, at: { x: number; y: number } | null) => setHover(id && at ? { id, ...at } : null), []);
+
+  const source = getDataSourceInfo().mode;
+  const hoverMem = hover ? getMemory(hover.id) : undefined;
 
   return (
-    <div className="absolute inset-0 flex flex-col overflow-hidden">
-      {showBoot && <BootSequence onDone={finishBoot} />}
-      <StatsBar booted={booted} />
+    <div className="relative h-[calc(100dvh-var(--topbar))] overflow-hidden bg-night">
+      {/* atmosphere */}
+      <div className="rm-dotgrid pointer-events-none absolute inset-0 opacity-70" />
+      <div className="pointer-events-none absolute inset-x-0 bottom-[-30%] h-[80%] bg-[radial-gradient(ellipse_at_center,rgba(250,47,76,0.10)_0%,rgba(83,18,35,0.08)_35%,transparent_65%)]" />
 
-      <div ref={containerRef} className="relative min-h-0 flex-1">
-        {/* nebula layer (60%) behind the transparent WebGL canvas */}
-        <div
-          className="absolute inset-0 opacity-60"
-          style={{ background: 'url(/nebula-bg.png) center / cover no-repeat' }}
+      {memories.length > 0 && view === 'cortex' ? (
+        <Suspense fallback={<div className="absolute inset-0 grid place-items-center"><p className="rm-eyebrow">Loading cortex</p></div>}>
+          <CortexView
+            ref={fieldRef}
+            memories={memories}
+            edges={edges}
+            lens={lens}
+            selectedId={selectedId}
+            matches={matches}
+            playhead={playhead}
+            pings={pings}
+            insets={insets}
+            reducedMotion={reducedMotion}
+            onSelect={onSelect}
+            onHover={onHover}
+          />
+        </Suspense>
+      ) : memories.length > 0 ? (
+        <BasaltField
+          ref={fieldRef}
+          memories={memories}
+          edges={edges}
+          layout={layout}
+          lens={lens}
+          selectedId={selectedId}
+          matches={matches}
+          playhead={playhead}
+          pings={pings}
+          insets={insets}
+          reducedMotion={reducedMotion}
+          onSelect={onSelect}
+          onHover={onHover}
         />
+      ) : (
+        <div className="absolute inset-0 grid place-items-center px-6 text-center">
+          <div>
+            <Hex size={40} fill="#252a34" className="mx-auto" />
+            <p className="rm-display mt-5 text-[28px]">No memories yet<span className="dot">.</span></p>
+            <p className="mt-2 text-[14px] text-dim">Once your agent starts working, what it learns shows up here.</p>
+          </div>
+        </div>
+      )}
 
-        {webgl ? (
-          <Suspense
-            fallback={
-              <div className="absolute inset-0 flex items-center justify-center">
-                <span className="font-display animate-pulse text-[11px] tracking-[0.2em] text-arc">
-                  LOADING CORTEX…
-                </span>
-              </div>
-            }
-          >
-            <BrainCanvas
-              nodes={canvasGraph.nodes}
-              edges={canvasGraph.edges}
-              matchIds={matchIds}
-              hoverId={hoverId}
-              selectedId={selectedId}
-              focusId={focusId}
-              fireAt={fireAt}
-              booted={booted}
-              colorMode={colorMode}
-              regionMap={regionMap}
-              onHover={setHoverId}
-              onSelect={select}
+      {/* headline + controls */}
+      <div className="pointer-events-none absolute left-0 top-0 z-10 w-full px-4 pt-5 sm:px-8 sm:pt-8 lg:w-auto lg:max-w-[620px]">
+        <p className="rm-eyebrow">
+          Memory {view === 'cortex' ? 'cortex' : 'map'} · {source === 'live' ? 'live' : source === 'import' ? 'imported' : 'demo data'}
+        </p>
+        <h1 className="rm-display mt-3 whitespace-nowrap text-[clamp(28px,3.4vw,46px)]">
+          {stats.total} memories<span className="dot">.</span>
+          <br />
+          <span className="text-[#5d6571]">
+            {stats.recent} in use, {stats.fading} fading.
+          </span>
+        </h1>
+        <p className="mt-3 hidden max-w-[440px] text-[14px] leading-[1.6] text-dim sm:block [@media(max-height:820px)]:hidden">
+          {view === 'cortex' ? (
+            <>
+              Each neuron is one thing your agent remembers, wired to related memories. Brighter is stronger. <span className="text-red-soft">Red neurons</span>{' '}
+              were used in the last few hours. Watch a recall fire and spread along its links.
+            </>
+          ) : (
+            <>
+              Each column is one thing your agent remembers. Taller is stronger. <span className="text-red-soft">Red tops</span> were used in the last few
+              hours. What goes unused sinks and archives itself.
+            </>
+          )}
+        </p>
+
+        <div className="pointer-events-auto mt-4 flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar sm:flex-wrap sm:overflow-visible">
+          {gl && (
+            <div className="rm-seg shrink-0" role="group" aria-label="View">
+              <button type="button" aria-pressed={view === 'cortex'} onClick={() => setView('cortex')}>
+                Cortex
+              </button>
+              <button type="button" aria-pressed={view === 'map'} onClick={() => setView('map')}>
+                Map
+              </button>
+            </div>
+          )}
+          <label className="relative flex h-[36px] min-w-[180px] items-center sm:min-w-[220px]">
+            <Search size={14} className="pointer-events-none absolute left-3 text-faint" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Highlight memories…"
+              className="rm-input h-[36px] pl-8 text-[13px]"
+              aria-label="Highlight memories"
             />
-          </Suspense>
-        ) : (
-          <WebGLFallback onSelect={navigateTo} />
-        )}
-
-        {/* empty filter state */}
-        {matchIds.size === 0 && (
-          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-4 bg-[rgba(2,6,14,0.35)]">
-            <span className="font-display text-[15px] font-bold tracking-[0.2em] text-hi">
-              NO ENGRAMS MATCH THIS MATRIX
-            </span>
-            <button
-              type="button"
-              onClick={() => setFilters({ ...EMPTY_FILTERS, types: new Set(), categories: new Set(), tags: [] })}
-              className="rounded-md border border-panel-hot px-4 py-1.5 font-display text-[10px] font-bold tracking-[0.18em] text-arc transition-shadow hover:shadow-glow-arc"
-            >
-              RESET MATRIX
+          </label>
+          <div className="rm-seg shrink-0" role="group" aria-label="Color by">
+            <button type="button" aria-pressed={lens === 'state'} onClick={() => setLens('state')}>
+              Strength
+            </button>
+            <button type="button" aria-pressed={lens === 'type'} onClick={() => setLens('type')}>
+              Type
             </button>
           </div>
-        )}
-
-        <FilterPanel filters={filters} onChange={setFilters} booted={booted} />
-        <NeuronTooltip memoryId={hoverId} containerRef={containerRef} />
-
-        {/* cinematic dive into the cortical volume */}
-        {webgl && booted && (
-          <button
-            type="button"
-            onClick={() => window.dispatchEvent(new CustomEvent('realmemory:enter-brain'))}
-            className="absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-md border border-panel-hot bg-[rgba(5,11,24,0.55)] px-4 py-1.5 font-display text-[10px] font-bold tracking-[0.24em] text-arc backdrop-blur-[10px] transition-shadow duration-300 hover:shadow-glow-arc"
-          >
-            ENTER BRAIN
-          </button>
-        )}
-
-        {/* detail drawer */}
-        <div className="absolute bottom-3 right-3 top-3 z-30">
-          <NodeDetailDrawer memoryId={selectedId} onClose={() => setSelectedId(null)} onNavigate={navigateTo} />
+          <div className="rm-seg shrink-0" role="group" aria-label="Scope">
+            {(['all', 'project', 'global'] as const).map((s) => (
+              <button key={s} type="button" aria-pressed={scope === s} onClick={() => uiStore.set({ scope: s })} className="capitalize">
+                {s}
+              </button>
+            ))}
+          </div>
+          {domainParam && (
+            <button type="button" onClick={() => showDomain(null)} className="rm-chip is-red h-[36px] shrink-0 uppercase">
+              <i />
+              {domainParam}
+              <X size={12} />
+            </button>
+          )}
         </div>
-
-        {/* bottom bar: ticker + legend */}
-        <motion.div
-          initial={{ y: '100%' }}
-          animate={booted ? { y: 0 } : {}}
-          transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1], delay: 0.2 }}
-          className="absolute bottom-0 left-0 right-0 z-30 flex h-11 items-center gap-4 border-t border-panel-border bg-[rgba(5,11,24,0.6)] px-4 backdrop-blur-[14px]"
-        >
-          <EventTicker booted={booted} />
-          <span className="micro-label hidden shrink-0 lg:block">SCROLL TO ENTER THE CORTEX</span>
-          <LabelsToggle />
-          <ColorModeToggle />
-          <Legend />
-        </motion.div>
       </div>
 
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onPick={navigateTo} />
+      {/* live ticker */}
+      {lastEvent && (
+        <Link
+          to="/live"
+          className={cn(
+            'rm-glass absolute z-10 hidden max-w-[360px] items-center gap-3 rounded-full py-2 pl-3 pr-4 text-[12.5px] text-steel transition-colors hover:text-hi md:flex',
+            isWide ? 'right-[436px] top-5' : 'right-5 top-5',
+          )}
+        >
+          <span className="relative flex h-2 w-2 shrink-0">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red opacity-60" />
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-red" />
+          </span>
+          <span className="truncate">{describeEvent(lastEvent, getMemory).text}</span>
+          {live.isReplay && <span className="rm-mono shrink-0 text-[10px] uppercase tracking-[0.12em] text-faint">demo</span>}
+        </Link>
+      )}
+
+      {/* hover card */}
+      {hoverMem && hover && (
+        <div
+          className="rm-glass pointer-events-none absolute z-20 w-[280px] rounded-[14px] p-3.5"
+          style={{ left: Math.min(hover.x + 16, window.innerWidth - 300), top: Math.max(8, hover.y - 30) }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <TypeTag type={hoverMem.type} />
+            <span className="rm-mono text-[11px] text-dim">w {hoverMem.weight.toFixed(2)}</span>
+          </div>
+          <p className="mt-2 line-clamp-3 text-[13.5px] leading-snug text-hi">{headlineOf(hoverMem)}</p>
+          <p className="rm-mono mt-2 text-[10.5px] uppercase tracking-[0.12em] text-faint">
+            {hoverMem.domain ?? 'unsorted'} · touched {relativeTime(hoverMem.updatedAt)}
+          </p>
+        </div>
+      )}
+
+      {/* zoom controls */}
+      <div className={cn('absolute z-10 hidden flex-col gap-1.5 md:flex', isWide ? 'bottom-[112px] right-[436px]' : isMobile ? 'bottom-[176px] right-3' : 'bottom-[118px] right-5')}>
+        <button type="button" className="rm-icon-btn" onClick={() => fieldRef.current?.zoomBy(1.35)} aria-label="Zoom in">
+          <Plus size={15} />
+        </button>
+        <button type="button" className="rm-icon-btn" onClick={() => fieldRef.current?.zoomBy(1 / 1.35)} aria-label="Zoom out">
+          <Minus size={15} />
+        </button>
+        <button type="button" className="rm-icon-btn" onClick={() => showDomain(null)} aria-label="Show everything">
+          <Maximize2 size={14} />
+        </button>
+      </div>
+
+      {/* timeline + legend */}
+      <div className={cn('absolute z-10 flex flex-col gap-2', isWide ? 'bottom-5 left-8 right-[436px]' : isMobile ? 'bottom-[84px] left-3 right-3' : 'bottom-5 left-5 right-5')}>
+        {!isMobile && <Legend lens={lens} archived={stats.archived} view={view} />}
+        <FieldTimeline memories={memories} playhead={playhead} onPlayhead={setPlayhead} />
+      </div>
+
+      {/* inspector */}
+      {isWide ? (
+        <aside className="rm-glass absolute bottom-5 right-5 top-5 z-20 flex w-[400px] flex-col overflow-hidden">
+          {selected ? (
+            <SelectedPanel m={selected} onClose={() => select(null)} onOpen={(id) => { select(id); fieldRef.current?.focusMemory(id); }} onLibrary={() => navigate(`/memories/${selected.id}`)} />
+          ) : (
+            <Summary memories={memories} onDomain={showDomain} onPick={(id) => { select(id); fieldRef.current?.focusMemory(id); }} activeDomain={domainParam} />
+          )}
+        </aside>
+      ) : (
+        selected && (
+          <aside className="rm-glass fixed inset-x-0 bottom-0 z-[65] flex max-h-[72dvh] flex-col overflow-hidden rounded-b-none md:inset-x-auto md:right-4 md:top-[calc(var(--topbar)+16px)] md:bottom-4 md:max-h-none md:w-[400px] md:rounded-b-[18px]">
+            <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-[#3a414b] md:hidden" />
+            <SelectedPanel m={selected} onClose={() => select(null)} onOpen={(id) => select(id)} onLibrary={() => navigate(`/memories/${selected.id}`)} />
+          </aside>
+        )
+      )}
     </div>
   );
+}
+
+function SelectedPanel({ m, onClose, onOpen, onLibrary }: { m: Memory; onClose: () => void; onOpen: (id: string) => void; onLibrary: () => void }) {
+  return (
+    <>
+      <div className="flex items-center gap-2 border-b border-[rgba(205,215,220,0.08)] px-5 py-3.5">
+        <p className="rm-label">Memory</p>
+        <button type="button" onClick={onLibrary} className="rm-btn rm-btn-quiet ml-auto h-8 px-2.5 text-[12.5px]">
+          Open in library <ArrowUpRight size={13} />
+        </button>
+        <button type="button" onClick={onClose} className="rm-icon-btn h-8 w-8" aria-label="Close">
+          <X size={15} />
+        </button>
+      </div>
+      <div className="flex-1 overflow-y-auto px-5 py-5 safe-bottom md:pb-5">
+        <MemoryDossier memory={m} onOpenMemory={onOpen} dense />
+      </div>
+    </>
+  );
+}
+
+function Summary({
+  memories,
+  onDomain,
+  onPick,
+  activeDomain,
+}: {
+  memories: Memory[];
+  onDomain: (d: string | null) => void;
+  onPick: (id: string) => void;
+  activeDomain: string | null;
+}) {
+  const [now] = useState(() => Date.now());
+  const domains = useMemo(() => {
+    const map = new Map<string, { n: number; w: number; recent: number }>();
+    for (const m of memories) {
+      const d = m.domain || NO_DOMAIN;
+      const e = map.get(d) ?? { n: 0, w: 0, recent: 0 };
+      e.n++;
+      e.w += m.weight;
+      if (m.status === 'active' && isRecent(m, now)) e.recent++;
+      map.set(d, e);
+    }
+    return [...map.entries()].sort((a, b) => b[1].n - a[1].n);
+  }, [memories, now]);
+  const maxN = Math.max(1, ...domains.map(([, v]) => v.n));
+
+  const fadingSoon = useMemo(
+    () =>
+      memories
+        .filter((m) => m.status === 'active')
+        .map((m) => ({ m, d: daysUntilArchive(m) ?? Infinity }))
+        .sort((a, b) => a.d - b.d)
+        .slice(0, 4),
+    [memories],
+  );
+  const recent = useMemo(
+    () =>
+      memories
+        .filter((m) => m.status === 'active')
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .slice(0, 4),
+    [memories],
+  );
+  const typeCounts = useMemo(() => {
+    const c = new Map<string, number>();
+    for (const m of memories) c.set(m.type, (c.get(m.type) ?? 0) + 1);
+    return c;
+  }, [memories]);
+
+  return (
+    <div className="flex-1 overflow-y-auto px-5 py-5">
+      <p className="rm-label">What it knows about</p>
+      <ul className="mt-3 flex flex-col">
+        {domains.map(([d, v]) => (
+          <li key={d}>
+            <button
+              type="button"
+              onClick={() => onDomain(activeDomain === d ? null : d)}
+              className={cn('group grid w-full grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 rounded-[10px] px-2 py-2 text-left transition-colors hover:bg-[rgba(255,255,255,0.03)]', activeDomain === d && 'bg-[rgba(250,47,76,0.07)]')}
+            >
+              <span className="rm-mono truncate text-[12px] uppercase tracking-[0.1em] text-steel group-hover:text-hi">{d}</span>
+              <span className="rm-mono text-[11.5px] text-faint">
+                {v.recent > 0 && <span className="mr-2 text-red-soft">{v.recent} in use</span>}
+                {v.n}
+              </span>
+              <span className="col-span-2 h-[3px] overflow-hidden rounded-full bg-[#1b2028]">
+                <span className="block h-full rounded-full" style={{ width: `${(v.n / maxN) * 100}%`, background: activeDomain === d ? '#fa2f4c' : `rgba(205,215,220,${0.25 + (v.w / v.n) * 0.6})` }} />
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      <div className="rm-rule my-5" />
+      <p className="rm-label">Fading soon</p>
+      <ul className="mt-2 flex flex-col">
+        {fadingSoon.map(({ m, d }) => (
+          <MiniRow key={m.id} m={m} onPick={onPick} right={d === 0 ? 'now' : `${Math.round(d)}d`} rightClass="text-red-soft" />
+        ))}
+      </ul>
+
+      <div className="rm-rule my-5" />
+      <p className="rm-label">Touched most recently</p>
+      <ul className="mt-2 flex flex-col">
+        {recent.map((m) => (
+          <MiniRow key={m.id} m={m} onPick={onPick} right={relativeTime(m.updatedAt)} />
+        ))}
+      </ul>
+
+      <div className="rm-rule my-5" />
+      <p className="rm-label">Kinds of memory</p>
+      <div className="mt-3 flex h-2 overflow-hidden rounded-full">
+        {TYPE_ORDER.map((t) => (
+          <span key={t} style={{ flex: typeCounts.get(t) ?? 0, background: TYPE_COLOR[t] }} />
+        ))}
+      </div>
+      <ul className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5">
+        {TYPE_ORDER.map((t) => (
+          <li key={t} className="flex items-center justify-between text-[12.5px] text-dim">
+            <span className="rm-type text-[12.5px] text-dim">
+              <i style={{ background: TYPE_COLOR[t] }} />
+              {TYPE_LABEL[t]}
+            </span>
+            <span className="rm-mono text-[11.5px] text-faint">{typeCounts.get(t) ?? 0}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function MiniRow({ m, onPick, right, rightClass }: { m: Memory; onPick: (id: string) => void; right: string; rightClass?: string }) {
+  return (
+    <li>
+      <button type="button" onClick={() => onPick(m.id)} className="group flex w-full items-start gap-3 rounded-[10px] px-2 py-2 text-left hover:bg-[rgba(255,255,255,0.03)]">
+        <i className="mt-[7px] h-2 w-2 shrink-0 rotate-45 rounded-[2px]" style={{ background: TYPE_COLOR[m.type] }} />
+        <span className="line-clamp-2 flex-1 text-[13px] leading-snug text-steel group-hover:text-hi">{headlineOf(m)}</span>
+        <span className={cn('rm-mono mt-[2px] shrink-0 text-[11px] text-faint', rightClass)}>{right}</span>
+      </button>
+    </li>
+  );
+}
+
+function Legend({ lens, archived, view }: { lens: FieldLens; archived: number; view: View }) {
+  if (view === 'cortex') {
+    return (
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-[11.5px] text-dim">
+        {lens === 'state' ? (
+          <>
+            <LegendDot color="#dce8f8" label="Strong" />
+            <LegendDot color="#8fa3b3" label="Stable" />
+            <LegendDot color="#55606c" label="Fading" />
+            <LegendDot color="#fa2f4c" label="Used in last 6h" glow />
+          </>
+        ) : (
+          TYPE_ORDER.map((t) => <LegendDot key={t} color={TYPE_COLOR[t]} label={TYPE_LABEL[t]} />)
+        )}
+        <span className="flex items-center gap-1.5">
+          <svg width="18" height="8" viewBox="0 0 18 8" aria-hidden>
+            <path d="M1 7 Q9 -2 17 7" fill="none" stroke="#9fb0c0" strokeWidth="1" />
+          </svg>
+          Link
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="h-1.5 w-1.5 rounded-full bg-red shadow-[0_0_6px_2px_rgba(250,47,76,0.7)]" />
+          Recall signal
+        </span>
+        <span className="ml-auto hidden text-faint lg:inline">Drag to orbit · scroll to zoom · click a neuron</span>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-[11.5px] text-dim">
+      {lens === 'state' ? (
+        <>
+          <LegendHex color="#e9eef1" label="Strong" />
+          <LegendHex color="#97a3ab" label="Stable" />
+          <LegendHex color="#4d5761" label="Fading" />
+          <LegendHex color="#fa2f4c" label="In use (last 6h)" glow />
+        </>
+      ) : (
+        TYPE_ORDER.map((t) => <LegendHex key={t} color={TYPE_COLOR[t]} label={TYPE_LABEL[t]} />)
+      )}
+      {archived > 0 && (
+        <span className="flex items-center gap-1.5">
+          <svg width="12" height="10" viewBox="0 0 10 8.66" aria-hidden>
+            <path d="M2.5 0.5h5L9.5 4.33 7.5 8.16h-5L0.5 4.33z" fill="none" stroke="#6b7380" strokeDasharray="1.5 1.5" />
+          </svg>
+          {archived} archived
+        </span>
+      )}
+      <span className="ml-auto hidden text-faint lg:inline">Drag to move · scroll to zoom · click a column</span>
+    </div>
+  );
+}
+
+function LegendDot({ color, label, glow }: { color: string; label: string; glow?: boolean }) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <span className="h-2 w-2 rounded-full" style={{ background: color, boxShadow: glow ? `0 0 6px 2px ${color}aa` : `0 0 5px ${color}66` }} />
+      {label}
+    </span>
+  );
+}
+
+function LegendHex({ color, label, glow }: { color: string; label: string; glow?: boolean }) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <Hex size={11} fill={color} className={glow ? 'drop-shadow-[0_0_4px_rgba(250,47,76,0.9)]' : ''} />
+      {label}
+    </span>
+  );
+}
+
+function useWide() {
+  const [wide, setWide] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1180);
+  useEffect(() => {
+    const on = () => setWide(window.innerWidth >= 1180);
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
+  return wide;
+}
+
+/** Short windows (an embedded pane, a small laptop) drop the intro paragraph. */
+function useShort() {
+  const [short, setShort] = useState(() => typeof window !== 'undefined' && window.innerHeight <= 820);
+  useEffect(() => {
+    const on = () => setShort(window.innerHeight <= 820);
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
+  return short;
 }

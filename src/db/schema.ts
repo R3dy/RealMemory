@@ -169,7 +169,125 @@ CREATE INDEX IF NOT EXISTS idx_brain_events_seq  ON brain_events(seq);
 CREATE INDEX IF NOT EXISTS idx_brain_events_kind ON brain_events(kind);
 `;
 
-export const CURRENT_SCHEMA_VERSION = 5;
+/**
+ * Schema v6 — the inspection, lifecycle, knowledge and evaluation records
+ * behind the Brain Studio / Knowledge Forge / Learning Lab UI.
+ *
+ *  - memory_events: append-only audit of lifecycle actions (store, relate,
+ *    reinforce, deweight, archive, restore, purge) with reason, before/after.
+ *  - recall_traces: an inspectable record of a recall: query, scope, ranking
+ *    components of each candidate, the selected records, the relationships
+ *    traversed, and the context text delivered.
+ *  - knowledge / consolidation_runs: schemas derived from experiences, with
+ *    applicability, rule, steps, source ids, evidence, counterexamples,
+ *    exceptions, version and status (candidate -> active, needs_review,
+ *    retired). Original memories are never modified by consolidation.
+ *  - eval_runs / eval_cases: paired (memory off / memory on) evaluation runs
+ *    and their per-case results.
+ */
+export const SCHEMA_V6 = `
+CREATE TABLE IF NOT EXISTS memory_events (
+  seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+  memory_id   TEXT NOT NULL,
+  action      TEXT NOT NULL,
+  reason      TEXT,
+  actor       TEXT NOT NULL DEFAULT 'ui',
+  detail      TEXT NOT NULL DEFAULT '{}',
+  recorded_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memory_events_memory ON memory_events(memory_id);
+
+CREATE TABLE IF NOT EXISTS recall_traces (
+  id             TEXT PRIMARY KEY,
+  query          TEXT NOT NULL,
+  scope          TEXT NOT NULL,
+  project_id     TEXT,
+  origin         TEXT NOT NULL DEFAULT 'ui',
+  mode           TEXT NOT NULL,
+  eligible_count INTEGER NOT NULL DEFAULT 0,
+  threshold      REAL,
+  limit_n        INTEGER,
+  candidates     TEXT NOT NULL DEFAULT '[]',
+  selected       TEXT NOT NULL DEFAULT '[]',
+  related        TEXT NOT NULL DEFAULT '[]',
+  context        TEXT NOT NULL DEFAULT '',
+  side_effects   TEXT NOT NULL DEFAULT '{}',
+  created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_recall_traces_created ON recall_traces(created_at);
+
+CREATE TABLE IF NOT EXISTS consolidation_runs (
+  id          TEXT PRIMARY KEY,
+  scope       TEXT NOT NULL DEFAULT '{}',
+  status      TEXT NOT NULL,
+  method      TEXT NOT NULL,
+  summary     TEXT NOT NULL DEFAULT '{}',
+  error       TEXT,
+  created_at  TEXT NOT NULL,
+  finished_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS knowledge (
+  id              TEXT PRIMARY KEY,
+  code            TEXT NOT NULL,
+  lineage         TEXT NOT NULL,
+  version         INTEGER NOT NULL DEFAULT 1,
+  status          TEXT NOT NULL DEFAULT 'candidate',
+  kind            TEXT NOT NULL DEFAULT 'procedural',
+  title           TEXT NOT NULL,
+  pattern         TEXT NOT NULL DEFAULT '',
+  when_text       TEXT NOT NULL DEFAULT '',
+  then_text       TEXT NOT NULL DEFAULT '',
+  steps           TEXT NOT NULL DEFAULT '[]',
+  scope           TEXT NOT NULL DEFAULT 'project',
+  project_id      TEXT,
+  domain          TEXT,
+  source_ids      TEXT NOT NULL DEFAULT '[]',
+  evidence        TEXT NOT NULL DEFAULT '[]',
+  counterexamples TEXT NOT NULL DEFAULT '[]',
+  exceptions      TEXT NOT NULL DEFAULT '[]',
+  issues          TEXT NOT NULL DEFAULT '[]',
+  memory_id       TEXT,
+  run_id          TEXT,
+  supersedes      TEXT,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_knowledge_lineage ON knowledge(lineage);
+CREATE INDEX IF NOT EXISTS idx_knowledge_status ON knowledge(status);
+
+CREATE TABLE IF NOT EXISTS eval_runs (
+  id               TEXT PRIMARY KEY,
+  status           TEXT NOT NULL,
+  task_set         TEXT NOT NULL,
+  task_set_version TEXT NOT NULL,
+  config           TEXT NOT NULL DEFAULT '{}',
+  snapshot         TEXT NOT NULL DEFAULT '{}',
+  summary          TEXT NOT NULL DEFAULT '{}',
+  error            TEXT,
+  created_at       TEXT NOT NULL,
+  finished_at      TEXT
+);
+
+CREATE TABLE IF NOT EXISTS eval_cases (
+  id          TEXT PRIMARY KEY,
+  run_id      TEXT NOT NULL,
+  case_id     TEXT NOT NULL,
+  family      TEXT NOT NULL,
+  condition   TEXT NOT NULL,
+  status      TEXT NOT NULL,
+  passed      INTEGER,
+  output      TEXT,
+  retrieved   TEXT NOT NULL DEFAULT '[]',
+  grade       TEXT NOT NULL DEFAULT '{}',
+  error       TEXT,
+  started_at  TEXT,
+  finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_eval_cases_run ON eval_cases(run_id);
+`;
+
+export const CURRENT_SCHEMA_VERSION = 6;
 
 /**
  * Migrations map: version -> SQL to apply.
@@ -181,6 +299,7 @@ const MIGRATIONS: Record<number, string> = {
   3: SCHEMA_V3,
   4: SCHEMA_V4,
   5: SCHEMA_V5,
+  6: SCHEMA_V6,
 };
 
 /**

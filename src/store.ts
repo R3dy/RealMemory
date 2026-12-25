@@ -835,6 +835,13 @@ export class MemoryStore {
     const countRow = db
       .prepare(`SELECT COUNT(*) AS c FROM memories WHERE ${whereSql}`)
       .get(...params) as { c: number } | undefined;
+    if (query.trace) {
+      query.trace.eligible = countRow?.c ?? 0;
+      query.trace.threshold = threshold;
+      query.trace.limit = limit;
+      query.trace.mode = this.embeddingProvider ? "semantic" : "keyword";
+      query.trace.candidates = [];
+    }
     if ((countRow?.c ?? 0) === 0) return [];
 
     // ----- Path 1: semantic recall (embedding provider available) -----
@@ -949,6 +956,16 @@ export class MemoryStore {
       return fb - fa;
     });
 
+    if (query.trace) {
+      query.trace.candidates = scored.slice(0, 25).map((c) => ({
+        id: c.row.id,
+        relevance: c.relevance,
+        weight: c.row.weight,
+        score: c.relevance * c.row.weight,
+        matchedBy: c.matchedBy,
+      }));
+    }
+
     const top = scored.slice(0, limit);
     if (top.length === 0) return [];
 
@@ -1013,6 +1030,16 @@ export class MemoryStore {
       const fb = b.relevance * b.row.weight;
       return fb - fa;
     });
+
+    if (query.trace) {
+      query.trace.candidates = scored.slice(0, 25).map((c) => ({
+        id: c.row.id,
+        relevance: c.relevance,
+        weight: c.row.weight,
+        score: c.relevance * c.row.weight,
+        matchedBy: c.matchedBy,
+      }));
+    }
 
     const top = scored.slice(0, limit);
     if (top.length === 0) return [];
@@ -2279,7 +2306,26 @@ export class MemoryStore {
     }
   }
 
-  private requireDb(): DbConnection {
+  /**
+   * The open database connection, for the companion modules that keep their
+   * own tables in the same store (lifecycle audit, recall traces, knowledge,
+   * evaluation). Throws if the store is not initialized.
+   */
+  connection(): DbConnection {
+    return this.requireDb();
+  }
+
+  /** The project this store is bound to (null = global only). */
+  get projectId(): string | null {
+    return this.config.projectId ?? null;
+  }
+
+  /** The resolved store configuration (read-only view). */
+  get settings(): Readonly<MemoryStoreConfig> {
+    return this.config;
+  }
+
+    private requireDb(): DbConnection {
     if (!this.db) {
       throw new MemoryStoreError("MemoryStore is not initialized. Call init() first.");
     }

@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter } from 'react-router'
+import { BrowserRouter, MemoryRouter } from 'react-router'
 import './index.css'
 import App from './App.tsx'
 import { initDataSource } from './lib/data'
@@ -9,8 +9,12 @@ import { initDataSource } from './lib/data'
 // then the demo simulation. Async — the graph hot-swaps via dataVersion.
 void initDataSource()
 
+// A static demo build (VITE_ROUTER=memory) keeps routes in memory, so it works
+// from any path and never changes the host page's address.
+const Router = import.meta.env.VITE_ROUTER === 'memory' ? MemoryRouter : BrowserRouter
+
 createRoot(document.getElementById('root')!).render(
-  <BrowserRouter>
+  <Router>
     <App />
-  </BrowserRouter>,
+  </Router>,
 )
