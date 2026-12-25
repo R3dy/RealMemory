@@ -2,7 +2,9 @@ import { createServer, type Server, type IncomingMessage, type ServerResponse } 
 import { fileURLToPath } from "node:url";
 import { dirname, join, normalize, extname } from "node:path";
 import { readFileSync, existsSync } from "node:fs";
+import type { AddressInfo } from "node:net";
 import type { MemoryStore } from "../store";
+import { handleCommand, handleStudioRead, hostAllowed, injectToken } from "./local-api";
 import type { Memory, Relationship, MemoryType } from "../types";
 import { VERSION } from "../version";
 
@@ -114,10 +116,11 @@ function mimeFor(filename: string): string {
 }
 
 /**
- * Start the localhost-only, read-only HTTP graph browser server. Binds to
- * 127.0.0.1 exclusively (never 0.0.0.0). Only `GET` is handled; all other
- * methods return `405`. All endpoints are read-only — no mutation of the
- * store. Returns the underlying `http.Server` (useful for tests).
+ * Start the localhost-only HTTP browser server. Binds to 127.0.0.1
+ * exclusively (never 0.0.0.0). Every GET endpoint is read-only. The only
+ * write path is `POST /api/command/*`, guarded by Host, Origin, content type
+ * and a per-process token (see local-api.ts); every other non-GET method
+ * returns `405`. Returns the underlying `http.Server` (useful for tests).
  *
  * stdout is reserved for the MCP JSON-RPC stdio transport when this server is
  * run as a side channel inside the MCP server process, so all diagnostics go
@@ -135,7 +138,8 @@ export function startBrowserServer(
   const ownLifecycle = opts.ownLifecycle ?? true;
 
   const server = createServer((req, res) => {
-    handleRequest(req, res, store, uiDir).catch((err) => {
+    const actualPort = (server.address() as AddressInfo | null)?.port ?? opts.port;
+    handleRequest(req, res, store, uiDir, actualPort).catch((err) => {
       const message = err instanceof Error ? err.message : String(err);
       sendJson(res, 500, { error: message });
     });
@@ -183,8 +187,26 @@ async function handleRequest(
   res: ServerResponse,
   store: MemoryStore,
   uiDir: string,
+  port: number,
 ): Promise<void> {
-  // CORS headers on every response (read-only server — safe to allow any origin).
+  const url = new URL(req.url ?? "/", "http://127.0.0.1");
+  const pathname = url.pathname;
+
+  // The one write path: guarded local commands (see local-api.ts). No CORS
+  // headers are ever set on these responses, and preflights get none either,
+  // so a page on another origin cannot call them.
+  if (pathname.startsWith("/api/command/")) {
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, { "Content-Length": 0 });
+      res.end();
+      return;
+    }
+    await handleCommand(pathname.slice("/api/command/".length), req, res, store, port);
+    return;
+  }
+
+  // CORS headers on every read response (read-only data — safe to allow any origin).
+  // The HTML shell is the exception: it carries the session token.
   setCorsHeaders(res);
 
   // Handle CORS preflight before the GET-only guard: the browser sends OPTIONS
@@ -201,9 +223,6 @@ async function handleRequest(
     sendJson(res, 405, { error: "Method Not Allowed" });
     return;
   }
-
-  const url = new URL(req.url ?? "/", "http://127.0.0.1");
-  const pathname = url.pathname;
 
   // --- API routes (must be checked BEFORE SPA fallback) ---
 
@@ -261,6 +280,8 @@ async function handleRequest(
     return;
   }
 
+  if (await handleStudioRead(pathname, url, res, store)) return;
+
   const memoryMatch = pathname.match(/^\/api\/memory\/(.+)$/);
   if (memoryMatch) {
     await handleMemory(memoryMatch[1], res, store);
@@ -305,15 +326,32 @@ async function handleRequest(
     }
   }
 
-  // Root → serve index.html (the SPA shell).
-  if (normalizedPath === "/") {
-    serveStaticFile(res, join(uiDir, "index.html"));
+  // Root and every client-side route → the SPA shell (index.html), with the
+  // per-process command token written in. Never cross-origin readable, and
+  // only served under the loopback Host names (DNS-rebinding guard).
+  serveShell(req, res, join(uiDir, "index.html"), port);
+}
+
+function serveShell(req: IncomingMessage, res: ServerResponse, filePath: string, port: number): void {
+  res.removeHeader("Access-Control-Allow-Origin");
+  res.removeHeader("Access-Control-Allow-Methods");
+  res.removeHeader("Access-Control-Allow-Headers");
+  res.removeHeader("Access-Control-Max-Age");
+  if (!hostAllowed(req, port)) {
+    sendJson(res, 421, { error: "Open RealMemory at http://127.0.0.1:" + port });
     return;
   }
-
-  // SPA fallback: any other non-API path serves index.html (client-side routes:
-  // /memories, /domains, /brain, /vitals, etc.).
-  serveStaticFile(res, join(uiDir, "index.html"));
+  try {
+    const html = injectToken(readFileSync(filePath, "utf8"));
+    res.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Content-Length": Buffer.byteLength(html),
+    });
+    res.end(html);
+  } catch {
+    sendJson(res, 404, { error: "File not found" });
+  }
 }
 
 async function handleGraph(

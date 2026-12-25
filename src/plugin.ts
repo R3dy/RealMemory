@@ -31,6 +31,7 @@ import {
   type ProbeState,
 } from "./hook-probe";
 import { appendToSystemLast } from "./system-prompt";
+import { formatRecallResults } from "./recall-format";
 import {
   buildReflexCache,
   matchCall,
@@ -209,20 +210,7 @@ function safeArgsKey(args: Record<string, unknown>): string {
   }
 }
 
-/** Format recall results as a readable system message for injection. */
-export function formatRecallResults(results: RecallResult[]): string {
-  if (results.length === 0) return "";
-  const lines = ["## Relevant memories from previous sessions", ""];
-  results.forEach((r, i) => {
-    const m = r.memory;
-    lines.push(`${i + 1}. [${m.type}, weight: ${m.weight.toFixed(2)}] ${m.content}`);
-    if (r.related.length > 0) {
-      const relatedStr = r.related.map((rel) => `"${rel.content}"`).join("; ");
-      lines.push(`   Related: ${relatedStr}`);
-    }
-  });
-  return lines.join("\n");
-}
+export { formatRecallResults };
 
 /**
 /**
