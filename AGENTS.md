@@ -1,0 +1,231 @@
+# AGENTS.md
+
+Guide for AI coding agents working on RealMemory. The README is for people;
+this file is for you. Trust the code over this file when they disagree, and
+fix this file when you notice.
+
+## What this is
+
+RealMemory is long-term memory for AI coding agents: a local SQLite store with
+weighting, typed links, hybrid recall, an OpenCode plugin (hooks), an MCP server
+(stdio), and a localhost UI. Brand: an open-source tool from RealHax. Spell it
+"RealHax".
+
+## Commands
+
+```bash
+npm install
+npm test             # vitest run (tests/)
+npm run typecheck    # tsc --noEmit
+npm run lint         # eslint .
+npx tsup             # build dist/ from src/
+cd ui && npx vite build   # build the UI into src/browser/static/ui/
+```
+
+Run one file while iterating: `npx vitest run tests/studio.test.ts`.
+
+Known pre-existing problems on `main`: `tests/plugin.test.ts` "hooks do not
+throw on errors" fails; typecheck and lint report errors in some older test
+files. `tests/browser-side-channel.test.ts` fails if anything else holds port
+9333, so stop your own dev servers before a full run.
+
+## Build output is committed
+
+Git installs get no build step, so both of these are checked in:
+
+- `src/browser/static/ui/`: the built UI. After any change under `ui/`, run
+  `cd ui && npx vite build`.
+- `dist/`: the built library, CLI and a copy of the static UI. After any change
+  under `src/` (or after rebuilding the UI), run `npx tsup` at the root.
+
+Commit the rebuilt output with the source change.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/store.ts` | `MemoryStore`: store, get, recall (keyword FTS5 or semantic), relate, update, forget, decay |
+| `src/db/schema.ts` | SQLite schema and migrations (`CURRENT_SCHEMA_VERSION`) |
+| `src/weighting.ts`, `src/recall.ts` | weight formula, recall ranking |
+| `src/plugin.ts`, `src/plugin-entry.ts` | OpenCode plugin and hooks |
+| `src/mcp-server.ts`, `src/bin.ts` | MCP server and CLI (`--ui`, `--port`, `--no-browser`, `--doctor`, `--reset-self`) |
+| `src/reflex.ts`, `predict.ts`, `working-memory.ts`, `consolidate.ts`, `self.ts`, `traits.ts`, `brain-events.ts` | the "synthetic brain" layers (see `docs/architecture/`) |
+| `src/lifecycle.ts` | audited reinforce, deweight, archive, restore, purge (with reach) |
+| `src/recall-trace.ts` | saved recall traces |
+| `src/knowledge.ts` | Knowledge Forge consolidation, versions, promote/reject |
+| `src/evaluation.ts` | Learning Lab paired evaluation on a snapshot |
+| `src/browser/server.ts` | localhost HTTP server, static files, read API |
+| `src/browser/local-api.ts` | studio read endpoints and the guarded command path |
+| `ui/` | Vite + React 19 + Tailwind UI. `ui/src/studio/` is Brain Studio, Forge and Lab; `ui/src/pages/` are the older record views |
+| `skills/` | OpenCode skills shipped with the plugin |
+| `tests/` | vitest suite |
+
+## Rules
+
+1. **Three runtime dependencies** (`@huggingface/transformers`,
+   `@modelcontextprotocol/sdk`, `better-sqlite3`, plus `zod`). Enforced by
+   `tests/deps-cap.test.ts`. UI libraries are devDependencies compiled into
+   static assets.
+2. **The UI server binds to 127.0.0.1 only.** Requests whose `Host` is not
+   loopback get no page (DNS-rebinding guard).
+3. **Reads never change data.** `GET /api/*` is read-only. Never mutate on GET
+   and never add permissive CORS to anything that writes.
+4. **Writes go through `POST /api/command/<name>` only**, which checks loopback
+   `Host`, the exact studio `Origin`, a JSON body (64 KB max) and the
+   per-process token injected into the studio page. Keep every new command
+   behind `commandGuard` in `local-api.ts`.
+5. **Every lifecycle change is recorded** in `memory_events` with a reason.
+   Purge must show its reach first, run in one transaction, redact the text
+   from traces and knowledge, and must not claim to erase backups.
+6. **No fake data on a live store.** Demo fixtures (`ui/src/studio/demo.ts`,
+   `fixtures/`) only show in demo mode, labelled DEMO WORKSPACE. Nothing on
+   screen may be driven by `Math.random` (`tests/ui-panels.test.ts`). The
+   timeline comes from recorded dates. Empty states say so ("No evaluation
+   yet").
+7. **Evaluations run on a snapshot.** `VACUUM INTO` a temp file, hash it, and
+   never let a run change the live store. Task sets load only from
+   `~/.config/realmemory/evals/`.
+8. **Migrations** are added to `src/db/schema.ts` as the next version, run
+   automatically on start, and must be safe on existing databases. Update the
+   expected versions in `tests/store-metrics.test.ts`.
+9. **Fonts and art are bundled** (`ui/public/fonts`, `ui/public/brand`,
+   `ui/public/studio`). No CDN or Google Fonts. The server only serves
+   whitelisted prefixes (`/assets/`, `/fonts/`, `/brand/`, `/studio/`); add new
+   ones in `server.ts` and give new file types a MIME type.
+10. **Brand**: RealHax palette (canvas `#131A20`, steel `#CDD7DC`, red
+    `#FA2F4C`, ember `#AB2B41`, bone `#F4F2EE`), Bricolage Grotesque headings,
+    Inter, JetBrains Mono. No blue, purple or mint category colors.
+11. Keep TSDoc on exported symbols.
+
+## Tests
+
+Add tests to the file for the area you touch (`studio.test.ts` for lifecycle,
+traces, Forge, Lab and the command guard; `browser-server.test.ts` for HTTP
+serving). Test behavior, not source strings.
+
+## How it works
+
+
+- **Storage** — a local SQLite database holds every memory as a typed record with content, tags, scope, confidence, weight, timestamps, and an optional vector embedding. Full-text search (FTS5) and the embedding column are indexed alongside the row table.
+- **Weighting** — every memory carries a composite weight in `[0, 1]`, computed as `recencyFactor × relevanceFactor × frequencyFactor × confidenceFactor`. Recency decays exponentially (half-life configurable); frequency scales logarithmically with a 0.5 baseline so fresh memories are never zero-weighted; confidence is adjusted up by `reinforces` edges and down by `contradicts` edges. Memories below the archive threshold are auto-archived by `decay()`.
+- **Relationships** — a directed graph of typed edges between memories (`reinforces`, `contradicts`, `extends`, `exception_to`, `derived_from`). `reinforces` boosts the source's confidence; `contradicts` decays the target's. Recall traverses one hop in both directions to surface structurally-related context that pure similarity search would miss.
+- **Recall** — hybrid. When an embedding provider is configured, the query is embedded and scored by cosine similarity against every matching memory's vector; memories without embeddings fall back to FTS5 keyword matching. When no provider is configured (or it failed to load), recall is keyword-only via FTS5 bm25. Results are ranked by `relevance × storedWeight`, then augmented with related memories.
+- **Synthetic brain** — four cognitive subsystems on top of the store: a **reflex layer** that blocks/rewrites/warns on tool calls based on stored rules, **prediction-error** tracking that records surprise when bash/read outcomes diverge from expectation, a **working-memory window** that injects a rolling view of recent memories into every turn, and **offline consolidation** that clusters episodic memories and promotes repeated patterns into durable `task_pattern` rules.
+- **Hooks** — the OpenCode plugin wires recall to `session.created` (auto-recall on startup), `chat.message` (auto-recall on user messages), `session.idle` (preference-compliance evaluation + summarization), `session.compacting` (dedup + decay + consolidation), `tool.execute.after` (auto-capture + reflex evaluation + prediction-error recording), and `experimental.chat.system.transform` (recall injection into the system prompt — merged into the host's single system-prompt message, never a second system message).
+- **MCP server** — twelve tools exposed over stdio, so the memory is accessible from any MCP client — other agents, automation scripts, or other tools in the ecosystem.
+
+
+## Configuration
+
+RealMemory loads config from two files, merged in order (later overrides earlier), then merged with defaults:
+
+1. `~/.config/opencode/realmemory.json` (global)
+2. `<project>/.realmemory/config.json` (project — overrides global)
+
+Files may use JSONC (`//` comments are stripped). Missing files and invalid JSON are silently ignored so a broken config never crashes the store.
+
+```jsonc
+{
+  // Path to the SQLite database. ~ is expanded to the user's home directory.
+  // Default: "~/.opencode/realmemory/data.db"
+  "storagePath": "~/.opencode/realmemory/data.db",
+
+  // Embedding model. Set to null/empty for keyword-only mode (no vector search).
+  // Local ONNX models use the "Xenova/..." or "onnxcommunity/..." namespace.
+  // Remote OpenAI-compatible APIs require embeddingApiUrl + embeddingApiKey.
+  // Default: "Xenova/all-MiniLM-L6-v2"
+  "embeddingModel": "Xenova/all-MiniLM-L6-v2",
+
+  // OpenAI-compatible remote embedding endpoint (optional).
+  // When both URL and key are set, the remote provider takes precedence over local ONNX.
+  "embeddingApiUrl": null,
+  "embeddingApiKey": null,
+
+  // Recency decay half-life, in days. A memory aged halfLifeDays has recencyFactor ≈ 0.368.
+  // Default: 30
+  "decayHalfLifeDays": 30,
+
+  // Minimum relevance score for a memory to be recalled, in [0, 1].
+  // Default: 0.3
+  "recallThreshold": 0.3,
+
+  // Maximum number of memories returned by recall().
+  // Default: 5
+  "maxRecallResults": 5,
+
+  // Auto-capture learnings from tool execution (file reads, bash errors).
+  // Default: true
+  "autoCapture": true,
+
+  // Auto-summarize idle sessions (requires summaryProvider). Off by default.
+  // Default: false
+  "autoSummarize": false,
+
+  // Summary provider for auto-summarization (required when autoSummarize is true).
+  "summaryProvider": null,
+
+  // Weight below which decay() archives a memory, in [0, 1].
+  // Default: 0.05
+  "archiveThreshold": 0.05,
+
+  // Max related memories returned per recalled memory (one-hop traversal).
+  // Default: 3
+  "maxRelatedPerMemory": 3,
+
+  // Auto-start the localhost brain browser inside the MCP server process.
+  // Default: true
+  "autoStartBrowser": true,
+
+  // Synthetic-brain switches. The reflex layer blocks/rewrites tool calls
+  // from stored rules; prediction-error records bash/read outcome surprise;
+  // working-memory injects a rolling recent-memories view into every turn;
+  // consolidation clusters episodic memories and promotes task_patterns.
+  // All default to true.
+  "brain": {
+    "reflex": true,
+    "predictionError": true,
+    "workingMemory": true,
+    "schemaFormation": true,
+    "schemaFormationThreshold": 0.80,
+    "schemaFormationMinCluster": 3
+  }
+}
+```
+
+## MCP tools
+
+Twelve tools over stdio:
+
+| Tool | What it does |
+|---|---|
+| `store_memory` | Store a memory (content, type, tags, scope, confidence, relationships, metadata). Duplicates reinforce instead. |
+| `recall` | Semantic + keyword search with one-hop link traversal. |
+| `memory_recall` | Alias of `recall` with a clearer name for agents. |
+| `search` | Structured search with filters (scope, types, tags, weight, dates), sorting, paging. |
+| `relate` | Add a typed link between two memories. |
+| `update_memory` | Change content, confidence, tags or metadata, or reinforce. |
+| `forget` | Archive (soft) or delete (hard). |
+| `list_memories` | Browse with simple filters. |
+| `get_memory` | One memory by id, optionally with links. |
+| `memory_note` | "Remember this"; defaults to `lesson_learned`. |
+| `memory_why` | Recent reflex block/rewrite/warn actions and the memories behind them. |
+| `get_metrics` | Recall hit rate, correction retention, duplicate rate, bloat, preference compliance. |
+
+## Memory types
+
+`user_preference`, `task_pattern`, `codebase_fact`, `lesson_learned`,
+`session_summary`, `contextual_note`, `self_model` (facts the agent records
+about itself). The UI groups them: episodic = `session_summary` +
+`contextual_note`; semantic = `codebase_fact` + `user_preference` +
+`self_model`; procedural = `task_pattern` + `lesson_learned`; working = the
+memories in the last assembled context.
+
+## Relationship types
+
+| Type | Meaning | Side effect |
+|---|---|---|
+| `reinforces` | source supports the target | raises the source's confidence |
+| `contradicts` | source invalidates the target | lowers the target's confidence by 10% |
+| `extends` | source adds detail to the target | none |
+| `exception_to` | source is a special case of the target rule | none |
+| `derived_from` | source was concluded from the target | none |
