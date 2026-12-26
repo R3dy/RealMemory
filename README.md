@@ -37,30 +37,56 @@ small local model, and nothing is sent anywhere.
 
 ## Install
 
-**OpenCode.** Add the plugin to `opencode.json` and restart OpenCode:
+You need git and Node 18 or newer. RealMemory isn't on npm yet, so clone it.
+There is no build step.
+
+```bash
+git clone https://github.com/R3dy/RealMemory.git ~/RealMemory
+cd ~/RealMemory && npm install
+```
+
+Then connect your agent.
+
+**Claude Code.** Add the MCP server for every project and install the skill
+that tells Claude when to recall and when to store. Restart Claude Code.
+
+```bash
+claude mcp add --scope user realmemory -- node ~/RealMemory/dist/bin.js
+mkdir -p ~/.claude/skills
+cp -r ~/RealMemory/skills/realmemory ~/.claude/skills/
+```
+
+**OpenCode.** Add this to `opencode.json` and restart OpenCode. Use the full
+path to your clone (run `pwd` in the folder).
 
 ```json
 {
-  "plugin": ["realmemory@git+https://github.com/R3dy/RealMemory.git"]
+  "plugin": ["/home/you/RealMemory"],
+  "mcp": {
+    "realmemory": {
+      "type": "local",
+      "command": ["node", "/home/you/RealMemory/dist/bin.js"]
+    }
+  },
+  "skills": ["/home/you/RealMemory/skills"]
 }
 ```
 
-The store is created at `~/.opencode/realmemory/data.db` and the UI starts
-with it.
+The plugin recalls and captures automatically, the MCP entry adds the tools,
+and the skills teach the agent to use them. The store is created at
+`~/.opencode/realmemory/data.db`. Installing the plugin from a git URL
+(`realmemory@git+https://...`) fails on current OpenCode, so use the local
+path.
 
-**Any other MCP client** (Claude Code, Cursor and others). Install from git and
-point your client at the server:
-
-```bash
-npm install git+https://github.com/R3dy/RealMemory.git
-```
+**Any other MCP client** (Cursor, Windsurf, Claude Desktop and others). Point
+it at the server with the full path to your clone:
 
 ```json
 {
   "mcpServers": {
     "realmemory": {
       "command": "node",
-      "args": ["node_modules/realmemory/dist/bin.js"]
+      "args": ["/home/you/RealMemory/dist/bin.js"]
     }
   }
 }

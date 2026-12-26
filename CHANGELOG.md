@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **Install docs.** README now installs from a clone, with steps for Claude Code, OpenCode (local plugin path, MCP entry and skills) and other MCP clients. The old OpenCode git-URL plugin install fails on OpenCode 1.19.
 - **Brain Studio.** New UI home with Knowledge Forge and Learning Lab, in the RealHax brand. Recall traces, audited lifecycle changes (reinforce, deweight, archive and restore, purge with its reach shown first), knowledge consolidation with versions and provenance, and paired memory-off/on evaluation on a frozen snapshot. Changes go through a guarded local command path. Schema v6 adds `memory_events`, `recall_traces`, `consolidation_runs`, `knowledge`, `eval_runs` and `eval_cases`; it migrates automatically on start. (#66)
 
 ### v0.19.0
