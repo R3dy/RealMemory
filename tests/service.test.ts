@@ -1,0 +1,271 @@
+/**
+ * RealMemory as a service: settings, stable project identities, connection
+ * tokens, onboarding output, and the MCP-over-HTTP workflow agents use
+ * (get_context, report, recall, check_action) with its auth and scoping.
+ */
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { MemoryStore } from "../src/store";
+import { applySettingsPatch, defaultSettings, publicSettings } from "../src/service/settings";
+import { createAccessToken, localToken, revokeAccessToken, verifyBearer } from "../src/service/auth";
+import {
+  attachLegacyMemories,
+  createProject,
+  detectFolder,
+  getProject,
+  legacyPathIds,
+  normalizeGitRemote,
+  upsertProfile,
+  writeMarker,
+} from "../src/service/projects";
+import { BLOCK_BEGIN, BLOCK_END, mergeManagedBlock, writeInstructionFiles } from "../src/service/onboarding";
+import { McpHttpService } from "../src/service/mcp-http";
+
+let dir: string;
+let prevHome: string | undefined;
+
+beforeAll(() => {
+  prevHome = process.env.REALMEMORY_HOME;
+});
+afterAll(() => {
+  if (prevHome === undefined) delete process.env.REALMEMORY_HOME;
+  else process.env.REALMEMORY_HOME = prevHome;
+});
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "realmemory-service-"));
+  process.env.REALMEMORY_HOME = join(dir, "home");
+});
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function openRoot(): Promise<MemoryStore> {
+  const s = new MemoryStore({ storagePath: join(dir, "data.db"), embeddingModel: null, browseAllProjects: true, autoStartBrowser: false });
+  await s.init();
+  return s;
+}
+
+function gitCheckout(path: string, remote: string): string {
+  mkdirSync(join(path, ".git"), { recursive: true });
+  writeFileSync(join(path, ".git", "config"), `[core]\n\tbare = false\n[remote "origin"]\n\turl = ${remote}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`);
+  return path;
+}
+
+describe("settings", () => {
+  it("never sends API keys to the browser and keeps a stored key when the field is left empty", () => {
+    let s = applySettingsPatch(defaultSettings(), { processing: { provider: "anthropic", model: "claude-haiku-4-5", apiKey: "sk-secret-123456" } });
+    const pub = JSON.stringify(publicSettings(s));
+    expect(pub).not.toContain("sk-secret-123456");
+    expect(pub).toContain("apiKeySet");
+    s = applySettingsPatch(s, { processing: { model: "claude-sonnet-4-5", apiKey: "" } });
+    expect(s.processing.apiKey).toBe("sk-secret-123456");
+    s = applySettingsPatch(s, { processing: { clearApiKey: true } });
+    expect(s.processing.apiKey).toBeFalsy();
+  });
+
+  it("rejects an invalid remote port", () => {
+    expect(() => applySettingsPatch(defaultSettings(), { remote: { port: 70000 } })).toThrow();
+  });
+});
+
+describe("project identity", () => {
+  it("treats ssh, https and already-normalized remotes as the same repository", () => {
+    const a = normalizeGitRemote("git@github.com:R3dy/RealMemory.git");
+    expect(a).toBe("github.com/r3dy/realmemory");
+    expect(normalizeGitRemote("https://github.com/R3dy/RealMemory")).toBe(a);
+    expect(normalizeGitRemote(a!)).toBe(a);
+    expect(normalizeGitRemote("file:///tmp/repo")).toBeNull();
+  });
+
+  it("finds the same project from a second checkout at another path through its git remote", async () => {
+    const root = await openRoot();
+    const db = root.connection();
+    const first = gitCheckout(join(dir, "a", "app"), "https://github.com/Acme/App.git");
+    const p = createProject(db, { name: "app", rootPath: first, gitRemote: detectFolder(db, first).gitRemote });
+    const second = gitCheckout(join(dir, "elsewhere", "checkout"), "git@github.com:acme/app.git");
+    const found = detectFolder(db, second);
+    expect(found.project?.id).toBe(p.id);
+    expect(found.matchedBy).toBe("git-remote");
+    root.close();
+  });
+
+  it("prefers the committed marker over everything else", async () => {
+    const root = await openRoot();
+    const db = root.connection();
+    const p = createProject(db, { name: "notes" });
+    const folder = join(dir, "notes");
+    mkdirSync(folder, { recursive: true });
+    writeMarker(folder, { projectId: p.id, name: "notes", brainId: "brn_x", brainName: "x" });
+    expect(detectFolder(db, folder).matchedBy).toBe("marker");
+    root.close();
+  });
+
+  it("attaches memories the old plugin stored under a path hash, and later writes under that id land in the project", async () => {
+    const folder = join(dir, "legacy");
+    mkdirSync(folder, { recursive: true });
+    const legacyId = legacyPathIds(folder)[0]!;
+    const old = new MemoryStore({ storagePath: join(dir, "data.db"), projectId: legacyId, embeddingModel: null, autoStartBrowser: false });
+    await old.init();
+    const m = await old.store({ type: "codebase_fact", content: "The API uses port 8080 in development.", scope: "project" });
+    old.close();
+
+    const root = await openRoot();
+    const db = root.connection();
+    const det = detectFolder(db, folder);
+    expect(det.legacyMemoryCount).toBe(1);
+    const p = createProject(db, { name: "legacy", rootPath: folder });
+    expect(attachLegacyMemories(db, det.legacyIds, p.id)).toBe(1);
+    const row = db.prepare("SELECT project_id FROM memories WHERE id = ?").get(m.id) as { project_id: string };
+    expect(row.project_id).toBe(p.id);
+    root.close();
+
+    const plugin = new MemoryStore({ storagePath: join(dir, "data.db"), projectId: legacyId, embeddingModel: null, autoStartBrowser: false });
+    await plugin.init();
+    const later = await plugin.store({ type: "lesson_learned", content: "Run migrations before seeding.", scope: "project" });
+    plugin.close();
+    const root2 = await openRoot();
+    expect((root2.connection().prepare("SELECT project_id FROM memories WHERE id = ?").get(later.id) as { project_id: string }).project_id).toBe(p.id);
+    root2.close();
+  });
+});
+
+describe("connection tokens", () => {
+  it("stores only a hash, limits to a project, and stops working once revoked", async () => {
+    const root = await openRoot();
+    const db = root.connection();
+    const p = createProject(db, { name: "app" });
+    const { token, info } = createAccessToken(db, { label: "laptop", projectId: p.id });
+    expect(JSON.stringify(db.prepare("SELECT * FROM access_tokens").all())).not.toContain(token);
+    const principal = verifyBearer(db, `Bearer ${token}`, false);
+    expect(principal).toMatchObject({ kind: "token", projectId: p.id });
+    expect(verifyBearer(db, `Bearer ${localToken()}`, false)).toBeNull();
+    expect(verifyBearer(db, `Bearer ${localToken()}`, true)).toMatchObject({ kind: "local" });
+    revokeAccessToken(db, info.id);
+    expect(verifyBearer(db, `Bearer ${token}`, false)).toBeNull();
+    root.close();
+  });
+});
+
+describe("instruction files", () => {
+  it("replaces only the managed block and keeps the rest of an existing file byte for byte", () => {
+    const existing = "# House rules\n\nUse tabs.\n";
+    const once = mergeManagedBlock(existing, "Brain: one");
+    expect(once.startsWith(existing)).toBe(true);
+    expect(once).toContain(`${BLOCK_BEGIN}\nBrain: one\n${BLOCK_END}`);
+    const twice = mergeManagedBlock(once + "\nTrailing note.\n", "Brain: two");
+    expect(twice.startsWith(existing)).toBe(true);
+    expect(twice).toContain("Brain: two");
+    expect(twice).not.toContain("Brain: one");
+    expect(twice).toContain("Trailing note.");
+  });
+
+  it("writes the files, backs up the old one, and refuses other file names", async () => {
+    const root = await openRoot();
+    const folder = join(dir, "proj");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "AGENTS.md"), "# Mine\n");
+    const p = createProject(root.connection(), { name: "proj", rootPath: folder });
+    const brain = { brainId: "brn_test", brainName: "test brain" };
+    const r = writeInstructionFiles(root, p.id, [{ name: "AGENTS.md", content: mergeManagedBlock("# Mine\n", "x") }], brain, null);
+    expect(r.backups).toHaveLength(1);
+    expect(readFileSync(join(folder, "AGENTS.md"), "utf8").startsWith("# Mine\n")).toBe(true);
+    expect(JSON.parse(readFileSync(join(folder, ".realmemory", "project.json"), "utf8")).projectId).toBe(p.id);
+    expect(() => writeInstructionFiles(root, p.id, [{ name: "../evil.sh", content: "x" }], brain, null)).toThrow();
+    root.close();
+  });
+});
+
+describe("MCP over HTTP", () => {
+  let root: MemoryStore;
+  let local: Server;
+  let remote: Server;
+  let localUrl: string;
+  let remoteUrl: string;
+  let appId: string;
+  let otherId: string;
+
+  async function listen(via: "local" | "remote", svc: McpHttpService): Promise<[Server, string]> {
+    const server = createServer((req, res) => void svc.handle(req, res, via));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    return [server, `http://127.0.0.1:${(server.address() as AddressInfo).port}`];
+  }
+
+  async function connect(url: string, token: string, name = "test-client"): Promise<Client> {
+    const c = new Client({ name, version: "1.0.0" });
+    await c.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+    return c;
+  }
+
+  const text = (r: unknown) => (r as { content: Array<{ text: string }> }).content.map((x) => x.text).join("\n");
+
+  beforeEach(async () => {
+    root = await openRoot();
+    const db = root.connection();
+    appId = createProject(db, { name: "app" }).id;
+    otherId = createProject(db, { name: "other" }).id;
+    upsertProfile(db, appId, { slug: "maintainer", name: "Maintainer", role: "You maintain app.", principles: [], preferences: ["Lead with the result."] });
+    const svc = new McpHttpService(root);
+    [local, localUrl] = await listen("local", svc);
+    [remote, remoteUrl] = await listen("remote", svc);
+  });
+  afterEach(async () => {
+    for (const srv of [local, remote]) {
+      srv.closeAllConnections();
+      await new Promise((r) => srv.close(r));
+    }
+    root.close();
+  });
+
+  it("lets one agent report a lesson that a fresh agent elsewhere retrieves, scoped to the project", async () => {
+    const a = await connect(`${localUrl}/mcp/${appId}?profile=maintainer`, localToken(), "claude-code");
+    expect(a.getInstructions()).toContain("get_context");
+    const rep = text(await a.callTool({ name: "report", arguments: { kind: "lesson", content: "Stop the dev server before running the browser tests; they need port 9333.", command: "npm test" } }));
+    expect(rep).toMatch(/Recorded lesson/);
+    const warn = text(await a.callTool({ name: "check_action", arguments: { action: "run the test suite", command: "npm test" } }));
+    expect(warn).toMatch(/WARN|warn/);
+    await a.close();
+
+    const { token } = createAccessToken(root.connection(), { label: "machine B", projectId: appId });
+    const b = await connect(`${remoteUrl}/mcp/${appId}?profile=maintainer`, token, "codex");
+    const ctx = text(await b.callTool({ name: "get_context", arguments: { task: "run the browser tests" } }));
+    expect(ctx).toContain("port 9333");
+    expect(ctx).toContain("Lead with the result.");
+    await b.callTool({ name: "report", arguments: { kind: "decision", content: "Browser tests run on port 9444 in CI." } });
+    await b.close();
+
+    const o = await connect(`${localUrl}/mcp/${otherId}`, localToken());
+    const other = text(await o.callTool({ name: "recall", arguments: { query: "browser tests port" } }));
+    expect(other).not.toContain("9333");
+    await o.close();
+  });
+
+  it("refuses the local token remotely, a token for another project, and browser origins", async () => {
+    const { token } = createAccessToken(root.connection(), { label: "B", projectId: appId });
+    await expect(connect(`${remoteUrl}/mcp/${appId}`, localToken())).rejects.toThrow();
+    await expect(connect(`${remoteUrl}/mcp/${otherId}`, token)).rejects.toThrow();
+    const res = await fetch(`${localUrl}/mcp/${appId}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${localToken()}`, Origin: "https://evil.example", "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "x", version: "0" } } }),
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it("records corrections as superseding the old memory", async () => {
+    const c = await connect(`${localUrl}/mcp/${appId}`, localToken());
+    const first = text(await c.callTool({ name: "report", arguments: { kind: "discovery", content: "The app deploys from the release branch." } }));
+    const oldId = /\[([0-9A-Z]{26})\]/.exec(first)![1];
+    await c.callTool({ name: "report", arguments: { kind: "correction", content: "The app deploys from main, not the release branch.", supersedes: oldId } });
+    const links = root.connection().prepare("SELECT type FROM relationships WHERE target_id = ?").all(oldId) as Array<{ type: string }>;
+    expect(links.map((l) => l.type)).toContain("contradicts");
+    await c.close();
+    expect(getProject(root.connection(), appId)).not.toBeNull();
+  });
+});

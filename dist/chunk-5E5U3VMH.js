@@ -1,9 +1,3 @@
-// src/project-id.ts
-import { createHash } from "crypto";
-function deriveProjectId(cwd) {
-  return createHash("sha256").update(cwd).digest("hex").slice(0, 16);
-}
-
 // src/brain-loop.ts
 var CORRECTION_PATTERNS = [
   /\bno[,.]?\s+(use|try|do|not|don't)\b/i,
@@ -125,7 +119,6 @@ async function evaluateDelta(store, state, userText, assistantText) {
 }
 
 export {
-  deriveProjectId,
   classifyIntent,
   isHighSignal,
   dynamicLimit,

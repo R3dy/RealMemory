@@ -25,6 +25,7 @@
     "node": ">=18"
   },
   "bin": {
+    "realmemory": "dist/bin.js",
     "realmemory-mcp": "dist/bin.js"
   },
   "main": "dist/index.js",

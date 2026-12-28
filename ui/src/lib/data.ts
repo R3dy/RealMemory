@@ -956,12 +956,16 @@ interface NormalizedGraph {
   edges: GraphEdge[];
 }
 
-/** Validate + normalize a `{nodes, edges}` payload. Throws Error with clear copy. */
-export function normalizeGraphPayload(json: any): NormalizedGraph {
+/**
+ * Validate + normalize a `{nodes, edges}` payload. Throws Error with clear copy.
+ * `allowEmpty` is for the live API: a brand-new brain has no memories yet and
+ * must still show as live, never as the demo workspace.
+ */
+export function normalizeGraphPayload(json: any, opts: { allowEmpty?: boolean } = {}): NormalizedGraph {
   if (!json || typeof json !== 'object') {
     throw new Error('Not a JSON object — expected { "nodes": [...], "edges": [...] }.');
   }
-  if (!Array.isArray(json.nodes) || json.nodes.length === 0) {
+  if (!Array.isArray(json.nodes) || (json.nodes.length === 0 && !opts.allowEmpty)) {
     throw new Error('Missing "nodes" array — export via curl http://127.0.0.1:9333/api/graph?limit=2000 > my-memories.json');
   }
   const nodes: Memory[] = [];
@@ -971,7 +975,7 @@ export function normalizeGraphPayload(json: any): NormalizedGraph {
     if (m) nodes.push(m);
     else skipped++;
   }
-  if (nodes.length === 0) {
+  if (nodes.length === 0 && !(opts.allowEmpty && json.nodes.length === 0)) {
     throw new Error('No valid memories found — every node needs an id, content and type.');
   }
   const ids = new Set(nodes.map((n) => n.id));
@@ -1107,7 +1111,7 @@ export async function initDataSource(baseOverride?: string): Promise<DataSourceI
   const base = resolveApiBase(baseOverride);
   try {
     const json = await fetchJSON(`${base}/api/graph?limit=2000&scope=all`);
-    const { nodes, edges } = normalizeGraphPayload(json);
+    const { nodes, edges } = normalizeGraphPayload(json, { allowEmpty: true });
     swapDataset(nodes, edges, {
       mode: 'live',
       baseUrl: base,

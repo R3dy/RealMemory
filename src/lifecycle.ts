@@ -177,7 +177,7 @@ function transaction<T>(db: DbConnection, fn: () => T): T {
 
 // ---------------------------------------------------------------------------
 
-export async function storeMemory(store: MemoryStore, input: StoreInput, reason?: string): Promise<Memory> {
+export async function storeMemory(store: MemoryStore, input: StoreInput, reason?: string, actor = "ui"): Promise<Memory> {
   const db = store.connection();
   const before = new Set(
     (db.prepare("SELECT id FROM memories").all() as Array<{ id: string }>).map((r) => r.id),
@@ -189,7 +189,7 @@ export async function storeMemory(store: MemoryStore, input: StoreInput, reason?
     type: memory.type,
     scope: memory.scope,
     after: snapshot(memory),
-  });
+  }, actor);
   return memory;
 }
 

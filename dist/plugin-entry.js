@@ -1,15 +1,28 @@
 import {
+  AROUSAL_TEMP_DELTA,
+  AROUSAL_THRESHOLD,
+  OVERRIDE_CONFIDENCE_DEC,
+  addRule,
   appendToSystemLast,
+  buildReflexCache,
   checkSentinelLanded,
+  compileRule,
+  computeArousal,
   createProbeState,
+  decideAction,
+  decrementRuleConfidence,
+  emptyArousalTracker,
+  emptyReflexCache,
+  matchCall,
+  matchTool,
+  pushArousalSignal,
   pushSentinel,
   recordHookFired,
   recordLandsOutcome,
   resetProbeForSession,
   resolveHostVersion
-} from "./chunk-PF4LM3FY.js";
+} from "./chunk-MDOAOOZB.js";
 import {
-  getAffectBias,
   inferDomainFromPath,
   isSustainedNegative,
   loadAffect,
@@ -18,10 +31,9 @@ import {
 } from "./chunk-UJBYGW3C.js";
 import {
   classifyIntent,
-  deriveProjectId,
   dynamicLimit,
   evaluateDelta
-} from "./chunk-ZV65OZDS.js";
+} from "./chunk-5E5U3VMH.js";
 import {
   MemoryStore,
   buildSummarizationPrompt,
@@ -29,14 +41,18 @@ import {
   formatRecallResults,
   loadConfig,
   parseSummarizationResponse
-} from "./chunk-OFJ4UXJU.js";
+} from "./chunk-5CHZUDSY.js";
+import "./chunk-B5S5KXU7.js";
 import "./chunk-KBPDWWWR.js";
 import {
   loadTraits,
   saveTraits,
   updateTraits
 } from "./chunk-5H4UUIRU.js";
-import "./chunk-B5S5KXU7.js";
+import {
+  deriveProjectId
+} from "./chunk-HMI4AK3R.js";
+import "./chunk-I2TEX3FE.js";
 
 // src/brain-events.ts
 var BRAIN_EVENT_KINDS = [
@@ -341,204 +357,6 @@ async function assembleIdentity(store, opts = {}, sustainedNegativeDomains) {
     content: lines.join("\n"),
     memoryIds
   };
-}
-
-// src/reflex.ts
-var REFLEX_WEIGHT_FLOOR = 0.3;
-var REFLEX_RULE_CAP = 100;
-var AROUSAL_TEMP_DELTA = 0.15;
-var AROUSAL_THRESHOLD = 0.3;
-var AROUSAL_NORMALIZATION = 3;
-var AROUSAL_WEIGHT_CORRECTION = 1;
-var AROUSAL_WEIGHT_BLOCK = 0.8;
-var AROUSAL_WEIGHT_HIGH_SURPRISE = 0.6;
-var AROUSAL_WINDOW = 5;
-var PREFERENCES_CAP = 10;
-var SEARCH_LIMIT = 200;
-var NOTE_MAX_LENGTH = 120;
-function emptyReflexCache() {
-  return {
-    rules: [],
-    preferences: [],
-    arousal: 0,
-    builtAt: 0
-  };
-}
-function compileRule(memory) {
-  if (memory.type !== "lesson_learned") return null;
-  const metadata = memory.metadata ?? {};
-  const command = typeof metadata.command === "string" ? metadata.command : null;
-  const filePath = typeof metadata.filePath === "string" ? metadata.filePath : null;
-  let matcher = null;
-  let toolName;
-  if (command) {
-    toolName = "bash";
-    const cmdSubstring = command.slice(0, 100);
-    matcher = (call) => {
-      if (call.tool !== "bash") return false;
-      const callCommand = call.args?.command;
-      if (typeof callCommand !== "string") return false;
-      return callCommand.includes(cmdSubstring);
-    };
-  } else if (filePath) {
-    toolName = "read";
-    const pathSubstring = filePath.slice(0, 200);
-    matcher = (call) => {
-      if (call.tool !== "read") return false;
-      const callFilePath = call.args?.filePath;
-      if (typeof callFilePath !== "string") return false;
-      return callFilePath.includes(pathSubstring);
-    };
-  }
-  if (!matcher) return null;
-  const note = memory.content.length > NOTE_MAX_LENGTH ? `${memory.content.slice(0, NOTE_MAX_LENGTH - 3)}...` : memory.content;
-  let rewrite;
-  const rewriteMeta = metadata.rewrite ?? null;
-  if (rewriteMeta && typeof rewriteMeta.from === "string" && typeof rewriteMeta.to === "string" && rewriteMeta.from.length > 0) {
-    const from = rewriteMeta.from;
-    const to = rewriteMeta.to;
-    rewrite = (args) => {
-      const cmd = args?.command;
-      if (typeof cmd !== "string" || !cmd.includes(from)) return args;
-      return { ...args, command: cmd.split(from).join(to) };
-    };
-  }
-  const blockEligible = memory.category === "safety" || memory.category === "cost";
-  return {
-    memoryId: memory.id,
-    match: matcher,
-    rewrite,
-    blockEligible,
-    tool: toolName,
-    note,
-    salience: Math.max(0, Math.min(1, memory.weight)),
-    confidence: Math.max(0, Math.min(1, memory.confidence))
-  };
-}
-async function buildReflexCache(store, affect) {
-  const query = {
-    types: ["lesson_learned", "user_preference"],
-    minWeight: REFLEX_WEIGHT_FLOOR,
-    sortBy: "weight",
-    sortOrder: "desc",
-    limit: SEARCH_LIMIT
-  };
-  const results = await store.search(query);
-  const allMemories = [...results.memories];
-  const seenIds = new Set(allMemories.map((m) => m.id));
-  if (affect) {
-    for (const [domain, af] of Object.entries(affect)) {
-      if (!af || af.valence >= 0) continue;
-      const biasedFloor = Math.max(0, REFLEX_WEIGHT_FLOOR + getAffectBias(af.valence));
-      if (biasedFloor >= REFLEX_WEIGHT_FLOOR) continue;
-      try {
-        const extra = await store.search({
-          types: ["lesson_learned", "user_preference"],
-          domain,
-          minWeight: biasedFloor,
-          sortBy: "weight",
-          sortOrder: "desc",
-          limit: SEARCH_LIMIT
-        });
-        for (const m of extra.memories) {
-          if (!seenIds.has(m.id)) {
-            seenIds.add(m.id);
-            allMemories.push(m);
-          }
-        }
-      } catch {
-      }
-    }
-  }
-  const rules = [];
-  const preferences = [];
-  for (const memory of allMemories) {
-    if (memory.type === "user_preference") {
-      preferences.push(memory.content);
-      continue;
-    }
-    const rule = compileRule(memory);
-    if (rule) rules.push(rule);
-  }
-  rules.sort((a, b) => b.salience * b.confidence - a.salience * a.confidence);
-  return {
-    rules: rules.slice(0, REFLEX_RULE_CAP),
-    preferences: preferences.slice(0, PREFERENCES_CAP),
-    arousal: 0,
-    // Phase 1 stub — Phase 5 (arousal) populates this
-    builtAt: Date.now()
-  };
-}
-function matchCall(cache, call) {
-  if (!cache || cache.rules.length === 0) return null;
-  for (const rule of cache.rules) {
-    if (typeof rule.match === "function") {
-      if (rule.match(call)) return rule;
-    } else {
-      const callStr = `${call.tool} ${JSON.stringify(call.args ?? {})}`;
-      if (rule.match.test(callStr)) return rule;
-    }
-  }
-  return null;
-}
-function addRule(cache, rule) {
-  cache.rules.push(rule);
-  cache.rules.sort(
-    (a, b) => b.salience * b.confidence - a.salience * a.confidence
-  );
-  if (cache.rules.length > REFLEX_RULE_CAP) {
-    cache.rules.length = REFLEX_RULE_CAP;
-  }
-}
-var BLOCK_CONFIDENCE_FLOOR = 0.5;
-var REWRITE_CONFIDENCE_FLOOR = 0.3;
-var BLOCK_SALIENCE_FLOOR = 0.8;
-var REWRITE_SALIENCE_FLOOR = 0.5;
-var OVERRIDE_CONFIDENCE_DEC = 0.2;
-function decideAction(rule, inhibition) {
-  if (inhibition === "off" || rule === null) return "none";
-  if (inhibition === "warn") return "warn";
-  if (inhibition === "block" && rule.salience >= BLOCK_SALIENCE_FLOOR && rule.confidence >= BLOCK_CONFIDENCE_FLOOR && rule.blockEligible) {
-    return "block";
-  }
-  if (rule.salience >= REWRITE_SALIENCE_FLOOR && rule.confidence >= REWRITE_CONFIDENCE_FLOOR && rule.rewrite) {
-    return "rewrite";
-  }
-  return "warn";
-}
-function decrementRuleConfidence(cache, memoryId, amount) {
-  const rule = cache.rules.find((r) => r.memoryId === memoryId);
-  if (!rule) return;
-  rule.confidence = Math.max(0, rule.confidence - amount);
-  cache.rules.sort(
-    (a, b) => b.salience * b.confidence - a.salience * a.confidence
-  );
-}
-function emptyArousalTracker() {
-  return { signals: [] };
-}
-function computeArousal(tracker) {
-  if (tracker.signals.length === 0) return 0;
-  let sum = 0;
-  for (const s of tracker.signals) {
-    if (s.correction) sum += AROUSAL_WEIGHT_CORRECTION;
-    if (s.block) sum += AROUSAL_WEIGHT_BLOCK;
-    if (s.highSurprise) sum += AROUSAL_WEIGHT_HIGH_SURPRISE;
-  }
-  return Math.min(1, sum / AROUSAL_NORMALIZATION);
-}
-function pushArousalSignal(tracker, signal) {
-  tracker.signals.push(signal);
-  if (tracker.signals.length > AROUSAL_WINDOW) {
-    tracker.signals.shift();
-  }
-}
-function matchTool(cache, toolName) {
-  if (!cache || cache.rules.length === 0) return null;
-  for (const rule of cache.rules) {
-    if (rule.tool === toolName) return rule;
-  }
-  return null;
 }
 
 // src/predict.ts
@@ -1865,7 +1683,7 @@ async function realmemoryPlugin(ctx) {
           await store.recordMetric("memory_bloat_ratio", await store.getBloatRatio());
           const brainConfig = state.config;
           if (brainConfig.brain?.schemaFormation !== false) {
-            const { consolidatePass } = await import("./consolidate-GVQGGQEN.js");
+            const { consolidatePass } = await import("./consolidate-BZ2NHLQG.js");
             const rules = await consolidatePass(
               store,
               state.config

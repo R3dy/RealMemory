@@ -1,0 +1,159 @@
+/** Shapes returned by the service endpoints (src/service/daemon.ts). */
+
+export interface ProjectInfo {
+  id: string;
+  name: string;
+  slug: string;
+  kind: 'codebase' | 'knowledge-base' | 'directory';
+  purpose: string;
+  rootHint: string | null;
+  gitRemote: string | null;
+  createdAt: string;
+  updatedAt: string;
+  memories?: number;
+  lastActivity?: string | null;
+  profiles?: ProfileInfo[];
+}
+
+export interface ProfileInfo {
+  id: string;
+  projectId: string;
+  slug: string;
+  name: string;
+  role: string;
+  principles: string[];
+  preferences: string[];
+}
+
+export interface IngestOptions {
+  readme: boolean;
+  docs: boolean;
+  instructions: boolean;
+  manifests: boolean;
+  layout: boolean;
+  attachLegacy: boolean;
+  useModel: boolean;
+  maxDocs: number;
+}
+
+export interface ScanResult {
+  detection: {
+    path: string;
+    gitRemote: string | null;
+    project: ProjectInfo | null;
+    matchedBy: string | null;
+    legacyMemoryCount: number;
+    marker: { projectId: string; name: string } | null;
+  };
+  suggestedName: string;
+  suggestedPurpose: string;
+  suggestedKind: ProjectInfo['kind'];
+  fileCount: number;
+  truncated: boolean;
+  languages: Array<{ name: string; files: number }>;
+  topLevel: Array<{ name: string; files: number; dir: boolean }>;
+  manifests: string[];
+  readme: string | null;
+  docs: string[];
+  instructionFiles: Array<{ path: string; bytes: number; hasManagedBlock: boolean }>;
+}
+
+export interface IngestJob {
+  id: string;
+  projectId: string;
+  status: 'running' | 'completed' | 'failed';
+  progress: { step: string; done: number; total: number; stored: number; reinforced: number; attached: number; warnings: string[] };
+  error: string | null;
+}
+
+export interface InstructionPreview {
+  root: string;
+  files: Array<{ name: 'AGENTS.md' | 'SOUL.md' | 'CLAUDE.md'; path: string; exists: boolean; current: string | null; proposed: string; block: string }>;
+}
+
+export interface ClientSnippet {
+  client: string;
+  label: string;
+  where: string;
+  code: string;
+  language: string;
+  instructions: string;
+}
+
+export interface ConnectInfo {
+  local: ClientSnippet[];
+  remote: ClientSnippet[] | null;
+  remoteEnabled: boolean;
+  remoteBase: string | null;
+  remoteListening: boolean;
+  remoteError: string | null;
+}
+
+export interface TokenInfo {
+  id: string;
+  label: string;
+  projectId: string | null;
+  profileSlug: string | null;
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+
+export interface AgentSessionRow {
+  id: string;
+  project_id: string | null;
+  profile_slug: string | null;
+  client: string | null;
+  token_id: string | null;
+  via: string;
+  started_at: string;
+  last_seen_at: string;
+  ended_at: string | null;
+  calls: number;
+}
+
+export interface ServiceStatus {
+  running: boolean;
+  pid: number;
+  version: string;
+  startedAt: string;
+  uptimeSeconds: number;
+  port: number;
+  url: string;
+  managedBy: string;
+  brain: { brainId: string; brainName: string };
+  storagePath: string;
+  memories: number;
+  projects: number;
+  openSessions: number;
+  remote: { enabled: boolean; host: string; port: number; publicUrl?: string; tlsCert?: string; listening: boolean; error: string | null; base: string | null; lan: string[] };
+  autostart: { platform: string; method: string; enabled: boolean; file: string | null; note: string };
+  maintenance: { enabled: boolean; intervalHours: number; last: null | { finishedAt: string; decayed: boolean; duplicatesMerged: number; rulesFormed: number; telemetryTrimmed: number; errors: string[] } };
+  restartRequired: string[];
+  files: { home: string; settings: string; log: string; bin: string };
+  platform: string;
+  node: string;
+  commands: { start: string; stop: string; status: string };
+}
+
+export interface PublicSettings {
+  brainId: string;
+  brainName: string;
+  storagePath: string;
+  port: number;
+  remote: { enabled: boolean; host: string; port: number; publicUrl?: string; tlsCert?: string; tlsKey?: string };
+  embedding: { mode: 'local' | 'remote' | 'off'; model: string; apiUrl?: string; apiKeySet: boolean; apiKeyHint: string | null };
+  processing: { provider: 'none' | 'anthropic' | 'openai' | 'openrouter' | 'openai-compatible'; model: string; apiUrl?: string; apiKeySet: boolean; apiKeyHint: string | null };
+  maintenance: { enabled: boolean; intervalHours: number };
+  bridgeAutoStart: boolean;
+  importedFrom?: string;
+}
+
+export function ago(iso: string | null | undefined): string {
+  if (!iso) return 'never';
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}

@@ -1,0 +1,394 @@
+import { z } from "zod";
+import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { MemoryStore } from "../store";
+import type { Memory, MemoryType, RelationshipType } from "../types";
+import { storeMemory, relateMemories, deweightMemory, archiveMemory, readAnyMemory, reinforceMemory } from "../lifecycle";
+import { runRecallTrace } from "../recall-trace";
+import { buildReflexCache, matchCall, decideAction, type InhibitionLevel } from "../reflex";
+import { listKnowledge, ruleText } from "../knowledge";
+import type { Principal } from "./auth";
+import { getProfile, getProject, listProjects, type AgentProfile, type Project } from "./projects";
+
+/** One MCP session as the service sees it. */
+export interface AgentSession {
+  id: string;
+  via: "local" | "remote";
+  principal: Principal;
+  projectId: string | null;
+  profileSlug: string | null;
+  client: string | null;
+}
+
+/** A tool the service exposes over MCP. Handlers return the text the agent reads. */
+export interface AgentTool {
+  name: string;
+  description: string;
+  inputSchema: Tool["inputSchema"];
+  handler: (args: Record<string, unknown>, session: AgentSession) => Promise<string>;
+}
+
+/**
+ * The text every MCP client receives in the initialize response
+ * (`instructions`). Clients that show server instructions to the model get
+ * the workflow without any project file; the generated AGENTS.md repeats it.
+ */
+export const SERVER_INSTRUCTIONS = `RealMemory is the long-term memory for this project, shared by every agent that works on it.
+Workflow:
+1. At the start of each task call get_context with a one-line description of the task. It returns the project, your role, the rules in force and the memories relevant to the task.
+2. Call recall before you rely on an assumption about this project (how to build, deploy, test, who decided what).
+3. Call check_action before risky or irreversible commands (deploys, deletes, migrations, force pushes).
+4. Call report as things happen: kind=discovery (a fact about the project), correction (you or the user fixed a wrong belief; pass supersedes with the old memory id), decision, preference (how the user wants things done), lesson (what worked or failed), procedure (how to do a recurring task). Call report with kind=checkpoint before you finish or hand off.
+Write each report as a self-contained sentence someone else could act on. Never include secrets, tokens or passwords.
+If no project is selected, call list_projects and then select_project.`;
+
+function zodToInputSchema(schema: z.ZodType): Tool["inputSchema"] {
+  const json = z.toJSONSchema(schema, { io: "input" }) as Record<string, unknown>;
+  delete json.$schema;
+  if (json.type !== "object") return { type: "object", properties: {} };
+  return json as Tool["inputSchema"];
+}
+
+const memoryTypes = [
+  "user_preference",
+  "task_pattern",
+  "codebase_fact",
+  "lesson_learned",
+  "session_summary",
+  "contextual_note",
+] as const;
+
+/** How report kinds map onto memory types. */
+export const REPORT_KINDS: Record<string, { type: MemoryType; category: string; confidence: number }> = {
+  discovery: { type: "codebase_fact", category: "discovery", confidence: 0.6 },
+  decision: { type: "codebase_fact", category: "decision", confidence: 0.75 },
+  correction: { type: "lesson_learned", category: "correction", confidence: 0.8 },
+  preference: { type: "user_preference", category: "preference", confidence: 0.8 },
+  lesson: { type: "lesson_learned", category: "lesson", confidence: 0.65 },
+  procedure: { type: "task_pattern", category: "procedure", confidence: 0.65 },
+  checkpoint: { type: "session_summary", category: "checkpoint", confidence: 0.55 },
+};
+
+const getContextSchema = z.object({
+  task: z.string().optional().describe("One line: what you are about to work on. Used to pull the relevant memories."),
+  limit: z.number().int().min(1).max(20).optional().default(8),
+});
+const recallSchema = z.object({
+  query: z.string().describe("What you want to know, in plain words."),
+  limit: z.number().int().min(1).max(20).optional().default(6),
+  types: z.array(z.enum(memoryTypes)).optional(),
+  scope: z.enum(["project", "global", "all"]).optional().default("all"),
+});
+const reportSchema = z.object({
+  kind: z.enum(["discovery", "decision", "correction", "preference", "lesson", "procedure", "checkpoint"]),
+  content: z.string().min(3).describe("A self-contained statement someone else could act on."),
+  tags: z.array(z.string()).optional().default([]),
+  ref: z.string().optional().describe("Where it came from: a file path, PR, issue, commit or URL."),
+  supersedes: z.string().optional().describe("Id of a memory this corrects or replaces. It is weakened and linked as contradicted."),
+  command: z.string().optional().describe("For lessons/corrections about a shell command: the command substring check_action should match."),
+  filePath: z.string().optional().describe("For lessons/corrections about a file: the path substring check_action should match."),
+  severity: z.enum(["info", "safety", "cost"]).optional().default("info").describe("safety or cost lets check_action block the matching command."),
+  scope: z.enum(["project", "global"]).optional().default("project").describe("global only for things true in every project (user preferences)."),
+});
+const checkActionSchema = z.object({
+  action: z.string().describe("What you are about to do, in plain words."),
+  tool: z.string().optional().default("bash").describe("bash, read, edit, write, deploy, ..."),
+  command: z.string().optional().describe("The exact shell command, if any."),
+  filePath: z.string().optional(),
+});
+const selectProjectSchema = z.object({
+  project: z.string().describe("Project id (prj_...), slug, or name from list_projects."),
+  profile: z.string().optional().describe("Agent profile slug. Defaults to the project's first profile."),
+});
+const searchSchema = z.object({
+  types: z.array(z.enum(memoryTypes)).optional(),
+  tags: z.array(z.string()).optional(),
+  category: z.string().optional(),
+  scope: z.enum(["project", "global", "all"]).optional().default("all"),
+  sortBy: z.enum(["weight", "created", "updated", "confidence"]).optional().default("weight"),
+  limit: z.number().int().min(1).max(50).optional().default(20),
+  offset: z.number().int().min(0).optional().default(0),
+});
+const idSchema = z.object({ id: z.string() });
+const relateSchema = z.object({
+  sourceId: z.string(),
+  targetId: z.string(),
+  type: z.enum(["reinforces", "contradicts", "extends", "exception_to", "derived_from"]),
+  reason: z.string().optional(),
+});
+const reinforceSchema = z.object({ id: z.string(), reason: z.string().optional() });
+const archiveSchema = z.object({ id: z.string(), reason: z.string().describe("Why it should stop surfacing.") });
+
+function short(m: Pick<Memory, "id" | "type" | "content" | "weight" | "scope">, extra = ""): string {
+  const text = m.content.length > 500 ? `${m.content.slice(0, 497)}...` : m.content;
+  return `- [${m.id}] (${m.type}${m.scope === "global" ? ", global" : ""}${extra}) ${text.replace(/\s+/g, " ")}`;
+}
+
+function profileBlock(profile: AgentProfile | null): string[] {
+  if (!profile) return ["No agent profile is set for this project. Work as a careful general-purpose engineer."];
+  const lines = [`Profile: ${profile.name} (\`${profile.slug}\`)`];
+  if (profile.role) lines.push(`Role: ${profile.role}`);
+  if (profile.principles.length) lines.push("Principles:", ...profile.principles.map((p) => `- ${p}`));
+  if (profile.preferences.length) lines.push("Working preferences:", ...profile.preferences.map((p) => `- ${p}`));
+  return lines;
+}
+
+/**
+ * Build the MCP tool set for a service session. Every tool is scoped to the
+ * session's project (plus global memories); a token limited to one project
+ * can never select another.
+ */
+export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => InhibitionLevel } = {}): AgentTool[] {
+  const db = () => root.connection();
+
+  const requireProject = (s: AgentSession): { project: Project; store: MemoryStore; profile: AgentProfile | null } => {
+    if (!s.projectId) {
+      throw new Error("No project is selected for this connection. Call list_projects, then select_project.");
+    }
+    const project = getProject(db(), s.projectId);
+    if (!project) throw new Error(`Project ${s.projectId} is not known to this brain. Call list_projects.`);
+    return { project, store: root.forProject(project.id), profile: getProfile(db(), project.id, s.profileSlug) };
+  };
+
+  const visible = (s: AgentSession, id: string): Memory => {
+    const m = readAnyMemory(root, id);
+    const row = db().prepare("SELECT project_id FROM memories WHERE id = ?").get(id) as { project_id: string | null } | undefined;
+    if (!m || !row || (row.project_id !== null && row.project_id !== s.projectId)) throw new Error(`Memory ${id} not found in this project.`);
+    return m;
+  };
+
+  const actor = (s: AgentSession) => `agent:${s.profileSlug ?? "agent"}${s.client ? `@${s.client}` : ""}`;
+
+  return [
+    {
+      name: "get_context",
+      description:
+        "Start here. Returns this project's summary, your role and working preferences, the rules in force, recent decisions and checkpoints, and the memories relevant to your task.",
+      inputSchema: zodToInputSchema(getContextSchema),
+      handler: async (args, s) => {
+        const p = getContextSchema.parse(args);
+        const { project, store, profile } = requireProject(s);
+        const out: string[] = [`# ${project.name} (\`${project.id}\`)`];
+        if (project.purpose) out.push(project.purpose);
+        out.push("", "## You", ...profileBlock(profile));
+
+        const rules = listKnowledge(db(), { status: "active" }).filter((k) => k.projectId === project.id || k.scope === "global");
+        const prefs = await store.search({ types: ["user_preference", "task_pattern"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: 8 });
+        if (rules.length || prefs.memories.length) {
+          out.push("", "## Rules and preferences in force");
+          for (const k of rules.slice(0, 6)) out.push(`- [${k.code}] ${ruleText(k).replace(/\s+/g, " ")}`);
+          for (const m of prefs.memories) out.push(short(m));
+        }
+
+        const recent = await store.search({ types: ["session_summary", "codebase_fact"], scope: "project", sortBy: "created", sortOrder: "desc", limit: 12 });
+        const notable = recent.memories.filter((m) => m.type === "session_summary" || m.category === "decision" || m.category === "correction").slice(0, 5);
+        if (notable.length) {
+          out.push("", "## Recent decisions and checkpoints");
+          for (const m of notable) out.push(short(m, `, ${m.createdAt.slice(0, 10)}`));
+        }
+
+        if (p.task && p.task.trim()) {
+          const trace = await runRecallTrace(store, { query: p.task, scope: "all", limit: p.limit, origin: "agent" });
+          out.push("", `## Relevant to: ${p.task.trim()}`);
+          if (trace.selected.length === 0) out.push("Nothing stored matches this task yet.");
+          for (const e of trace.selected) out.push(short({ id: e.id, type: e.type as MemoryType, content: e.content, weight: e.weight, scope: e.scope as "project" }));
+          for (const e of trace.related.slice(0, 4)) out.push(`  - linked (${e.relationship ?? "related"}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
+        } else {
+          const top = await store.search({ scope: "project", sortBy: "weight", sortOrder: "desc", limit: p.limit });
+          if (top.memories.length) {
+            out.push("", "## Most important project memories");
+            for (const m of top.memories) out.push(short(m));
+          }
+        }
+        const total = (db().prepare("SELECT COUNT(*) AS c FROM memories WHERE status = 'active' AND project_id = ?").get(project.id) as { c: number }).c;
+        out.push("", `${total} active memories in this project. Use recall for anything specific, and report what you learn.`);
+        return out.join("\n");
+      },
+    },
+    {
+      name: "recall",
+      description: "Search this project's memory (and global memories) for anything relevant to a question. Semantic plus keyword, follows links between memories.",
+      inputSchema: zodToInputSchema(recallSchema),
+      handler: async (args, s) => {
+        const p = recallSchema.parse(args);
+        const { store } = requireProject(s);
+        const trace = await runRecallTrace(store, { query: p.query, scope: p.scope, limit: p.limit, types: p.types as MemoryType[] | undefined, origin: "agent" });
+        if (!trace.selected.length) return `No memories match "${p.query}". If you find the answer, report it.`;
+        const out = trace.selected.map((e) => short({ id: e.id, type: e.type as MemoryType, content: e.content, weight: e.weight, scope: e.scope as "project" }, e.score !== undefined ? `, score ${e.score}` : ""));
+        for (const e of trace.related.slice(0, 5)) out.push(`  - linked (${e.relationship ?? "related"}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
+        return out.join("\n");
+      },
+    },
+    {
+      name: "report",
+      description:
+        "Record what you learned so future agents know it: discovery, decision, correction (pass supersedes), preference, lesson, procedure, or checkpoint (a short summary of where the work stands before you stop). Duplicates reinforce the existing memory.",
+      inputSchema: zodToInputSchema(reportSchema),
+      handler: async (args, s) => {
+        const p = reportSchema.parse(args);
+        const { project, store } = requireProject(s);
+        const kind = REPORT_KINDS[p.kind];
+        const category = p.severity !== "info" && kind.type === "lesson_learned" ? p.severity : kind.category;
+        const metadata: Record<string, unknown> = { reportKind: p.kind, reportedBy: s.profileSlug, client: s.client, via: s.via };
+        if (p.command) metadata.command = p.command;
+        if (p.filePath) metadata.filePath = p.filePath;
+        let superseded: Memory | null = null;
+        if (p.supersedes) superseded = visible(s, p.supersedes);
+        const refType = p.ref ? (/^https?:/.test(p.ref) ? "url" : /^#?\d+$/.test(p.ref) ? "pr" : /^[0-9a-f]{7,40}$/.test(p.ref) ? "commit" : "file") : undefined;
+        const before = db().prepare("SELECT 1 FROM memories WHERE content = ? AND status = 'active'").get(p.content.trim());
+        const m = await storeMemory(
+          store,
+          {
+            content: p.content.trim().slice(0, 4000),
+            type: kind.type,
+            scope: p.scope,
+            category,
+            tags: [...new Set([...p.tags.map(String), `report:${p.kind}`])].slice(0, 20),
+            confidence: kind.confidence,
+            source: { project: project.id, session: s.id, ...(p.ref ? { ref: p.ref, refType } : {}) },
+            metadata,
+          },
+          `report:${p.kind}`,
+          actor(s),
+        );
+        const lines = [`${before ? "Reinforced" : "Recorded"} ${p.kind} as [${m.id}] (${m.type}) in ${project.name}.`];
+        if (superseded && superseded.id !== m.id) {
+          try {
+            await relateMemories(store, m.id, superseded.id, "contradicts", `correction by ${actor(s)}`);
+          } catch {
+            // already linked
+          }
+          await deweightMemory(store, superseded.id, `superseded by ${m.id}`);
+          lines.push(`Weakened the superseded memory [${superseded.id}] and linked it as contradicted.`);
+        }
+        if (p.command || p.filePath) lines.push("check_action will now surface this when a matching action comes up.");
+        return lines.join("\n");
+      },
+    },
+    {
+      name: "check_action",
+      description:
+        "Before a risky or irreversible action, ask whether stored lessons, corrections or preferences say anything about it. Returns allow, warn or block with the memories behind it.",
+      inputSchema: zodToInputSchema(checkActionSchema),
+      handler: async (args, s) => {
+        const p = checkActionSchema.parse(args);
+        const { store } = requireProject(s);
+        const cache = await buildReflexCache(store);
+        const callArgs: Record<string, unknown> = {};
+        if (p.command) callArgs.command = p.command;
+        if (p.filePath) callArgs.filePath = p.filePath;
+        const tool = p.tool === "edit" || p.tool === "write" ? "read" : p.tool;
+        const rule = matchCall(cache, { tool, args: callArgs });
+        const decision = decideAction(rule, opts.inhibition?.() ?? "block");
+        const out: string[] = [];
+        if (rule && decision !== "none") {
+          out.push(`${decision === "block" ? "BLOCK" : "WARN"}: [${rule.memoryId}] ${rule.note}`);
+          if (decision === "block") out.push("Do not run this as written. Tell the user what memory blocked it; they can override.");
+        }
+        const query = [p.action, p.command, p.filePath].filter(Boolean).join(" ");
+        const related = await store.recall({ query, scope: "all", limit: 4, types: ["lesson_learned", "user_preference", "task_pattern"], traverse: false });
+        const extra = related.filter((r) => r.memory.id !== rule?.memoryId);
+        if (extra.length) {
+          out.push(rule ? "Also consider:" : "No hard rule matched. Related lessons and preferences:");
+          for (const r of extra) out.push(short(r.memory));
+        }
+        if (!out.length) return "ALLOW: nothing stored about this action. If it teaches you something, report it.";
+        if (!rule || decision === "none") out.unshift("ALLOW (with notes):");
+        return out.join("\n");
+      },
+    },
+    {
+      name: "list_projects",
+      description: "List the projects in this brain with their agent profiles. Use with select_project when no project is selected.",
+      inputSchema: zodToInputSchema(z.object({})),
+      handler: async (_args, s) => {
+        const limit = s.principal.kind === "token" ? s.principal.projectId : null;
+        const rows = listProjects(db()).filter((p) => !limit || p.id === limit);
+        if (!rows.length) return "No projects yet. Onboard one in the RealMemory app (Projects > Onboard a project).";
+        return rows
+          .map((p) => `- ${p.name} \`${p.id}\` (${p.kind}, ${p.memories} memories)${p.id === s.projectId ? " <- selected" : ""}\n  profiles: ${p.profiles.map((f) => f.slug).join(", ") || "none"}${p.purpose ? `\n  ${p.purpose.slice(0, 200)}` : ""}`)
+          .join("\n");
+      },
+    },
+    {
+      name: "select_project",
+      description: "Bind this connection to a project and agent profile (needed when the connection URL did not name one).",
+      inputSchema: zodToInputSchema(selectProjectSchema),
+      handler: async (args, s) => {
+        const p = selectProjectSchema.parse(args);
+        let project = getProject(db(), p.project);
+        if (!project) project = listProjects(db()).find((x) => x.name.toLowerCase() === p.project.toLowerCase()) ?? null;
+        if (!project) throw new Error(`No project matches "${p.project}". Call list_projects.`);
+        if (s.principal.kind === "token" && s.principal.projectId && s.principal.projectId !== project.id) {
+          throw new Error("This connection token is limited to another project.");
+        }
+        const profile = getProfile(db(), project.id, p.profile ?? null);
+        if (p.profile && !profile) throw new Error(`Project ${project.name} has no profile "${p.profile}".`);
+        s.projectId = project.id;
+        s.profileSlug = profile?.slug ?? null;
+        return `Selected ${project.name} (\`${project.id}\`)${profile ? ` as ${profile.name} (\`${profile.slug}\`)` : ""}. Call get_context next.`;
+      },
+    },
+    {
+      name: "search",
+      description: "Filtered listing of memories (by type, tags, category, date order) when you need a deterministic list rather than relevance.",
+      inputSchema: zodToInputSchema(searchSchema),
+      handler: async (args, s) => {
+        const p = searchSchema.parse(args);
+        const { store } = requireProject(s);
+        const r = await store.search({ ...p, types: p.types as MemoryType[] | undefined, sortOrder: "desc" });
+        if (!r.memories.length) return "No memories match.";
+        return [`${r.total} match; showing ${r.memories.length} from ${r.offset}.`, ...r.memories.map((m) => short(m, `, w ${m.weight.toFixed(2)}`))].join("\n");
+      },
+    },
+    {
+      name: "get_memory",
+      description: "Read one memory in full by id, with its links.",
+      inputSchema: zodToInputSchema(idSchema),
+      handler: async (args, s) => {
+        const p = idSchema.parse(args);
+        requireProject(s);
+        visible(s, p.id);
+        const full = await root.get(p.id, true);
+        const { embedding: _e, ...rest } = full as unknown as Record<string, unknown>;
+        return JSON.stringify(rest, null, 2);
+      },
+    },
+    {
+      name: "relate",
+      description: "Link two memories: reinforces, contradicts, extends, exception_to, derived_from.",
+      inputSchema: zodToInputSchema(relateSchema),
+      handler: async (args, s) => {
+        const p = relateSchema.parse(args);
+        const { store } = requireProject(s);
+        visible(s, p.sourceId);
+        visible(s, p.targetId);
+        await relateMemories(store, p.sourceId, p.targetId, p.type as RelationshipType, p.reason ?? `linked by ${actor(s)}`);
+        return `Linked [${p.sourceId}] ${p.type} [${p.targetId}].`;
+      },
+    },
+    {
+      name: "reinforce",
+      description: "Confirm a memory proved right again (raises its weight). Use instead of reporting the same thing twice.",
+      inputSchema: zodToInputSchema(reinforceSchema),
+      handler: async (args, s) => {
+        const p = reinforceSchema.parse(args);
+        const { store } = requireProject(s);
+        visible(s, p.id);
+        const m = await reinforceMemory(store, p.id, p.reason ?? `confirmed by ${actor(s)}`);
+        return `Reinforced [${m.id}]; weight is now ${m.weight.toFixed(2)}.`;
+      },
+    },
+    {
+      name: "archive",
+      description: "Stop a memory from surfacing because it is wrong or obsolete (reversible in the app). Prefer report kind=correction with supersedes when there is a replacement.",
+      inputSchema: zodToInputSchema(archiveSchema),
+      handler: async (args, s) => {
+        const p = archiveSchema.parse(args);
+        const { store } = requireProject(s);
+        visible(s, p.id);
+        archiveMemory(store, p.id, `${p.reason} (${actor(s)})`);
+        return `Archived [${p.id}]. It can be restored in the RealMemory app.`;
+      },
+    },
+  ];
+}

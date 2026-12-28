@@ -13,27 +13,15 @@ Long-term memory for AI coding agents. Open source, from RealHax.
 
 <img src="./docs/screenshots/brain-studio.jpg" alt="Brain Studio, the RealMemory UI" width="100%"/>
 
-Every new agent session starts from zero. RealMemory gives your agent a local
-database of what it has learned: your preferences, facts about the codebase,
-mistakes it made and how they were fixed. Relevant memories are pulled back in
-automatically when they matter, and old ones fade out on their own.
+Every new agent session starts from zero. RealMemory gives your agents a
+shared, local memory of what they have learned about a project: your
+preferences, facts about the codebase, decisions, mistakes and how they were
+fixed. It runs as a small background service on your machine with a web app,
+and any MCP client can use it. No hooks or plugins are needed.
 
-It runs on your machine. The store is a SQLite file, embeddings come from a
-small local model, and nothing is sent anywhere.
-
-## What you get
-
-- **Automatic recall.** Relevant memories are added to the agent's context at
-  the start of a session and when your message matches something it knows.
-- **Automatic capture.** Failed commands, config reads and lessons are saved
-  as the agent works.
-- **Ranking that ages.** Each memory has a weight from how recent, relevant,
-  often used and trusted it is. Unused memories archive themselves.
-- **Linked memories.** Memories can support, contradict, extend or be an
-  exception to each other, and recall follows those links.
-- **An MCP server**, so any MCP client can store and search the same memory.
-- **A local UI** at `http://127.0.0.1:9333` to see what the agent remembers
-  and fix it.
+The store is a SQLite file, embeddings come from a small local model, and
+nothing leaves your machine unless you turn on remote access or add a model
+key.
 
 ## Install
 
@@ -42,60 +30,121 @@ There is no build step.
 
 ```bash
 git clone https://github.com/R3dy/RealMemory.git ~/RealMemory
-cd ~/RealMemory && npm install
+cd ~/RealMemory && npm install && npm link   # npm link adds the `realmemory` command
 ```
 
-Then connect your agent.
+Without `npm link`, use `node ~/RealMemory/dist/bin.js` wherever this README
+says `realmemory`.
 
-**Claude Code.** Add the MCP server for every project and install the skill
-that tells Claude when to recall and when to store. Restart Claude Code.
+## Start it
 
 ```bash
-claude mcp add --scope user realmemory -- node ~/RealMemory/dist/bin.js
-mkdir -p ~/.claude/skills
-cp -r ~/RealMemory/skills/realmemory ~/.claude/skills/
+realmemory start      # runs in the background
+realmemory open       # opens the app at http://127.0.0.1:9333
 ```
 
-**OpenCode.** Add this to `opencode.json` and restart OpenCode. Use the full
-path to your clone (run `pwd` in the folder).
+The service keeps running when you close the browser or an agent. Manage it
+from the app (Settings) or the command line:
+
+```bash
+realmemory status     # running or not, where, and whether it starts at login
+realmemory stop
+realmemory restart
+realmemory enable     # start at login (disable turns that off)
+realmemory logs
+```
+
+If you stopped it from the app, the app is gone too, so start it again with
+`realmemory start`. Agents connected through `realmemory mcp` also start it
+when they need it.
+
+| | Start, stop, status | Start at login |
+|---|---|---|
+| Linux | yes | systemd user service, or an XDG autostart entry when there is no systemd user session |
+| macOS | yes | LaunchAgent (`~/Library/LaunchAgents/io.realhax.realmemory.plist`) |
+| Windows | yes | a Task Scheduler task that runs at logon |
+
+Start, stop, restart and status were tested on Linux. The macOS and Windows
+login entries are written by `realmemory enable` but have not been tested on
+those systems yet.
+
+## Onboard a project
+
+In the app, open **Projects > Onboard a project** and pick a folder: a
+codebase, a docs folder or any directory. The wizard asks what it is for, what
+to learn first (README, docs, manifests, existing AGENTS.md or CLAUDE.md
+rules), and who the agent is there: its role and your working preferences.
+
+RealMemory then reads the folder and stores what it found. If you used an older
+RealMemory with OpenCode, memories it saved for that folder are attached to the
+project. Nothing else is changed. You then review the generated `AGENTS.md`,
+`SOUL.md` and `CLAUDE.md` before anything is written. RealMemory only edits its
+own marked block in those files and backs up the old version, so your own
+instructions stay as they were.
+
+Onboarding works without an API key. To let a model summarize documents, add
+a provider and key in **Settings > Processing model** (Anthropic, OpenAI,
+OpenRouter or any OpenAI-compatible endpoint). Keys stay in RealMemory's
+settings file and are never sent to the browser.
+
+## Connect an agent
+
+**Connect an agent** in the app shows the exact settings for your project. On
+the same machine every client uses the stdio bridge:
+
+```bash
+# Claude Code
+claude mcp add --scope user realmemory -- realmemory mcp
+```
+
+```toml
+# Codex: ~/.codex/config.toml
+[mcp_servers.realmemory]
+command = "realmemory"
+args = ["mcp"]
+```
 
 ```json
-{
-  "plugin": ["/home/you/RealMemory"],
-  "mcp": {
-    "realmemory": {
-      "type": "local",
-      "command": ["node", "/home/you/RealMemory/dist/bin.js"]
-    }
-  },
-  "skills": ["/home/you/RealMemory/skills"]
-}
+// OpenCode: opencode.json
+{ "mcp": { "realmemory": { "type": "local", "command": ["realmemory", "mcp"] } } }
 ```
 
-The plugin recalls and captures automatically, the MCP entry adds the tools,
-and the skills teach the agent to use them. The store is created at
-`~/.opencode/realmemory/data.db`. Installing the plugin from a git URL
-(`realmemory@git+https://...`) fails on current OpenCode, so use the local
-path.
+The bridge works out which project you are in from the folder the agent runs
+in (`.realmemory/project.json`, then the git remote), so one global entry
+covers every project. Claude Code reads `CLAUDE.md`, which imports `AGENTS.md`
+and `SOUL.md`. Codex and OpenCode read `AGENTS.md`.
 
-**Any other MCP client** (Cursor, Windsurf, Claude Desktop and others). Point
-it at the server with the full path to your clone:
+Agents follow a short workflow from those files and from the server itself:
+`get_context` at the start of a task, `recall` before relying on an
+assumption, `check_action` before risky commands, and `report` for
+discoveries, decisions, corrections, lessons and checkpoints.
 
-```json
-{
-  "mcpServers": {
-    "realmemory": {
-      "command": "node",
-      "args": ["/home/you/RealMemory/dist/bin.js"]
-    }
-  }
-}
+### From another machine
+
+Turn on **Settings > Remote access**, then in **Connect an agent** choose
+"Another machine" and create a connection token. The token is shown once, can
+be limited to one project, and can be revoked at any time. On the other
+machine:
+
+```bash
+export REALMEMORY_TOKEN=rmt_...
+claude mcp add --transport http realmemory 'http://your-host:9334/mcp/prj_xxxx?profile=maintainer' \
+  --header "Authorization: Bearer $REALMEMORY_TOKEN"
 ```
+
+A token gives access to the memory only, not to your code. The remote
+listener speaks plain HTTP unless you give it a TLS certificate in Settings,
+so use it on a network you trust or behind a TLS proxy or VPN.
+
+### Older setup
+
+The OpenCode plugin and the plain stdio server (`node dist/bin.js` with no
+arguments) still work as before. They read and write the same database, so you
+can move to the service at your own pace. See [AGENTS.md](./AGENTS.md#older-setup-plugin-and-stdio-server).
 
 ## The UI
 
-It opens on your own machine only and starts with the server. Turn it off with
-`"autoStartBrowser": false` or `--no-browser`.
+The app is served by the service on your own machine only (127.0.0.1).
 
 | | |
 |---|---|
@@ -134,8 +183,15 @@ good a model is. With `summaryProvider` set in your config, it uses that model.
 
 ## Configuration
 
-Optional. Put a JSON file at `~/.config/opencode/realmemory.json`, or
-`.realmemory/config.json` in a project to override it there:
+The service keeps its settings in `~/.config/realmemory/settings.json`
+(`%APPDATA%\realmemory` on Windows, or `$REALMEMORY_HOME`), and you change them
+in the app. On first start it copies the store path and embedding model from
+an older `~/.config/opencode/realmemory.json`, so it opens the database you
+already have.
+
+The OpenCode plugin and the plain stdio server still read
+`~/.config/opencode/realmemory.json`, or `.realmemory/config.json` in a
+project:
 
 ```json
 {

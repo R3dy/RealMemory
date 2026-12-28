@@ -287,7 +287,97 @@ CREATE TABLE IF NOT EXISTS eval_cases (
 CREATE INDEX IF NOT EXISTS idx_eval_cases_run ON eval_cases(run_id);
 `;
 
-export const CURRENT_SCHEMA_VERSION = 6;
+/**
+ * Schema v7 — the service layer: stable project identities, agent profiles,
+ * connection tokens, onboarding jobs and agent sessions.
+ *
+ *  - projects: one row per onboarded project with a stable `prj_` id that
+ *    survives other checkout paths and machines.
+ *  - project_aliases: other keys that resolve to a project (the legacy
+ *    path-hash ids the OpenCode plugin wrote, normalized git remotes, the
+ *    paths it was onboarded from). Memories written under a legacy alias are
+ *    attached to the project, never deleted.
+ *  - agent_profiles: the role, principles and working preferences of an agent
+ *    working on a project (rendered into SOUL.md and returned by get_context).
+ *  - access_tokens: tokens for MCP connections. Only a SHA-256 hash is
+ *    stored; a token can be limited to one project and revoked.
+ *  - ingest_jobs: onboarding ingestion runs with progress and errors.
+ *  - agent_sessions: MCP sessions seen by the service (client, project,
+ *    profile, token) so the app can show who is connected.
+ */
+export const SCHEMA_V7 = `
+CREATE TABLE IF NOT EXISTS projects (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  slug        TEXT NOT NULL,
+  kind        TEXT NOT NULL DEFAULT 'codebase',
+  purpose     TEXT NOT NULL DEFAULT '',
+  root_hint   TEXT,
+  git_remote  TEXT,
+  settings    TEXT NOT NULL DEFAULT '{}',
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS project_aliases (
+  alias       TEXT PRIMARY KEY,
+  project_id  TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_project_aliases_project ON project_aliases(project_id);
+
+CREATE TABLE IF NOT EXISTS agent_profiles (
+  id          TEXT PRIMARY KEY,
+  project_id  TEXT NOT NULL,
+  slug        TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  role        TEXT NOT NULL DEFAULT '',
+  principles  TEXT NOT NULL DEFAULT '[]',
+  preferences TEXT NOT NULL DEFAULT '[]',
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL,
+  UNIQUE(project_id, slug)
+);
+
+CREATE TABLE IF NOT EXISTS access_tokens (
+  id           TEXT PRIMARY KEY,
+  label        TEXT NOT NULL,
+  token_hash   TEXT NOT NULL UNIQUE,
+  project_id   TEXT,
+  profile_slug TEXT,
+  created_at   TEXT NOT NULL,
+  last_used_at TEXT,
+  revoked_at   TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ingest_jobs (
+  id          TEXT PRIMARY KEY,
+  project_id  TEXT NOT NULL,
+  status      TEXT NOT NULL,
+  options     TEXT NOT NULL DEFAULT '{}',
+  progress    TEXT NOT NULL DEFAULT '{}',
+  result      TEXT NOT NULL DEFAULT '{}',
+  error       TEXT,
+  created_at  TEXT NOT NULL,
+  finished_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS agent_sessions (
+  id           TEXT PRIMARY KEY,
+  project_id   TEXT,
+  profile_slug TEXT,
+  client       TEXT,
+  token_id     TEXT,
+  via          TEXT NOT NULL DEFAULT 'local',
+  started_at   TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  ended_at     TEXT,
+  calls        INTEGER NOT NULL DEFAULT 0
+);
+`;
+
+export const CURRENT_SCHEMA_VERSION = 7;
 
 /**
  * Migrations map: version -> SQL to apply.
@@ -300,6 +390,7 @@ const MIGRATIONS: Record<number, string> = {
   4: SCHEMA_V4,
   5: SCHEMA_V5,
   6: SCHEMA_V6,
+  7: SCHEMA_V7,
 };
 
 /**

@@ -1,12 +1,27 @@
 import {
-  MemoryNotFoundError,
   MemoryStore,
-  MemoryStoreError,
   callSummaryProvider,
   formatRecallResults,
   generateUlid,
   loadConfig
-} from "./chunk-OFJ4UXJU.js";
+} from "./chunk-5CHZUDSY.js";
+import {
+  archiveMemory,
+  deweightMemory,
+  listEvents,
+  purgeMemory,
+  purgeReach,
+  readAnyMemory,
+  recentEvents,
+  recordEvent,
+  reinforceMemory,
+  relateMemories,
+  restoreMemory,
+  storeMemory
+} from "./chunk-S6RQV67O.js";
+import {
+  MemoryStoreError
+} from "./chunk-I2TEX3FE.js";
 
 // src/mcp-server.ts
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -28,298 +43,6 @@ import { readFileSync as readFileSync2, existsSync as existsSync2 } from "fs";
 
 // src/browser/local-api.ts
 import { randomBytes, timingSafeEqual } from "crypto";
-
-// src/lifecycle.ts
-var DEWEIGHT_FACTOR = 0.6;
-var MIN_CONFIDENCE = 0.05;
-function nowIso() {
-  return (/* @__PURE__ */ new Date()).toISOString();
-}
-function snapshot(m) {
-  return {
-    weight: Number(m.weight.toFixed(4)),
-    confidence: Number(m.confidence.toFixed(4)),
-    status: m.status,
-    reinforcementCount: m.reinforcementCount
-  };
-}
-function recordEvent(db, memoryId, action, reason, detail = {}, actor = "ui") {
-  db.prepare(
-    "INSERT INTO memory_events (memory_id, action, reason, actor, detail, recorded_at) VALUES (?, ?, ?, ?, ?, ?)"
-  ).run(memoryId, action, reason, actor, JSON.stringify(detail), nowIso());
-}
-function listEvents(db, memoryId, limit = 100) {
-  const rows = db.prepare(
-    "SELECT seq, memory_id, action, reason, actor, detail, recorded_at FROM memory_events WHERE memory_id = ? ORDER BY seq DESC LIMIT ?"
-  ).all(memoryId, limit);
-  return rows.map(rowToEvent);
-}
-function recentEvents(db, limit = 200) {
-  const rows = db.prepare(
-    "SELECT seq, memory_id, action, reason, actor, detail, recorded_at FROM memory_events ORDER BY seq DESC LIMIT ?"
-  ).all(limit);
-  return rows.map(rowToEvent);
-}
-function rowToEvent(r) {
-  let detail = {};
-  try {
-    detail = JSON.parse(String(r.detail ?? "{}"));
-  } catch {
-    detail = {};
-  }
-  return {
-    seq: Number(r.seq),
-    memoryId: String(r.memory_id),
-    action: String(r.action),
-    reason: r.reason ?? null,
-    actor: String(r.actor ?? "ui"),
-    detail,
-    recordedAt: String(r.recorded_at)
-  };
-}
-function readAnyMemory(store, id2) {
-  const db = store.connection();
-  const row = db.prepare("SELECT * FROM memories WHERE id = ?").get(id2);
-  if (!row) return null;
-  const parse = (v, d) => {
-    try {
-      return JSON.parse(String(v));
-    } catch {
-      return d;
-    }
-  };
-  return {
-    id: String(row.id),
-    content: String(row.content),
-    type: row.type,
-    scope: row.scope,
-    domain: row.domain ?? void 0,
-    category: row.category ?? void 0,
-    source: parse(row.source, {}),
-    tags: parse(row.tags, []),
-    weight: Number(row.weight),
-    confidence: Number(row.confidence),
-    createdAt: String(row.created_at),
-    updatedAt: String(row.updated_at),
-    accessCount: Number(row.access_count),
-    reinforcementCount: Number(row.reinforcement_count),
-    metadata: parse(row.metadata, {}),
-    status: row.status
-  };
-}
-function requireReason(reason) {
-  const r = typeof reason === "string" ? reason.trim() : "";
-  if (!r) throw new MemoryStoreError("A reason is required for this action.");
-  return r.slice(0, 500);
-}
-function transaction(db, fn) {
-  db.exec("BEGIN");
-  try {
-    const out = fn();
-    db.exec("COMMIT");
-    return out;
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
-}
-async function storeMemory(store, input, reason) {
-  const db = store.connection();
-  const before = new Set(
-    db.prepare("SELECT id FROM memories").all().map((r) => r.id)
-  );
-  const memory = await store.store(input);
-  const deduplicated = before.has(memory.id);
-  recordEvent(db, memory.id, deduplicated ? "reinforce" : "store", reason?.trim() || null, {
-    deduplicated,
-    type: memory.type,
-    scope: memory.scope,
-    after: snapshot(memory)
-  });
-  return memory;
-}
-async function relateMemories(store, sourceId, targetId, type, reason) {
-  const db = store.connection();
-  const rel = await store.relate(sourceId, targetId, type);
-  const detail = { relationshipId: rel.id, type, sourceId, targetId };
-  recordEvent(db, sourceId, "relate", reason?.trim() || null, { ...detail, direction: "outgoing" });
-  recordEvent(db, targetId, "relate", reason?.trim() || null, { ...detail, direction: "incoming" });
-  return rel;
-}
-async function reinforceMemory(store, id2, reason) {
-  const why = requireReason(reason);
-  const prev = readAnyMemory(store, id2);
-  if (!prev || prev.status !== "active") throw new MemoryNotFoundError(id2);
-  const history = Array.isArray(prev.metadata.reinforced) ? prev.metadata.reinforced : [];
-  const next = await store.update(id2, {
-    reinforce: true,
-    metadata: { reinforced: [...history, { date: nowIso(), context: why }] }
-  });
-  recordEvent(store.connection(), id2, "reinforce", why, { before: snapshot(prev), after: snapshot(next) });
-  return next;
-}
-async function deweightMemory(store, id2, reason) {
-  const why = requireReason(reason);
-  const prev = readAnyMemory(store, id2);
-  if (!prev || prev.status !== "active") throw new MemoryNotFoundError(id2);
-  const confidence = Math.max(MIN_CONFIDENCE, Number((prev.confidence * DEWEIGHT_FACTOR).toFixed(4)));
-  const next = await store.update(id2, { confidence });
-  recordEvent(store.connection(), id2, "deweight", why, {
-    rule: `confidence x ${DEWEIGHT_FACTOR} (min ${MIN_CONFIDENCE}); weight recomputed`,
-    before: snapshot(prev),
-    after: snapshot(next)
-  });
-  return next;
-}
-function archiveMemory(store, id2, reason) {
-  const why = requireReason(reason);
-  const db = store.connection();
-  const prev = readAnyMemory(store, id2);
-  if (!prev) throw new MemoryNotFoundError(id2);
-  if (prev.status === "archived") return prev;
-  transaction(db, () => {
-    db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run(nowIso(), id2);
-    recordEvent(db, id2, "archive", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "archived" } });
-    flagKnowledge(db, id2, `Source ${id2} was archived: re-check that the rule still holds.`, false);
-  });
-  return readAnyMemory(store, id2);
-}
-function restoreMemory(store, id2, reason) {
-  const why = requireReason(reason);
-  const db = store.connection();
-  const prev = readAnyMemory(store, id2);
-  if (!prev) throw new MemoryNotFoundError(id2);
-  if (prev.status === "active") return prev;
-  transaction(db, () => {
-    db.prepare("UPDATE memories SET status = 'active', updated_at = ? WHERE id = ?").run(nowIso(), id2);
-    recordEvent(db, id2, "restore", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "active" } });
-  });
-  return readAnyMemory(store, id2);
-}
-function knowledgeCiting(db, id2) {
-  return db.prepare("SELECT id, code, title, status, source_ids, evidence, issues, memory_id FROM knowledge WHERE source_ids LIKE ?").all(`%"${id2}"%`).filter((k) => {
-    try {
-      return JSON.parse(k.source_ids).includes(id2);
-    } catch {
-      return false;
-    }
-  });
-}
-function flagKnowledge(db, id2, issue, remove, purgedContent) {
-  const rows = knowledgeCiting(db, id2);
-  for (const k of rows) {
-    const issues = [...JSON.parse(k.issues || "[]"), issue];
-    let sources = JSON.parse(k.source_ids);
-    let evidence = JSON.parse(k.evidence || "[]");
-    if (remove) {
-      sources = sources.filter((s) => s !== id2);
-      evidence = evidence.filter((e) => e.memoryId !== id2);
-    }
-    const status = k.status === "retired" ? "retired" : "needs_review";
-    if (remove && purgedContent) scrubKnowledgeText(db, k.id, k.memory_id, purgedContent);
-    db.prepare("UPDATE knowledge SET status = ?, issues = ?, source_ids = ?, evidence = ?, updated_at = ? WHERE id = ?").run(
-      status,
-      JSON.stringify(issues),
-      JSON.stringify(sources),
-      JSON.stringify(evidence),
-      nowIso(),
-      k.id
-    );
-    if (remove && k.memory_id) {
-      db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ? AND status = 'active'").run(nowIso(), k.memory_id);
-      recordEvent(db, k.memory_id, "archive", `Knowledge ${k.code} lost source ${id2} to a purge; held for review.`, { knowledgeId: k.id }, "system");
-    }
-  }
-  return rows.length;
-}
-var REMOVED = "[removed: source purged]";
-function derivedFrom(field, purged) {
-  const f = field.replace(/…$/, "").trim();
-  if (f.length < 12) return false;
-  return purged.includes(f) || f.includes(purged.trim());
-}
-function scrubKnowledgeText(db, knowledgeId, memoryId, purged) {
-  const k = db.prepare("SELECT title, when_text, then_text, steps, pattern FROM knowledge WHERE id = ?").get(knowledgeId);
-  const steps = JSON.parse(k.steps || "[]").map((x) => derivedFrom(x, purged) ? REMOVED : x);
-  const then = derivedFrom(k.then_text, purged) ? REMOVED : k.then_text;
-  const when = derivedFrom(k.when_text, purged) ? REMOVED : k.when_text;
-  db.prepare("UPDATE knowledge SET then_text = ?, when_text = ?, steps = ? WHERE id = ?").run(then, when, JSON.stringify(steps), knowledgeId);
-  if (memoryId) {
-    const stepText = steps.length ? ` Steps: ${steps.map((x, i) => `${i + 1}) ${x}`).join(" ")}` : "";
-    db.prepare("UPDATE memories SET content = ? WHERE id = ?").run(`${k.title}. WHEN ${when} THEN ${then}${stepText}`, memoryId);
-  }
-}
-function purgeReach(store, id2) {
-  const db = store.connection();
-  const row = db.prepare("SELECT id, status FROM memories WHERE id = ?").get(id2);
-  const count = (sql, ...p) => Number(db.prepare(sql).get(...p)?.c ?? 0);
-  const retention = store.settings.brain?.eventRetention ?? 2e4;
-  return {
-    memoryId: id2,
-    exists: !!row,
-    status: row?.status ?? null,
-    relationships: count("SELECT COUNT(*) AS c FROM relationships WHERE source_id = ? OR target_id = ?", id2, id2),
-    knowledge: knowledgeCiting(db, id2).map((k) => ({ id: k.id, code: k.code, title: k.title, status: k.status })),
-    recallTraces: count("SELECT COUNT(*) AS c FROM recall_traces WHERE selected LIKE ? OR candidates LIKE ? OR related LIKE ?", `%${id2}%`, `%${id2}%`, `%${id2}%`),
-    lifecycleEvents: count("SELECT COUNT(*) AS c FROM memory_events WHERE memory_id = ?", id2),
-    telemetryEvents: count("SELECT COUNT(*) AS c FROM brain_events WHERE payload LIKE ?", `%${id2}%`),
-    telemetryRetention: retention,
-    limits: [
-      "Backups or copies of the database file made outside RealMemory are not touched.",
-      `The brain-event telemetry tape keeps this id (never its content) until it rotates out (last ${retention} events).`,
-      "SQLite may keep freed pages on disk until the database is vacuumed."
-    ]
-  };
-}
-function purgeMemory(store, id2, confirm) {
-  if (confirm !== id2) {
-    throw new MemoryStoreError("Purge needs explicit confirmation: send the memory id as `confirm`.");
-  }
-  const db = store.connection();
-  const reach = purgeReach(store, id2);
-  if (!reach.exists) throw new MemoryNotFoundError(id2);
-  let knowledgeFlagged = 0;
-  const content = db.prepare("SELECT content FROM memories WHERE id = ?").get(id2).content;
-  transaction(db, () => {
-    db.prepare("DELETE FROM relationships WHERE source_id = ? OR target_id = ?").run(id2, id2);
-    db.prepare("DELETE FROM memories WHERE id = ?").run(id2);
-    redactTraces(db, id2, content);
-    db.prepare("UPDATE memory_events SET detail = ? WHERE memory_id = ?").run(JSON.stringify({ redacted: true }), id2);
-    knowledgeFlagged = flagKnowledge(db, id2, `Source ${id2} was purged: evidence removed, rule held for review.`, true, content);
-    recordEvent(db, id2, "purge", "Explicit purge", {
-      relationshipsRemoved: reach.relationships,
-      knowledgeFlagged,
-      tracesRedacted: reach.recallTraces
-    });
-  });
-  return { ...reach, purged: true, knowledgeFlagged };
-}
-function scrubText(text, purged) {
-  let out = text.split(purged).join("[purged]");
-  for (const sentence of purged.split(/(?<=[.!?])\s+/)) {
-    const t = sentence.trim();
-    if (t.length >= 12) out = out.split(t).join("[purged]");
-  }
-  return out;
-}
-function redactTraces(db, id2, purged) {
-  const probe = `%${purged.trim().slice(0, 40)}%`;
-  const rows = db.prepare("SELECT id, candidates, selected, related, context FROM recall_traces WHERE selected LIKE ? OR candidates LIKE ? OR related LIKE ? OR context LIKE ?").all(`%${id2}%`, `%${id2}%`, `%${id2}%`, probe);
-  for (const r of rows) {
-    const scrub = (json) => JSON.stringify(
-      JSON.parse(json || "[]").map(
-        (e) => e.id === id2 ? { ...e, content: "[purged]", domain: null, tags: [] } : typeof e.content === "string" ? { ...e, content: scrubText(e.content, purged) } : e
-      )
-    );
-    db.prepare("UPDATE recall_traces SET candidates = ?, selected = ?, related = ?, context = ? WHERE id = ?").run(
-      scrub(r.candidates),
-      scrub(r.selected),
-      scrub(r.related),
-      scrubText(r.context ?? "", purged),
-      r.id
-    );
-  }
-}
 
 // src/recall-trace.ts
 async function runRecallTrace(store, req) {
@@ -1002,7 +725,7 @@ function createEvaluation(store, opts) {
     budget: { maxOutputChars: opts.maxOutputChars ?? 4e3, contextChars: 6e3 },
     rubric: "deterministic: mustInclude all, mustNotInclude none; knownFailure regex; evidence = cited [mem:ID] retrieved, active, in scope, pre-snapshot"
   };
-  const snapshot2 = {
+  const snapshot = {
     takenAt: createdAt,
     sha256: hash,
     memories: counts.total,
@@ -1015,7 +738,7 @@ function createEvaluation(store, opts) {
     opts.taskSet.name,
     opts.taskSet.version,
     JSON.stringify(config),
-    JSON.stringify(snapshot2),
+    JSON.stringify(snapshot),
     createdAt
   );
   return { runId: id2, snapshotPath, tmp };
@@ -1202,7 +925,7 @@ var RELATIONSHIP_TYPES = /* @__PURE__ */ new Set(["reinforces", "contradicts", "
 var MEMORY_TYPES = /* @__PURE__ */ new Set(["codebase_fact", "user_preference", "task_pattern", "lesson_learned", "session_summary", "contextual_note", "self_model"]);
 var recovered = false;
 function injectToken(html) {
-  return html.replace("</head>", `<meta name="realmemory-token" content="${STUDIO_TOKEN}"></head>`);
+  return html.replace(/<head>/i, '<head><base href="/">').replace("</head>", `<meta name="realmemory-token" content="${STUDIO_TOKEN}"></head>`);
 }
 function hostAllowed(req, port) {
   const host = req.headers.host ?? "";
@@ -1232,7 +955,7 @@ async function handleStudioRead(pathname, url, res, store) {
   }
   if (pathname === "/api/systems") {
     const pid = store.projectId;
-    const rows = db.prepare("SELECT type, status, COUNT(*) AS c FROM memories WHERE (project_id IS ? OR project_id IS NULL) GROUP BY type, status").all(pid);
+    const rows = db.prepare(`SELECT type, status, COUNT(*) AS c FROM memories WHERE ${store.browsesAllProjects ? "1 = 1 OR ? IS NULL" : "(project_id IS ? OR project_id IS NULL)"} GROUP BY type, status`).all(pid);
     const wm = db.prepare("SELECT payload, recorded_at FROM brain_events WHERE kind = 'wm.assembled' ORDER BY seq DESC LIMIT 1").get();
     let working = { ids: [], at: null };
     if (wm) {
@@ -1259,7 +982,7 @@ async function handleStudioRead(pathname, url, res, store) {
     const days = Math.min(365, Math.max(7, Number(url.searchParams.get("days") ?? 60)));
     const since = new Date(Date.now() - days * 864e5).toISOString();
     const pid = store.projectId;
-    const recorded = db.prepare("SELECT substr(created_at,1,10) AS d, type, COUNT(*) AS c FROM memories WHERE created_at >= ? AND (project_id IS ? OR project_id IS NULL) GROUP BY d, type").all(since, pid);
+    const recorded = db.prepare(`SELECT substr(created_at,1,10) AS d, type, COUNT(*) AS c FROM memories WHERE created_at >= ? AND ${store.browsesAllProjects ? "(1 = 1 OR ? IS NULL)" : "(project_id IS ? OR project_id IS NULL)"} GROUP BY d, type`).all(since, pid);
     const events = db.prepare("SELECT substr(recorded_at,1,10) AS d, kind, COUNT(*) AS c FROM brain_events WHERE recorded_at >= ? GROUP BY d, kind").all(since);
     const lifecycle = db.prepare("SELECT substr(recorded_at,1,10) AS d, action, COUNT(*) AS c FROM memory_events WHERE recorded_at >= ? GROUP BY d, action").all(since);
     const traces = db.prepare("SELECT substr(created_at,1,10) AS d, COUNT(*) AS c FROM recall_traces WHERE created_at >= ? GROUP BY d").all(since);
@@ -1313,7 +1036,7 @@ async function handleStudioRead(pathname, url, res, store) {
     return true;
   }
   if (pathname === "/api/archived") {
-    const rows = db.prepare("SELECT id, content, type, scope, domain, weight, confidence, updated_at FROM memories WHERE status = 'archived' AND (project_id IS ? OR project_id IS NULL) ORDER BY updated_at DESC LIMIT 200").all(store.projectId);
+    const rows = db.prepare(`SELECT id, content, type, scope, domain, weight, confidence, updated_at FROM memories WHERE status = 'archived' AND ${store.browsesAllProjects ? "(1 = 1 OR ? IS NULL)" : "(project_id IS ? OR project_id IS NULL)"} ORDER BY updated_at DESC LIMIT 200`).all(store.projectId);
     send(res, 200, { memories: rows });
     return true;
   }
@@ -1578,12 +1301,23 @@ function startBrowserServer(store, opts) {
   const ownLifecycle = opts.ownLifecycle ?? true;
   const server = createServer((req, res) => {
     const actualPort = server.address()?.port ?? opts.port;
-    handleRequest(req, res, store, uiDir, actualPort).catch((err) => {
+    const run = async () => {
+      if (opts.extraHandler) {
+        const url = new URL(req.url ?? "/", "http://127.0.0.1");
+        if (await opts.extraHandler(req, res, url, actualPort)) return;
+      }
+      await handleRequest(req, res, store, uiDir, actualPort);
+    };
+    run().catch((err) => {
       const message = err instanceof Error ? err.message : String(err);
       sendJson(res, 500, { error: message });
     });
   });
   server.on("error", (err) => {
+    if (opts.onError) {
+      opts.onError(err);
+      return;
+    }
     if (err?.code === "EADDRINUSE") {
       console.error(
         `[realmemory] browser port ${opts.port} in use; skipping auto-start (use --no-browser to silence)`
@@ -1594,6 +1328,7 @@ function startBrowserServer(store, opts) {
   });
   server.listen(opts.port, "127.0.0.1", () => {
     console.error(`[realmemory] UI server listening on http://127.0.0.1:${opts.port}`);
+    opts.onListening?.(server.address()?.port ?? opts.port);
   });
   if (ownLifecycle) {
     const shutdown = () => {
@@ -1658,8 +1393,8 @@ async function handleRequest(req, res, store, uiDir, port) {
     return;
   }
   if (pathname === "/api/brain/state") {
-    const snapshot2 = await store.getBrainStateSnapshot();
-    sendJson(res, 200, snapshot2);
+    const snapshot = await store.getBrainStateSnapshot();
+    sendJson(res, 200, snapshot);
     return;
   }
   if (pathname === "/api/stream") {
@@ -2271,6 +2006,12 @@ async function startMcpServer(config, opts) {
 
 export {
   VERSION,
+  runRecallTrace,
+  listKnowledge,
+  ruleText,
+  hostAllowed,
+  commandGuard,
+  readBody,
   startBrowserServer,
   createMcpTools,
   startMcpServer

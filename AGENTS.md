@@ -7,9 +7,12 @@ fix this file when you notice.
 ## What this is
 
 RealMemory is long-term memory for AI coding agents: a local SQLite store with
-weighting, typed links, hybrid recall, an OpenCode plugin (hooks), an MCP server
-(stdio), and a localhost UI. Brand: an open-source tool from RealHax. Spell it
-"RealHax".
+weighting, typed links and hybrid recall, run as a background **service**
+(`realmemory serve`) that owns the brain, its settings and its lifecycle. The
+service serves the web app, MCP over Streamable HTTP for agents, and an
+optional authenticated remote listener. The older OpenCode plugin (hooks) and
+plain stdio MCP server still work against the same database. Brand: an
+open-source tool from RealHax. Spell it "RealHax".
 
 ## Commands
 
@@ -48,7 +51,14 @@ Commit the rebuilt output with the source change.
 | `src/db/schema.ts` | SQLite schema and migrations (`CURRENT_SCHEMA_VERSION`) |
 | `src/weighting.ts`, `src/recall.ts` | weight formula, recall ranking |
 | `src/plugin.ts`, `src/plugin-entry.ts` | OpenCode plugin and hooks |
-| `src/mcp-server.ts`, `src/bin.ts` | MCP server and CLI (`--ui`, `--port`, `--no-browser`, `--doctor`, `--reset-self`) |
+| `src/bin.ts` | CLI entry. Subcommands (`start`, `mcp`, ...) go to `src/service/cli.ts`; the old flags (`--ui`, `--doctor`, `--reset-self`, none) keep their behavior |
+| `src/mcp-server.ts` | the older stdio MCP server (12 tools, one store per process) |
+| `src/service/daemon.ts` | the service: listeners, service API (`/api/service/*`, `/api/command/service-*`), maintenance timer, shutdown |
+| `src/service/mcp-http.ts`, `agent-tools.ts` | MCP over HTTP, session binding and auth, and the agent tools |
+| `src/service/bridge.ts` | `realmemory mcp`: stdio relay to the service (auto-start, project detection, reconnect) |
+| `src/service/projects.ts`, `auth.ts` | stable project ids and aliases, profiles, local and connection tokens |
+| `src/service/onboarding.ts` | folder scan, ingestion jobs, AGENTS.md/SOUL.md/CLAUDE.md generation |
+| `src/service/settings.ts`, `paths.ts`, `control.ts`, `autostart.ts`, `client-config.ts`, `maintenance.ts` | settings, start/stop/status, login autostart per OS, client snippets, background maintenance |
 | `src/reflex.ts`, `predict.ts`, `working-memory.ts`, `consolidate.ts`, `self.ts`, `traits.ts`, `brain-events.ts` | the "synthetic brain" layers (see `docs/architecture/`) |
 | `src/lifecycle.ts` | audited reinforce, deweight, archive, restore, purge (with reach) |
 | `src/recall-trace.ts` | saved recall traces |
@@ -56,7 +66,7 @@ Commit the rebuilt output with the source change.
 | `src/evaluation.ts` | Learning Lab paired evaluation on a snapshot |
 | `src/browser/server.ts` | localhost HTTP server, static files, read API |
 | `src/browser/local-api.ts` | studio read endpoints and the guarded command path |
-| `ui/` | Vite + React 19 + Tailwind UI. `ui/src/studio/` is Brain Studio, Forge and Lab; `ui/src/pages/` are the older record views |
+| `ui/` | Vite + React 19 + Tailwind UI. `ui/src/studio/` is Brain Studio, Forge, Lab and the service pages (`Onboard`, `Projects`, `Connect`, `Settings`); `ui/src/pages/` are the older record views |
 | `skills/` | OpenCode skills shipped with the plugin |
 | `tests/` | vitest suite |
 
@@ -101,7 +111,94 @@ Commit the rebuilt output with the source change.
 
 Add tests to the file for the area you touch (`studio.test.ts` for lifecycle,
 traces, Forge, Lab and the command guard; `browser-server.test.ts` for HTTP
-serving). Test behavior, not source strings.
+serving; `service.test.ts` for settings, project identity, tokens, onboarding
+files and MCP over HTTP). Test behavior, not source strings.
+
+## The service
+
+**Where things live.** Settings, the local token, backups and the run state
+are in `realmemoryHome()`: `$REALMEMORY_HOME`, else `%APPDATA%\realmemory` on
+Windows, else `$XDG_CONFIG_HOME/realmemory` or `~/.config/realmemory`. The
+database stays at `storagePath` (default `~/.opencode/realmemory/data.db`), so
+existing memories are used in place. On first start, settings import the store
+path and embedding model from `~/.config/opencode/realmemory.json`.
+
+**Listeners.** Local: `127.0.0.1:<port>` (9333) serves the app, `/api/*`,
+`/api/service/*` and `/mcp`. Remote (off by default): `<host>:<port>` (9334,
+optional TLS) serves only `/mcp` and `/healthz`.
+
+**Auth.**
+- Local listener: Host must be loopback (else 421), any browser `Origin` that
+  isn't loopback gets 403, and MCP needs the local token
+  (`<home>/local-token`, 0600) or a connection token.
+- Remote listener: only connection tokens (`rmt_...`), never the local token.
+  Any `Origin` is refused. Tokens are stored as SHA-256, can be limited to one
+  project (and a default profile), and are checked on every request, so a
+  revoke takes effect at once.
+- App commands use the existing guarded command path (`commandGuard`).
+
+**Projects.** A project has a stable id `prj_<12 hex>` stored in
+`projects` and written to `.realmemory/project.json` (safe to commit).
+`project_aliases` maps other ways to find it: `git:<host/path>` (normalized,
+so ssh and https remotes match), `path:<abs>`, and the old plugin's path-hash
+ids. `MemoryStore.init()` resolves its `projectId` through aliases, so the old
+plugin writes into the stable project. A session's project comes from, in
+order: the `/mcp/<project>` path, `?project=`, the token's project,
+`?remote=<git url>`, then `?path=` (local only). The bridge detects it from the
+working folder. Unscoped sessions must `select_project`; a token limited to a
+project cannot switch.
+
+**Scoping.** Every tool reads and writes through `root.forProject(id)`, which
+shares the root's connection and embedder. Recall covers the project plus
+global memories. Dedup and consolidation group by project, so projects are
+never merged.
+
+**Profiles.** `agent_profiles` holds role, principles and preferences per
+project. `get_context` returns them; SOUL.md is generated from them.
+
+### MCP tools (service)
+
+| Tool | What it does |
+|---|---|
+| `get_context` | Project, profile, rules (preferences, promoted knowledge), and the memories most relevant to the task. Call first. |
+| `recall` | Ranked recall for a question, saved as a recall trace. |
+| `report` | Record what was learned. `kind`: discovery, decision, correction (`supersedes` links and deweights the old memory), preference, lesson (optional `command`/`filePath` for check_action), procedure, checkpoint. Duplicates reinforce. |
+| `check_action` | allow, warn or block for a planned command or file edit, from stored lessons (the old reflex layer). |
+| `list_projects`, `select_project` | Find and bind a project for an unscoped session. |
+| `search`, `get_memory`, `relate`, `reinforce`, `archive` | Structured search and curation. |
+
+The server also sends the workflow as MCP `instructions` in the initialize
+response.
+
+### What replaced the plugin hooks
+
+| Hook behavior | Service equivalent | Guaranteed? |
+|---|---|---|
+| Recall on `session.created`, injection via `system.transform` | `get_context` + server `instructions` + AGENTS.md workflow | Agent cooperation. MCP cannot push into a prompt. |
+| Recall on `chat.message` | `recall` | Agent cooperation |
+| Auto-capture in `tool.execute.after` | `report` | Agent cooperation. The service never sees tool calls. |
+| Reflex block/rewrite/warn | `check_action` | Agent cooperation. Advisory: it cannot stop a command. |
+| Decay, dedup, consolidation in `session.compacting`, telemetry cap | maintenance timer in the service (`maintenance.intervalHours`, first run 30s after start) | Guaranteed while the service runs |
+| Storage, ranking, scoping, audit trail, token checks | service | Guaranteed |
+| Prediction error (bash/read surprise) | not carried over | Needs tool results; plugin only |
+
+### Platforms
+
+`start`/`stop`/`restart`/`status` spawn a detached `serve` process and track
+it in `<home>/run/service.json`. `enable` writes a systemd user unit (Linux,
+`loginctl enable-linger` to run without a login session), an XDG autostart
+entry when there is no systemd user session, a LaunchAgent on macOS
+(`KeepAlive` on crash), or a Task Scheduler ONLOGON task on Windows. Only the
+Linux detached path and the XDG fallback have been exercised; the systemd,
+launchd and Windows entries are untested.
+
+## Older setup (plugin and stdio server)
+
+`node dist/bin.js` with no subcommand is the original stdio MCP server, and
+`plugin-entry` is the OpenCode plugin. Both open the database directly and
+run alongside the service (SQLite WAL). Their config is
+`~/.config/opencode/realmemory.json` merged with `<project>/.realmemory/config.json`
+(described below).
 
 ## How it works
 
@@ -192,7 +289,7 @@ Files may use JSONC (`//` comments are stripped). Missing files and invalid JSON
 }
 ```
 
-## MCP tools
+## MCP tools (stdio server)
 
 Twelve tools over stdio:
 

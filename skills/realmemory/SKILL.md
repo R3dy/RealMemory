@@ -9,6 +9,10 @@ when_to_use: At the start of any nontrivial task, whenever you learn a user pref
 
 realmemory is a persistent, weighted, searchable memory store that survives across sessions. Automatic hooks already recall relevant memories when a session starts or a user message arrives, and capture some tool results automatically. **This skill is a complement to those hooks, not a replacement** — it tells you when to use the MCP tools explicitly, so the high-value things you learn end up in memory even when no hook fires.
 
+## If the server has `get_context` and `report` (service mode)
+
+When RealMemory runs as a service, its tools are `get_context`, `recall`, `report`, `check_action` and a few curation tools, and the project's AGENTS.md describes the workflow. Follow that: `get_context` at the start of a task, `recall` before relying on an assumption, `check_action` before risky commands, `report` for discoveries, decisions, corrections (with `supersedes`), preferences, lessons and procedures, and a `checkpoint` before you stop. The rest of this skill describes the older tool names (`store_memory`, `update_memory`).
+
 ## When to recall (use `recall`)
 
 Proactively call `recall`:

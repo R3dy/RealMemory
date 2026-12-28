@@ -7,6 +7,10 @@ import Atlas from './pages/Home';
 import Memories from './pages/Memories';
 import Brain from './pages/Brain';
 import Health from './pages/Health';
+import Projects from './studio/Projects';
+import Onboard from './studio/Onboard';
+import Connect from './studio/Connect';
+import Settings from './studio/Settings';
 
 export default function App() {
   return (
@@ -15,6 +19,12 @@ export default function App() {
         <Route index element={<BrainStudio />} />
         <Route path="forge" element={<KnowledgeForge />} />
         <Route path="lab" element={<LearningLab />} />
+        {/* service setup */}
+        <Route path="projects" element={<Projects />} />
+        <Route path="projects/new" element={<Onboard />} />
+        <Route path="projects/:id" element={<Projects />} />
+        <Route path="connect" element={<Connect />} />
+        <Route path="settings" element={<Settings />} />
         {/* record views */}
         <Route path="memories" element={<Memories />} />
         <Route path="memories/:id" element={<Memories />} />
