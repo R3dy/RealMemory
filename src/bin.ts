@@ -6,6 +6,7 @@ import { MemoryStore } from "./store";
 import { printDoctorTable } from "./hook-probe";
 import { parseResetScope, resetTraits, TRAITS_META_KEY } from "./traits";
 import { resetAffect } from "./affect";
+import { runCli, SUBCOMMANDS } from "./service/cli";
 
 /**
  * Parse the --ui / --port / --no-browser / --doctor / --reset-self flags from
@@ -57,8 +58,24 @@ function parseArgs(argv: string[]): {
 
 export { parseArgs };
 
-const { ui, port, noBrowser, doctor, resetSelf } = parseArgs(process.argv);
+const sub = process.argv[2];
+const isSubcommand = !!sub && SUBCOMMANDS.has(sub);
 
+const { ui, port, noBrowser, doctor, resetSelf } = isSubcommand
+  ? { ui: false, port: 9333, noBrowser: false, doctor: false, resetSelf: null }
+  : parseArgs(process.argv);
+
+if (isSubcommand) {
+  // Service and agent commands (realmemory start|stop|status|serve|mcp|...).
+  runCli(process.argv.slice(2))
+    .then((code) => {
+      if (code >= 0) process.exit(code);
+    })
+    .catch((err: unknown) => {
+      console.error(`realmemory ${sub}: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    });
+} else
 // --reset-self: one-shot reset of synthetic-self state to baseline. Gate 1 of
 // Phase 10 — lands BEFORE the drift rule. Mutually exclusive with all other
 // modes. Restores the affected state and records the reset as a self_model

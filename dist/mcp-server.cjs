@@ -361,13 +361,85 @@ CREATE TABLE IF NOT EXISTS eval_cases (
 );
 CREATE INDEX IF NOT EXISTS idx_eval_cases_run ON eval_cases(run_id);
 `;
+var SCHEMA_V7 = `
+CREATE TABLE IF NOT EXISTS projects (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  slug        TEXT NOT NULL,
+  kind        TEXT NOT NULL DEFAULT 'codebase',
+  purpose     TEXT NOT NULL DEFAULT '',
+  root_hint   TEXT,
+  git_remote  TEXT,
+  settings    TEXT NOT NULL DEFAULT '{}',
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS project_aliases (
+  alias       TEXT PRIMARY KEY,
+  project_id  TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_project_aliases_project ON project_aliases(project_id);
+
+CREATE TABLE IF NOT EXISTS agent_profiles (
+  id          TEXT PRIMARY KEY,
+  project_id  TEXT NOT NULL,
+  slug        TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  role        TEXT NOT NULL DEFAULT '',
+  principles  TEXT NOT NULL DEFAULT '[]',
+  preferences TEXT NOT NULL DEFAULT '[]',
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL,
+  UNIQUE(project_id, slug)
+);
+
+CREATE TABLE IF NOT EXISTS access_tokens (
+  id           TEXT PRIMARY KEY,
+  label        TEXT NOT NULL,
+  token_hash   TEXT NOT NULL UNIQUE,
+  project_id   TEXT,
+  profile_slug TEXT,
+  created_at   TEXT NOT NULL,
+  last_used_at TEXT,
+  revoked_at   TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ingest_jobs (
+  id          TEXT PRIMARY KEY,
+  project_id  TEXT NOT NULL,
+  status      TEXT NOT NULL,
+  options     TEXT NOT NULL DEFAULT '{}',
+  progress    TEXT NOT NULL DEFAULT '{}',
+  result      TEXT NOT NULL DEFAULT '{}',
+  error       TEXT,
+  created_at  TEXT NOT NULL,
+  finished_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS agent_sessions (
+  id           TEXT PRIMARY KEY,
+  project_id   TEXT,
+  profile_slug TEXT,
+  client       TEXT,
+  token_id     TEXT,
+  via          TEXT NOT NULL DEFAULT 'local',
+  started_at   TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  ended_at     TEXT,
+  calls        INTEGER NOT NULL DEFAULT 0
+);
+`;
 var MIGRATIONS = {
   1: SCHEMA_V1,
   2: SCHEMA_V2,
   3: SCHEMA_V3,
   4: SCHEMA_V4,
   5: SCHEMA_V5,
-  6: SCHEMA_V6
+  6: SCHEMA_V6,
+  7: SCHEMA_V7
 };
 function runMigrations(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS schema_version (
@@ -845,10 +917,12 @@ function joinRowToEdge(row, memoryId) {
     memory: rowToMemory(row)
   };
 }
-var MemoryStore = class {
+var MemoryStore = class _MemoryStore {
   config;
   db = null;
   embeddingProvider = null;
+  /** True for a project view made by {@link MemoryStore.forProject}: it shares the parent's connection and never closes it. */
+  sharedView = false;
   constructor(config) {
     const loaded = config ?? loadConfig();
     validateConfig(loaded);
@@ -863,6 +937,14 @@ var MemoryStore = class {
   }
   get archiveThreshold() {
     return this.config.archiveThreshold ?? 0.05;
+  }
+  /**
+   * True for the service's whole-brain store (no project, `browseAllProjects`
+   * set): scope "all" then means every project, so the app's views and recall
+   * traces see the whole brain. Agent sessions always use project views.
+   */
+  get browsesAllProjects() {
+    return this.config.browseAllProjects === true && !this.config.projectId;
   }
   get crossProjectPromotionThreshold() {
     return this.config.crossProjectPromotionThreshold ?? 2;
@@ -883,6 +965,9 @@ var MemoryStore = class {
     db.exec("PRAGMA foreign_keys = ON;");
     runMigrations(db);
     this.db = db;
+    if (this.config.projectId) {
+      this.config.projectId = resolveProjectAlias(db, this.config.projectId);
+    }
     this.embeddingProvider = await createEmbeddingProvider(this.config);
   }
   /**
@@ -1179,7 +1264,7 @@ var MemoryStore = class {
       params.push(pid);
     } else if (scope === "global") {
       where.push("project_id IS NULL");
-    } else {
+    } else if (!this.browsesAllProjects) {
       const pid = this.config.projectId ?? null;
       where.push("(project_id IS ? OR project_id IS NULL)");
       params.push(pid);
@@ -1308,7 +1393,7 @@ var MemoryStore = class {
       params.push(pid);
     } else if (scope === "global") {
       where.push(`${prefix}project_id IS NULL`);
-    } else {
+    } else if (!this.browsesAllProjects) {
       const pid = this.config.projectId ?? null;
       where.push(`(${prefix}project_id IS ? OR ${prefix}project_id IS NULL)`);
       params.push(pid);
@@ -1518,7 +1603,7 @@ var MemoryStore = class {
       params.push(pid);
     } else if (scope === "global") {
       where.push("project_id IS NULL");
-    } else {
+    } else if (!this.browsesAllProjects) {
       const pid = this.config.projectId ?? null;
       where.push("(project_id IS ? OR project_id IS NULL)");
       params.push(pid);
@@ -1705,12 +1790,13 @@ var MemoryStore = class {
     let merges = 0;
     try {
       const rows = this.db.prepare(
-        "SELECT id, content, type, weight, tags FROM memories WHERE status = 'active' ORDER BY updated_at DESC LIMIT 1000"
+        "SELECT id, content, type, weight, tags, project_id FROM memories WHERE status = 'active' ORDER BY updated_at DESC LIMIT 1000"
       ).all();
       const byType = /* @__PURE__ */ new Map();
       for (const row of rows) {
-        if (!byType.has(row.type)) byType.set(row.type, []);
-        byType.get(row.type).push({ id: row.id, content: row.content, weight: row.weight });
+        const key = `${row.type}\0${row.project_id ?? ""}`;
+        if (!byType.has(key)) byType.set(key, []);
+        byType.get(key).push({ id: row.id, content: row.content, weight: row.weight });
       }
       const merged = /* @__PURE__ */ new Set();
       for (const [, group] of byType) {
@@ -2276,8 +2362,26 @@ var MemoryStore = class {
       createdAt: r.created_at
     }));
   }
+  /**
+   * A lightweight view of this store bound to another project. It shares the
+   * open connection and the loaded embedding model (no second model load),
+   * so a long-running service can serve many projects from one store.
+   * Closing a view does nothing; close the parent instead.
+   */
+  forProject(projectId) {
+    const db = this.requireDb();
+    const view = new _MemoryStore({ ...this.config, browseAllProjects: false, projectId: projectId ? resolveProjectAlias(db, projectId) : null });
+    view.db = db;
+    view.embeddingProvider = this.embeddingProvider;
+    view.sharedView = true;
+    return view;
+  }
   /** Close the database handle. Safe to call multiple times; no-op if already closed. */
   async close() {
+    if (this.sharedView) {
+      this.db = null;
+      return;
+    }
     if (this.db) {
       this.db.close();
       this.db = null;
@@ -2295,6 +2399,14 @@ var MemoryStore = class {
   get projectId() {
     return this.config.projectId ?? null;
   }
+  /**
+   * Change settings that are safe to change while running (for example the
+   * processing model chosen in the app). Storage and embedding changes need a
+   * restart and are ignored here.
+   */
+  patchConfig(patch) {
+    if ("summaryProvider" in patch) this.config.summaryProvider = patch.summaryProvider;
+  }
   /** The resolved store configuration (read-only view). */
   get settings() {
     return this.config;
@@ -2306,6 +2418,14 @@ var MemoryStore = class {
     return this.db;
   }
 };
+function resolveProjectAlias(db, projectId) {
+  try {
+    const row = db.prepare("SELECT project_id FROM project_aliases WHERE alias = ?").get(projectId);
+    return row?.project_id ?? projectId;
+  } catch {
+    return projectId;
+  }
+}
 
 // src/version.ts
 var VERSION = "0.20.2";
@@ -2413,7 +2533,7 @@ function transaction(db, fn) {
     throw err;
   }
 }
-async function storeMemory(store, input, reason) {
+async function storeMemory(store, input, reason, actor = "ui") {
   const db = store.connection();
   const before = new Set(
     db.prepare("SELECT id FROM memories").all().map((r) => r.id)
@@ -2425,7 +2545,7 @@ async function storeMemory(store, input, reason) {
     type: memory.type,
     scope: memory.scope,
     after: snapshot(memory)
-  });
+  }, actor);
   return memory;
 }
 async function relateMemories(store, sourceId, targetId, type, reason) {
@@ -3568,7 +3688,7 @@ var RELATIONSHIP_TYPES = /* @__PURE__ */ new Set(["reinforces", "contradicts", "
 var MEMORY_TYPES = /* @__PURE__ */ new Set(["codebase_fact", "user_preference", "task_pattern", "lesson_learned", "session_summary", "contextual_note", "self_model"]);
 var recovered = false;
 function injectToken(html) {
-  return html.replace("</head>", `<meta name="realmemory-token" content="${STUDIO_TOKEN}"></head>`);
+  return html.replace(/<head>/i, '<head><base href="/">').replace("</head>", `<meta name="realmemory-token" content="${STUDIO_TOKEN}"></head>`);
 }
 function hostAllowed(req, port) {
   const host = req.headers.host ?? "";
@@ -3598,7 +3718,7 @@ async function handleStudioRead(pathname, url, res, store) {
   }
   if (pathname === "/api/systems") {
     const pid = store.projectId;
-    const rows = db.prepare("SELECT type, status, COUNT(*) AS c FROM memories WHERE (project_id IS ? OR project_id IS NULL) GROUP BY type, status").all(pid);
+    const rows = db.prepare(`SELECT type, status, COUNT(*) AS c FROM memories WHERE ${store.browsesAllProjects ? "1 = 1 OR ? IS NULL" : "(project_id IS ? OR project_id IS NULL)"} GROUP BY type, status`).all(pid);
     const wm = db.prepare("SELECT payload, recorded_at FROM brain_events WHERE kind = 'wm.assembled' ORDER BY seq DESC LIMIT 1").get();
     let working = { ids: [], at: null };
     if (wm) {
@@ -3625,7 +3745,7 @@ async function handleStudioRead(pathname, url, res, store) {
     const days = Math.min(365, Math.max(7, Number(url.searchParams.get("days") ?? 60)));
     const since = new Date(Date.now() - days * 864e5).toISOString();
     const pid = store.projectId;
-    const recorded = db.prepare("SELECT substr(created_at,1,10) AS d, type, COUNT(*) AS c FROM memories WHERE created_at >= ? AND (project_id IS ? OR project_id IS NULL) GROUP BY d, type").all(since, pid);
+    const recorded = db.prepare(`SELECT substr(created_at,1,10) AS d, type, COUNT(*) AS c FROM memories WHERE created_at >= ? AND ${store.browsesAllProjects ? "(1 = 1 OR ? IS NULL)" : "(project_id IS ? OR project_id IS NULL)"} GROUP BY d, type`).all(since, pid);
     const events = db.prepare("SELECT substr(recorded_at,1,10) AS d, kind, COUNT(*) AS c FROM brain_events WHERE recorded_at >= ? GROUP BY d, kind").all(since);
     const lifecycle = db.prepare("SELECT substr(recorded_at,1,10) AS d, action, COUNT(*) AS c FROM memory_events WHERE recorded_at >= ? GROUP BY d, action").all(since);
     const traces = db.prepare("SELECT substr(created_at,1,10) AS d, COUNT(*) AS c FROM recall_traces WHERE created_at >= ? GROUP BY d").all(since);
@@ -3679,7 +3799,7 @@ async function handleStudioRead(pathname, url, res, store) {
     return true;
   }
   if (pathname === "/api/archived") {
-    const rows = db.prepare("SELECT id, content, type, scope, domain, weight, confidence, updated_at FROM memories WHERE status = 'archived' AND (project_id IS ? OR project_id IS NULL) ORDER BY updated_at DESC LIMIT 200").all(store.projectId);
+    const rows = db.prepare(`SELECT id, content, type, scope, domain, weight, confidence, updated_at FROM memories WHERE status = 'archived' AND ${store.browsesAllProjects ? "(1 = 1 OR ? IS NULL)" : "(project_id IS ? OR project_id IS NULL)"} ORDER BY updated_at DESC LIMIT 200`).all(store.projectId);
     send(res, 200, { memories: rows });
     return true;
   }
@@ -3945,12 +4065,23 @@ function startBrowserServer(store, opts) {
   const ownLifecycle = opts.ownLifecycle ?? true;
   const server = (0, import_node_http.createServer)((req, res) => {
     const actualPort = server.address()?.port ?? opts.port;
-    handleRequest(req, res, store, uiDir, actualPort).catch((err) => {
+    const run = async () => {
+      if (opts.extraHandler) {
+        const url = new URL(req.url ?? "/", "http://127.0.0.1");
+        if (await opts.extraHandler(req, res, url, actualPort)) return;
+      }
+      await handleRequest(req, res, store, uiDir, actualPort);
+    };
+    run().catch((err) => {
       const message = err instanceof Error ? err.message : String(err);
       sendJson(res, 500, { error: message });
     });
   });
   server.on("error", (err) => {
+    if (opts.onError) {
+      opts.onError(err);
+      return;
+    }
     if (err?.code === "EADDRINUSE") {
       console.error(
         `[realmemory] browser port ${opts.port} in use; skipping auto-start (use --no-browser to silence)`
@@ -3961,6 +4092,7 @@ function startBrowserServer(store, opts) {
   });
   server.listen(opts.port, "127.0.0.1", () => {
     console.error(`[realmemory] UI server listening on http://127.0.0.1:${opts.port}`);
+    opts.onListening?.(server.address()?.port ?? opts.port);
   });
   if (ownLifecycle) {
     const shutdown = () => {

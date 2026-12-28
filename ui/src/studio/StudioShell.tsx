@@ -10,11 +10,18 @@ import { SYSTEM_ORDER, SYSTEM_TYPES, fmtDate, type SystemKey } from './systems';
 import { DEMO_WORKSPACE } from './demo';
 import './studio.css';
 import './studio-extra.css';
+import './service.css';
 
 export const STUDIO_VIEWS = [
   { to: '/', label: 'Brain Studio', icon: 'brain' },
   { to: '/forge', label: 'Knowledge Forge', icon: 'layers' },
   { to: '/lab', label: 'Learning Lab', icon: 'chart' },
+] as const;
+
+export const SETUP_VIEWS = [
+  { to: '/projects', label: 'Projects', icon: 'layers' },
+  { to: '/connect', label: 'Connect an agent', icon: 'link' },
+  { to: '/settings', label: 'Settings', icon: 'sliders' },
 ] as const;
 
 export const RECORD_VIEWS = [
@@ -24,7 +31,7 @@ export const RECORD_VIEWS = [
   { to: '/health', label: 'Vitals', icon: 'heart' },
 ] as const;
 
-const TITLES: Record<string, string> = Object.fromEntries([...STUDIO_VIEWS, ...RECORD_VIEWS].map((v) => [v.to, v.label]));
+const TITLES: Record<string, string> = Object.fromEntries([...STUDIO_VIEWS, ...SETUP_VIEWS, ...RECORD_VIEWS].map((v) => [v.to, v.label]));
 
 /**
  * The approved Studio frame: sidebar (brand, workspace, cognition views,
@@ -42,13 +49,14 @@ export default function StudioShell() {
   const systems = useStudio<{ systems: SystemInfo[]; projectId: string | null }>('/api/systems');
   const caps = useStudio<Capabilities>('/api/capabilities');
   const evals = useStudio<{ runs: EvalRun[] }>('/api/evals');
+  const service = useStudio<{ brain: { brainName: string } }>('/api/service/status');
 
   const counts = systemCounts(systems.data?.systems ?? null, demo);
   void dataVersion;
   const base = '/' + (pathname.split('/')[1] ?? '');
   const title = TITLES[base] ?? 'Brain Studio';
   const isRecord = RECORD_VIEWS.some((v) => v.to === base);
-  const workspace = demo ? (info.mode === 'import' ? 'Imported file' : DEMO_WORKSPACE.name) : caps.data?.projectId ?? 'This machine';
+  const workspace = demo ? (info.mode === 'import' ? 'Imported file' : DEMO_WORKSPACE.name) : service.data?.brain.brainName ?? caps.data?.projectId ?? 'This machine';
   const lastSnapshot = evals.data?.runs.find((r) => r.status === 'completed');
 
   useEffect(() => {
@@ -91,13 +99,23 @@ export default function StudioShell() {
             <span className="workspace-avatar">{(workspace[0] ?? 'R').toUpperCase()}</span>
             <div>
               <strong className="rm-truncate">{workspace}</strong>
-              <span>{demo ? 'Demo workspace' : 'Local memory store'}</span>
+              <span>{demo ? 'Demo workspace' : service.data ? 'RealMemory service' : 'Local memory store'}</span>
             </div>
           </div>
           <div className="nav-label">COGNITION</div>
           <nav className="studio-nav" aria-label="Studio views">
             {STUDIO_VIEWS.map((v) => (
               <NavLink key={v.to} to={v.to} end={v.to === '/'} className={({ isActive }) => (isActive ? 'active' : '')} aria-label={v.label}>
+                <Icon name={v.icon} />
+                <span>{v.label}</span>
+              </NavLink>
+            ))}
+          </nav>
+          <div className="sidebar-divider" />
+          <div className="nav-label">SETUP</div>
+          <nav className="studio-nav" aria-label="Setup views">
+            {SETUP_VIEWS.map((v) => (
+              <NavLink key={v.to} to={v.to} className={({ isActive }) => (isActive ? 'active' : '')} aria-label={v.label}>
                 <Icon name={v.icon} />
                 <span>{v.label}</span>
               </NavLink>

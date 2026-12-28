@@ -1,57 +1,19 @@
 import {
-  computeWeight
-} from "./chunk-KBPDWWWR.js";
-import {
   cosineSimilarity,
   embeddingFromBuffer,
   embeddingToBuffer
 } from "./chunk-B5S5KXU7.js";
-
-// src/errors.ts
-var NotImplementedError = class extends Error {
-  constructor(message) {
-    super(message);
-    this.name = "NotImplementedError";
-  }
-};
-var MemoryStoreError = class extends Error {
-  constructor(message) {
-    super(message);
-    this.name = "MemoryStoreError";
-  }
-};
-var MemoryNotFoundError = class extends MemoryStoreError {
-  constructor(id) {
-    super(`Memory not found: ${id}`);
-    this.name = "MemoryNotFoundError";
-  }
-};
-var InvalidTypeError = class extends MemoryStoreError {
-  constructor(type) {
-    super(`Invalid memory type: ${type}`);
-    this.name = "InvalidTypeError";
-  }
-};
-var InvalidConfidenceError = class extends MemoryStoreError {
-  constructor(value) {
-    super(`Invalid confidence value: ${value}. Must be in [0, 1]`);
-    this.name = "InvalidConfidenceError";
-  }
-};
-var DuplicateRelationshipError = class extends MemoryStoreError {
-  constructor(sourceId, targetId, type) {
-    super(
-      `Duplicate relationship: ${sourceId} -> ${targetId} (${type}) already exists`
-    );
-    this.name = "DuplicateRelationshipError";
-  }
-};
-var SelfRelationshipError = class extends MemoryStoreError {
-  constructor(id) {
-    super(`Cannot create relationship from a memory to itself: ${id}`);
-    this.name = "SelfRelationshipError";
-  }
-};
+import {
+  computeWeight
+} from "./chunk-KBPDWWWR.js";
+import {
+  DuplicateRelationshipError,
+  InvalidConfidenceError,
+  InvalidTypeError,
+  MemoryNotFoundError,
+  MemoryStoreError,
+  SelfRelationshipError
+} from "./chunk-I2TEX3FE.js";
 
 // src/scrub.ts
 var SECRET_PATTERNS = [
@@ -598,13 +560,85 @@ CREATE TABLE IF NOT EXISTS eval_cases (
 );
 CREATE INDEX IF NOT EXISTS idx_eval_cases_run ON eval_cases(run_id);
 `;
+var SCHEMA_V7 = `
+CREATE TABLE IF NOT EXISTS projects (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  slug        TEXT NOT NULL,
+  kind        TEXT NOT NULL DEFAULT 'codebase',
+  purpose     TEXT NOT NULL DEFAULT '',
+  root_hint   TEXT,
+  git_remote  TEXT,
+  settings    TEXT NOT NULL DEFAULT '{}',
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS project_aliases (
+  alias       TEXT PRIMARY KEY,
+  project_id  TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_project_aliases_project ON project_aliases(project_id);
+
+CREATE TABLE IF NOT EXISTS agent_profiles (
+  id          TEXT PRIMARY KEY,
+  project_id  TEXT NOT NULL,
+  slug        TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  role        TEXT NOT NULL DEFAULT '',
+  principles  TEXT NOT NULL DEFAULT '[]',
+  preferences TEXT NOT NULL DEFAULT '[]',
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL,
+  UNIQUE(project_id, slug)
+);
+
+CREATE TABLE IF NOT EXISTS access_tokens (
+  id           TEXT PRIMARY KEY,
+  label        TEXT NOT NULL,
+  token_hash   TEXT NOT NULL UNIQUE,
+  project_id   TEXT,
+  profile_slug TEXT,
+  created_at   TEXT NOT NULL,
+  last_used_at TEXT,
+  revoked_at   TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ingest_jobs (
+  id          TEXT PRIMARY KEY,
+  project_id  TEXT NOT NULL,
+  status      TEXT NOT NULL,
+  options     TEXT NOT NULL DEFAULT '{}',
+  progress    TEXT NOT NULL DEFAULT '{}',
+  result      TEXT NOT NULL DEFAULT '{}',
+  error       TEXT,
+  created_at  TEXT NOT NULL,
+  finished_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS agent_sessions (
+  id           TEXT PRIMARY KEY,
+  project_id   TEXT,
+  profile_slug TEXT,
+  client       TEXT,
+  token_id     TEXT,
+  via          TEXT NOT NULL DEFAULT 'local',
+  started_at   TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  ended_at     TEXT,
+  calls        INTEGER NOT NULL DEFAULT 0
+);
+`;
 var MIGRATIONS = {
   1: SCHEMA_V1,
   2: SCHEMA_V2,
   3: SCHEMA_V3,
   4: SCHEMA_V4,
   5: SCHEMA_V5,
-  6: SCHEMA_V6
+  6: SCHEMA_V6,
+  7: SCHEMA_V7
 };
 function runMigrations(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS schema_version (
@@ -772,10 +806,12 @@ function joinRowToEdge(row, memoryId) {
     memory: rowToMemory(row)
   };
 }
-var MemoryStore = class {
+var MemoryStore = class _MemoryStore {
   config;
   db = null;
   embeddingProvider = null;
+  /** True for a project view made by {@link MemoryStore.forProject}: it shares the parent's connection and never closes it. */
+  sharedView = false;
   constructor(config) {
     const loaded = config ?? loadConfig();
     validateConfig(loaded);
@@ -790,6 +826,14 @@ var MemoryStore = class {
   }
   get archiveThreshold() {
     return this.config.archiveThreshold ?? 0.05;
+  }
+  /**
+   * True for the service's whole-brain store (no project, `browseAllProjects`
+   * set): scope "all" then means every project, so the app's views and recall
+   * traces see the whole brain. Agent sessions always use project views.
+   */
+  get browsesAllProjects() {
+    return this.config.browseAllProjects === true && !this.config.projectId;
   }
   get crossProjectPromotionThreshold() {
     return this.config.crossProjectPromotionThreshold ?? 2;
@@ -810,6 +854,9 @@ var MemoryStore = class {
     db.exec("PRAGMA foreign_keys = ON;");
     runMigrations(db);
     this.db = db;
+    if (this.config.projectId) {
+      this.config.projectId = resolveProjectAlias(db, this.config.projectId);
+    }
     this.embeddingProvider = await createEmbeddingProvider(this.config);
   }
   /**
@@ -1106,7 +1153,7 @@ var MemoryStore = class {
       params.push(pid);
     } else if (scope === "global") {
       where.push("project_id IS NULL");
-    } else {
+    } else if (!this.browsesAllProjects) {
       const pid = this.config.projectId ?? null;
       where.push("(project_id IS ? OR project_id IS NULL)");
       params.push(pid);
@@ -1235,7 +1282,7 @@ var MemoryStore = class {
       params.push(pid);
     } else if (scope === "global") {
       where.push(`${prefix}project_id IS NULL`);
-    } else {
+    } else if (!this.browsesAllProjects) {
       const pid = this.config.projectId ?? null;
       where.push(`(${prefix}project_id IS ? OR ${prefix}project_id IS NULL)`);
       params.push(pid);
@@ -1445,7 +1492,7 @@ var MemoryStore = class {
       params.push(pid);
     } else if (scope === "global") {
       where.push("project_id IS NULL");
-    } else {
+    } else if (!this.browsesAllProjects) {
       const pid = this.config.projectId ?? null;
       where.push("(project_id IS ? OR project_id IS NULL)");
       params.push(pid);
@@ -1632,12 +1679,13 @@ var MemoryStore = class {
     let merges = 0;
     try {
       const rows = this.db.prepare(
-        "SELECT id, content, type, weight, tags FROM memories WHERE status = 'active' ORDER BY updated_at DESC LIMIT 1000"
+        "SELECT id, content, type, weight, tags, project_id FROM memories WHERE status = 'active' ORDER BY updated_at DESC LIMIT 1000"
       ).all();
       const byType = /* @__PURE__ */ new Map();
       for (const row of rows) {
-        if (!byType.has(row.type)) byType.set(row.type, []);
-        byType.get(row.type).push({ id: row.id, content: row.content, weight: row.weight });
+        const key = `${row.type}\0${row.project_id ?? ""}`;
+        if (!byType.has(key)) byType.set(key, []);
+        byType.get(key).push({ id: row.id, content: row.content, weight: row.weight });
       }
       const merged = /* @__PURE__ */ new Set();
       for (const [, group] of byType) {
@@ -2203,8 +2251,26 @@ var MemoryStore = class {
       createdAt: r.created_at
     }));
   }
+  /**
+   * A lightweight view of this store bound to another project. It shares the
+   * open connection and the loaded embedding model (no second model load),
+   * so a long-running service can serve many projects from one store.
+   * Closing a view does nothing; close the parent instead.
+   */
+  forProject(projectId) {
+    const db = this.requireDb();
+    const view = new _MemoryStore({ ...this.config, browseAllProjects: false, projectId: projectId ? resolveProjectAlias(db, projectId) : null });
+    view.db = db;
+    view.embeddingProvider = this.embeddingProvider;
+    view.sharedView = true;
+    return view;
+  }
   /** Close the database handle. Safe to call multiple times; no-op if already closed. */
   async close() {
+    if (this.sharedView) {
+      this.db = null;
+      return;
+    }
     if (this.db) {
       this.db.close();
       this.db = null;
@@ -2222,6 +2288,14 @@ var MemoryStore = class {
   get projectId() {
     return this.config.projectId ?? null;
   }
+  /**
+   * Change settings that are safe to change while running (for example the
+   * processing model chosen in the app). Storage and embedding changes need a
+   * restart and are ignored here.
+   */
+  patchConfig(patch) {
+    if ("summaryProvider" in patch) this.config.summaryProvider = patch.summaryProvider;
+  }
   /** The resolved store configuration (read-only view). */
   get settings() {
     return this.config;
@@ -2233,6 +2307,14 @@ var MemoryStore = class {
     return this.db;
   }
 };
+function resolveProjectAlias(db, projectId) {
+  try {
+    const row = db.prepare("SELECT project_id FROM project_aliases WHERE alias = ?").get(projectId);
+    return row?.project_id ?? projectId;
+  } catch {
+    return projectId;
+  }
+}
 
 // src/recall-format.ts
 function formatRecallResults(results, opts = {}) {
@@ -2416,13 +2498,6 @@ async function callSummaryProvider(provider, prompt) {
 }
 
 export {
-  NotImplementedError,
-  MemoryStoreError,
-  MemoryNotFoundError,
-  InvalidTypeError,
-  InvalidConfidenceError,
-  DuplicateRelationshipError,
-  SelfRelationshipError,
   generateUlid,
   scrubSecrets,
   loadConfig,

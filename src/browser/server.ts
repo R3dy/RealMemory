@@ -35,6 +35,16 @@ export interface BrowserServerOptions {
    * browser HTTP server and closes the store exactly once.
    */
   ownLifecycle?: boolean;
+  /**
+   * Extra routes checked before everything else (the service's MCP endpoint,
+   * service API and service commands). Return true when the request was
+   * handled. `port` is the port the server actually listens on.
+   */
+  extraHandler?: (req: IncomingMessage, res: ServerResponse, url: URL, port: number) => Promise<boolean>;
+  /** Called with listen errors instead of only logging them (the service exits on EADDRINUSE). */
+  onError?: (err: NodeJS.ErrnoException) => void;
+  /** Called once the server is listening. */
+  onListening?: (port: number) => void;
 }
 
 const DEFAULT_GRAPH_LIMIT = 500;
@@ -141,7 +151,14 @@ export function startBrowserServer(
 
   const server = createServer((req, res) => {
     const actualPort = (server.address() as AddressInfo | null)?.port ?? opts.port;
-    handleRequest(req, res, store, uiDir, actualPort).catch((err) => {
+    const run = async (): Promise<void> => {
+      if (opts.extraHandler) {
+        const url = new URL(req.url ?? "/", "http://127.0.0.1");
+        if (await opts.extraHandler(req, res, url, actualPort)) return;
+      }
+      await handleRequest(req, res, store, uiDir, actualPort);
+    };
+    run().catch((err) => {
       const message = err instanceof Error ? err.message : String(err);
       sendJson(res, 500, { error: message });
     });
@@ -153,6 +170,10 @@ export function startBrowserServer(
   // a single stderr line and the server simply never listens. The caller
   // continues without the browser.
   server.on("error", (err: NodeJS.ErrnoException) => {
+    if (opts.onError) {
+      opts.onError(err);
+      return;
+    }
     if (err?.code === "EADDRINUSE") {
       // eslint-disable-next-line no-console
       console.error(
@@ -167,6 +188,7 @@ export function startBrowserServer(
   server.listen(opts.port, "127.0.0.1", () => {
     // eslint-disable-next-line no-console
     console.error(`[realmemory] UI server listening on http://127.0.0.1:${opts.port}`);
+    opts.onListening?.((server.address() as AddressInfo | null)?.port ?? opts.port);
   });
 
   if (ownLifecycle) {

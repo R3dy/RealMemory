@@ -1,4 +1,4 @@
-import { MemoryStoreConfig, StoreInput, Memory, MemoryWithRelations, ListQuery, ListResult, ForgetResult, MemoryType, RecallQuery, RecallResult, SearchQuery, SearchResult, RelationshipType, Relationship, UpdatePatch } from './types.cjs';
+import { MemoryStoreConfig, StoreInput, Memory, MemoryWithRelations, ListQuery, ListResult, ForgetResult, MemoryType, RecallQuery, RecallResult, SearchQuery, SearchResult, RelationshipType, Relationship, UpdatePatch } from './types.js';
 
 /**
  * Unified database connection interface — the common shape returned by
@@ -60,9 +60,17 @@ declare class MemoryStore {
     private config;
     private db;
     private embeddingProvider;
+    /** True for a project view made by {@link MemoryStore.forProject}: it shares the parent's connection and never closes it. */
+    private sharedView;
     constructor(config?: MemoryStoreConfig);
     private get decayHalfLifeDays();
     private get archiveThreshold();
+    /**
+     * True for the service's whole-brain store (no project, `browseAllProjects`
+     * set): scope "all" then means every project, so the app's views and recall
+     * traces see the whole brain. Agent sessions always use project views.
+     */
+    get browsesAllProjects(): boolean;
     private get crossProjectPromotionThreshold();
     /**
      * Open the database, run migrations, and initialize the embedding provider.
@@ -435,6 +443,13 @@ declare class MemoryStore {
      * not mutate any row. Returns an empty array for an empty input set.
      */
     getRelationshipsForNodes(nodeIds: string[]): Promise<Relationship[]>;
+    /**
+     * A lightweight view of this store bound to another project. It shares the
+     * open connection and the loaded embedding model (no second model load),
+     * so a long-running service can serve many projects from one store.
+     * Closing a view does nothing; close the parent instead.
+     */
+    forProject(projectId: string | null): MemoryStore;
     /** Close the database handle. Safe to call multiple times; no-op if already closed. */
     close(): Promise<void>;
     /**
@@ -445,6 +460,12 @@ declare class MemoryStore {
     connection(): DbConnection;
     /** The project this store is bound to (null = global only). */
     get projectId(): string | null;
+    /**
+     * Change settings that are safe to change while running (for example the
+     * processing model chosen in the app). Storage and embedding changes need a
+     * restart and are ignored here.
+     */
+    patchConfig(patch: Pick<MemoryStoreConfig, "summaryProvider">): void;
     /** The resolved store configuration (read-only view). */
     get settings(): Readonly<MemoryStoreConfig>;
     private requireDb;

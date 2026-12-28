@@ -339,6 +339,11 @@ export interface MemoryStoreConfig {
   storagePath?: string;
   /** Project identifier used for project-scoped memories. null/undefined = global scope only. */
   projectId?: string | null;
+  /**
+   * Service only: when true and `projectId` is unset, scope "all" covers every
+   * project (the app browses the whole brain). Agent sessions never set it.
+   */
+  browseAllProjects?: boolean;
   embeddingModel?: string | null;
   embeddingApiUrl?: string;
   embeddingApiKey?: string;

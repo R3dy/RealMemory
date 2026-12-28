@@ -242,6 +242,8 @@ export class MemoryStore {
   private config: MemoryStoreConfig;
   private db: DbConnection | null = null;
   private embeddingProvider: EmbeddingProvider | null = null;
+  /** True for a project view made by {@link MemoryStore.forProject}: it shares the parent's connection and never closes it. */
+  private sharedView = false;
 
   constructor(config?: MemoryStoreConfig) {
     // If no config provided, load from config files merged with defaults.
@@ -260,6 +262,15 @@ export class MemoryStore {
 
   private get archiveThreshold(): number {
     return this.config.archiveThreshold ?? 0.05;
+  }
+
+  /**
+   * True for the service's whole-brain store (no project, `browseAllProjects`
+   * set): scope "all" then means every project, so the app's views and recall
+   * traces see the whole brain. Agent sessions always use project views.
+   */
+  get browsesAllProjects(): boolean {
+    return this.config.browseAllProjects === true && !this.config.projectId;
   }
 
   private get crossProjectPromotionThreshold(): number {
@@ -286,6 +297,14 @@ export class MemoryStore {
     db.exec("PRAGMA foreign_keys = ON;");
     runMigrations(db);
     this.db = db;
+
+    // A project id that is a known alias (for example the path hash the
+    // OpenCode plugin derives from a checkout folder, after that folder was
+    // onboarded as a project) resolves to the project's stable id, so every
+    // entry point reads and writes the same project.
+    if (this.config.projectId) {
+      this.config.projectId = resolveProjectAlias(db, this.config.projectId);
+    }
 
     // Initialize the embedding provider. A failure to load a local model
     // (network error, missing ONNX runtime, etc.) returns null and we fall
@@ -687,7 +706,7 @@ export class MemoryStore {
       params.push(pid);
     } else if (scope === "global") {
       where.push("project_id IS NULL");
-    } else {
+    } else if (!this.browsesAllProjects) {
       // scope === "all" → current project + global (NOT other projects).
       const pid = this.config.projectId ?? null;
       where.push("(project_id IS ? OR project_id IS NULL)");
@@ -870,7 +889,7 @@ export class MemoryStore {
       params.push(pid);
     } else if (scope === "global") {
       where.push(`${prefix}project_id IS NULL`);
-    } else {
+    } else if (!this.browsesAllProjects) {
       const pid = this.config.projectId ?? null;
       where.push(`(${prefix}project_id IS ? OR ${prefix}project_id IS NULL)`);
       params.push(pid);
@@ -1174,7 +1193,7 @@ export class MemoryStore {
       params.push(pid);
     } else if (scope === "global") {
       where.push("project_id IS NULL");
-    } else {
+    } else if (!this.browsesAllProjects) {
       // scope === "all" → current project + global (NOT other projects).
       const pid = this.config.projectId ?? null;
       where.push("(project_id IS ? OR project_id IS NULL)");
@@ -1451,15 +1470,17 @@ export class MemoryStore {
       // Bounded scan: 1000 most-recently-touched active memories.
       const rows = this.db
         .prepare(
-          "SELECT id, content, type, weight, tags FROM memories WHERE status = 'active' ORDER BY updated_at DESC LIMIT 1000",
+          "SELECT id, content, type, weight, tags, project_id FROM memories WHERE status = 'active' ORDER BY updated_at DESC LIMIT 1000",
         )
-        .all() as Array<{ id: string; content: string; type: string; weight: number; tags: string }>;
+        .all() as Array<{ id: string; content: string; type: string; weight: number; tags: string; project_id: string | null }>;
       // Find near-duplicate pairs by comparing content (normalized) + type.
       // Group by type first to reduce comparisons.
       const byType = new Map<string, Array<{ id: string; content: string; weight: number }>>();
+      // Group by type AND project, so two projects' memories are never merged.
       for (const row of rows) {
-        if (!byType.has(row.type)) byType.set(row.type, []);
-        byType.get(row.type)!.push({ id: row.id, content: row.content, weight: row.weight });
+        const key = `${row.type}\u0000${row.project_id ?? ""}`;
+        if (!byType.has(key)) byType.set(key, []);
+        byType.get(key)!.push({ id: row.id, content: row.content, weight: row.weight });
       }
       const merged = new Set<string>(); // IDs already merged (archived).
       for (const [, group] of byType) {
@@ -2298,8 +2319,27 @@ export class MemoryStore {
     }));
   }
 
+  /**
+   * A lightweight view of this store bound to another project. It shares the
+   * open connection and the loaded embedding model (no second model load),
+   * so a long-running service can serve many projects from one store.
+   * Closing a view does nothing; close the parent instead.
+   */
+  forProject(projectId: string | null): MemoryStore {
+    const db = this.requireDb();
+    const view = new MemoryStore({ ...this.config, browseAllProjects: false, projectId: projectId ? resolveProjectAlias(db, projectId) : null });
+    view.db = db;
+    view.embeddingProvider = this.embeddingProvider;
+    view.sharedView = true;
+    return view;
+  }
+
   /** Close the database handle. Safe to call multiple times; no-op if already closed. */
   async close(): Promise<void> {
+    if (this.sharedView) {
+      this.db = null;
+      return;
+    }
     if (this.db) {
       this.db.close();
       this.db = null;
@@ -2320,6 +2360,15 @@ export class MemoryStore {
     return this.config.projectId ?? null;
   }
 
+  /**
+   * Change settings that are safe to change while running (for example the
+   * processing model chosen in the app). Storage and embedding changes need a
+   * restart and are ignored here.
+   */
+  patchConfig(patch: Pick<MemoryStoreConfig, "summaryProvider">): void {
+    if ("summaryProvider" in patch) this.config.summaryProvider = patch.summaryProvider;
+  }
+
   /** The resolved store configuration (read-only view). */
   get settings(): Readonly<MemoryStoreConfig> {
     return this.config;
@@ -2330,5 +2379,20 @@ export class MemoryStore {
       throw new MemoryStoreError("MemoryStore is not initialized. Call init() first.");
     }
     return this.db;
+  }
+}
+
+/**
+ * Resolve a project id through the `project_aliases` table (schema v7).
+ * Returns the id unchanged when it is not an alias or the table is missing.
+ */
+export function resolveProjectAlias(db: DbConnection, projectId: string): string {
+  try {
+    const row = db.prepare("SELECT project_id FROM project_aliases WHERE alias = ?").get(projectId) as
+      | { project_id: string }
+      | undefined;
+    return row?.project_id ?? projectId;
+  } catch {
+    return projectId;
   }
 }

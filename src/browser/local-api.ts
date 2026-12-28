@@ -95,7 +95,11 @@ const MEMORY_TYPES = new Set(["codebase_fact", "user_preference", "task_pattern"
 let recovered = false;
 
 export function injectToken(html: string): string {
-  return html.replace("</head>", `<meta name="realmemory-token" content="${STUDIO_TOKEN}"></head>`);
+  // The UI is built with relative asset paths (so the demo build works from any folder).
+  // A <base> makes those paths resolve from the root on deep links such as /projects/<id>.
+  return html
+    .replace(/<head>/i, '<head><base href="/">')
+    .replace("</head>", `<meta name="realmemory-token" content="${STUDIO_TOKEN}"></head>`);
 }
 
 export function hostAllowed(req: IncomingMessage, port: number): boolean {
@@ -134,7 +138,7 @@ export async function handleStudioRead(pathname: string, url: URL, res: ServerRe
   if (pathname === "/api/systems") {
     const pid = store.projectId;
     const rows = db
-      .prepare("SELECT type, status, COUNT(*) AS c FROM memories WHERE (project_id IS ? OR project_id IS NULL) GROUP BY type, status")
+      .prepare(`SELECT type, status, COUNT(*) AS c FROM memories WHERE ${store.browsesAllProjects ? "1 = 1 OR ? IS NULL" : "(project_id IS ? OR project_id IS NULL)"} GROUP BY type, status`)
       .all(pid) as Array<{ type: string; status: string; c: number }>;
     const wm = db.prepare("SELECT payload, recorded_at FROM brain_events WHERE kind = 'wm.assembled' ORDER BY seq DESC LIMIT 1").get() as
       | { payload: string; recorded_at: string }
@@ -167,7 +171,7 @@ export async function handleStudioRead(pathname: string, url: URL, res: ServerRe
     const since = new Date(Date.now() - days * 86400_000).toISOString();
     const pid = store.projectId;
     const recorded = db
-      .prepare("SELECT substr(created_at,1,10) AS d, type, COUNT(*) AS c FROM memories WHERE created_at >= ? AND (project_id IS ? OR project_id IS NULL) GROUP BY d, type")
+      .prepare(`SELECT substr(created_at,1,10) AS d, type, COUNT(*) AS c FROM memories WHERE created_at >= ? AND ${store.browsesAllProjects ? "(1 = 1 OR ? IS NULL)" : "(project_id IS ? OR project_id IS NULL)"} GROUP BY d, type`)
       .all(since, pid) as Array<{ d: string; type: string; c: number }>;
     const events = db
       .prepare("SELECT substr(recorded_at,1,10) AS d, kind, COUNT(*) AS c FROM brain_events WHERE recorded_at >= ? GROUP BY d, kind")
@@ -234,7 +238,7 @@ export async function handleStudioRead(pathname: string, url: URL, res: ServerRe
 
   if (pathname === "/api/archived") {
     const rows = db
-      .prepare("SELECT id, content, type, scope, domain, weight, confidence, updated_at FROM memories WHERE status = 'archived' AND (project_id IS ? OR project_id IS NULL) ORDER BY updated_at DESC LIMIT 200")
+      .prepare(`SELECT id, content, type, scope, domain, weight, confidence, updated_at FROM memories WHERE status = 'archived' AND ${store.browsesAllProjects ? "(1 = 1 OR ? IS NULL)" : "(project_id IS ? OR project_id IS NULL)"} ORDER BY updated_at DESC LIMIT 200`)
       .all(store.projectId);
     send(res, 200, { memories: rows });
     return true;
@@ -316,7 +320,7 @@ export function commandGuard(req: IncomingMessage, port: number): string | null 
   return null;
 }
 
-function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+export function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks: Buffer[] = [];
