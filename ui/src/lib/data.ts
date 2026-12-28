@@ -1108,9 +1108,37 @@ function resolveApiBase(override?: string): string {
  * Safe to call again to re-connect with a new base URL.
  */
 export async function initDataSource(baseOverride?: string): Promise<DataSourceInfo> {
+  try {
+    return await initDataSourceOnce(baseOverride);
+  } finally {
+    if (!booted) {
+      booted = true;
+      bumpVersion();
+    }
+  }
+}
+
+let booted = false;
+
+/**
+ * True until the first data-source probe settles. Screens show a loading
+ * state instead of the demo fallback while it runs.
+ */
+export function isBooting(): boolean {
+  return !booted;
+}
+
+/** Page served by RealMemory itself (it writes a per-process token into it). */
+function servedByRealMemory(): boolean {
+  return typeof document !== 'undefined' && !!document.querySelector('meta[name="realmemory-token"]')?.getAttribute('content');
+}
+
+async function initDataSourceOnce(baseOverride?: string): Promise<DataSourceInfo> {
   const base = resolveApiBase(baseOverride);
   try {
-    const json = await fetchJSON(`${base}/api/graph?limit=2000&scope=all`);
+    // The app served by RealMemory waits longer: a big brain can take a few
+    // seconds to load, and falling back to demo data there would mislead.
+    const json = await fetchJSON(`${base}/api/graph?limit=2000&scope=all`, servedByRealMemory() && !baseOverride ? 20_000 : FETCH_TIMEOUT_MS);
     const { nodes, edges } = normalizeGraphPayload(json, { allowEmpty: true });
     swapDataset(nodes, edges, {
       mode: 'live',

@@ -1,197 +1,536 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import Icon from './Icon';
 import { command, useStudio } from './api';
-import { CodeBlock, Field, Heading, NeedsService, Notice, Panel } from './ServiceBits';
-import { ago, type ClientSnippet, type ConnectInfo, type ProjectInfo, type TokenInfo } from './service-api';
+import { Badge, Button, ButtonLink, Choices, CodeBlock, Details, Field, Notice, NeedsService, PageHeader } from './kit';
+import { useAction } from './use-action';
+import { useService } from './service-context';
+import type { AgentSessionRow, ClientSnippet, ConnectInfo, ProjectInfo } from './service-api';
+import { ago } from './service-api';
+
+type AgentId = 'claude-code' | 'codex' | 'opencode' | 'cursor' | 'other';
+type Where = 'here' | 'remote';
+type StepKey = 'agent' | 'where' | 'project' | 'access' | 'setup' | 'check';
+
+const AGENTS: Array<{ value: AgentId; title: string; short: string; mark: string; description: string; check?: string }> = [
+  { value: 'claude-code', title: 'Claude Code', short: 'Claude Code', mark: 'CC', description: "Anthropic's coding agent for the terminal.", check: 'claude mcp list' },
+  { value: 'codex', title: 'Codex', short: 'Codex', mark: 'Cx', description: "OpenAI's coding agent CLI.", check: 'codex mcp list' },
+  { value: 'opencode', title: 'OpenCode', short: 'OpenCode', mark: 'OC', description: 'Open-source agent for the terminal.', check: 'opencode mcp list' },
+  { value: 'cursor', title: 'Cursor', short: 'Cursor', mark: 'Cu', description: 'AI code editor. Uses its MCP settings.' },
+  { value: 'other', title: 'Another MCP client', short: 'your MCP client', mark: 'MCP', description: 'Anything that speaks the Model Context Protocol.' },
+];
+
+const STEP_TITLE: Record<StepKey, string> = {
+  agent: 'Choose your agent',
+  where: 'Where does it run?',
+  project: 'Pick the project',
+  access: 'Allow the other computer',
+  setup: 'Add RealMemory to the agent',
+  check: 'Confirm it works',
+};
+
+const AGENT_KEY = 'rm.connect.agent';
 
 /**
- * CONNECT AN AGENT: settings for Claude Code, Codex, OpenCode, Cursor or any
- * MCP client, on this machine (stdio bridge, no secret) or another machine
- * (HTTP with a connection token you create and can revoke).
+ * CONNECT AN AGENT: a short guided setup. Choose the agent, where it runs and
+ * the project; follow the instructions for that combination; then watch the
+ * service for the agent's session and its first memory call.
  */
 export default function Connect() {
   return (
-    <NeedsService>
-      <ConnectPage />
+    <NeedsService title="Connect an agent">
+      <ConnectFlow />
     </NeedsService>
   );
 }
 
-function ConnectPage() {
+function ConnectFlow() {
   const [params, setParams] = useSearchParams();
+  const { host, status } = useService();
+  const brain = status?.brain.brainName ?? 'this brain';
   const projects = useStudio<{ projects: ProjectInfo[] }>('/api/service/projects');
-  const list = projects.data?.projects ?? [];
-  const projectId = params.get('project') ?? list[0]?.id ?? '';
-  const project = list.find((p) => p.id === projectId) ?? null;
-  const profile = params.get('profile') ?? project?.profiles?.[0]?.slug ?? '';
-  const [where, setWhere] = useState<'here' | 'remote'>(params.get('where') === 'remote' ? 'remote' : 'here');
+  const list = useMemo(() => projects.data?.projects ?? [], [projects.data]);
+
+  const [agent, setAgent] = useState<AgentId>(() => (localStorage.getItem(AGENT_KEY) as AgentId | null) ?? 'claude-code');
+  const [where, setWhere] = useState<Where>(params.get('where') === 'remote' ? 'remote' : 'here');
+  const [projectId, setProjectId] = useState<string>(params.get('project') ?? '');
+  const [noProject, setNoProject] = useState(false);
+  const [profile, setProfile] = useState<string>(params.get('profile') ?? '');
   const [pin, setPin] = useState(false);
-  const info = useStudio<ConnectInfo>(`/api/service/connect?project=${encodeURIComponent(projectId)}&profile=${encodeURIComponent(profile)}&pin=${pin ? 1 : 0}`);
-  const tokens = useStudio<{ tokens: TokenInfo[] }>('/api/service/tokens');
-  const [client, setClient] = useState('claude-code');
-  const [label, setLabel] = useState('');
-  const [created, setCreated] = useState<{ token: string; remote: ClientSnippet[] | null } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [tokenState, setTokenState] = useState<{ key: string; token: string; remote: ClientSnippet[] | null } | null>(null);
+  const [step, setStep] = useState<StepKey>('agent');
+  const [startedAt, setStartedAt] = useState(() => Date.now());
 
-  useEffect(() => setCreated(null), [projectId, profile]);
+  // Default project: the one in the address, else the most recently active.
+  const recentId = useMemo(() => [...list].sort((a, b) => String(b.lastActivity ?? b.updatedAt).localeCompare(String(a.lastActivity ?? a.updatedAt)))[0]?.id ?? '', [list]);
+  const effectiveId = projectId || (noProject ? '' : recentId);
+  const project = list.find((p) => p.id === effectiveId) ?? null;
+  const profiles = project?.profiles ?? [];
+  const profileSlug = profiles.find((f) => f.slug === profile)?.slug ?? profiles[0]?.slug ?? '';
+  const profileName = profiles.find((f) => f.slug === profileSlug)?.name;
 
-  const set = (k: string, v: string) => {
+  // A token belongs to the project, role and place it was made for.
+  const tokenKey = `${project?.id ?? ''}|${profileSlug}|${where}`;
+  const token = tokenState?.key === tokenKey ? tokenState : null;
+  const setToken = (t: { token: string; remote: ClientSnippet[] | null }) => setTokenState({ ...t, key: tokenKey });
+  useEffect(() => {
+    localStorage.setItem(AGENT_KEY, agent);
+  }, [agent]);
+  useEffect(() => {
     const next = new URLSearchParams(params);
-    next.set(k, v);
-    if (k === 'project') next.delete('profile');
-    setParams(next, { replace: true });
+    if (effectiveId) next.set('project', effectiveId);
+    else next.delete('project');
+    if (where === 'remote') next.set('where', 'remote');
+    else next.delete('where');
+    if (next.toString() !== params.toString()) setParams(next, { replace: true });
+  }, [effectiveId, where]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const steps: StepKey[] = useMemo(() => ['agent', 'where', 'project', ...(where === 'remote' ? (['access'] as StepKey[]) : []), 'setup', 'check'], [where]);
+  const currentIdx = steps.indexOf(step);
+  const go = (k: StepKey) => {
+    setStep(k);
+    // Move focus to the new step's heading so keyboard and screen-reader users follow along.
+    requestAnimationFrame(() => {
+      document.getElementById(`step-${k}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      document.getElementById(`step-${k}-title`)?.focus({ preventScroll: true });
+    });
+  };
+  const next = () => go(steps[Math.min(steps.length - 1, currentIdx + 1)]);
+  const a = AGENTS.find((x) => x.value === agent)!;
+  const machine = where === 'here' ? host : 'the other computer';
+
+  const summary: Record<StepKey, ReactNode> = {
+    agent: a.title,
+    where: where === 'here' ? `This computer (${host})` : 'Another computer, over the network',
+    project: noProject ? 'No project yet: the agent picks one later' : project ? `${project.name}${profileName ? ` · ${profileName}` : ''}` : '',
+    access: token ? 'Remote access on, token created' : '',
+    setup: 'Settings added',
+    check: '',
   };
 
-  const snippets = where === 'here' ? info.data?.local ?? [] : created?.remote ?? info.data?.remote ?? [];
-  const shown = snippets.find((s) => s.client === client) ?? snippets[0];
-
-  const createToken = async () => {
-    setError(null);
-    try {
-      const r = await command<{ token: string; remote: ClientSnippet[] | null }>('service-token-create', { label: label || `${project?.name ?? 'agent'} on another machine`, projectId, profile });
-      setCreated(r);
-      setLabel('');
-      tokens.refresh();
-    } catch (e) {
-      setError((e as Error).message);
-    }
+  const reset = () => {
+    setTokenState(null);
+    setStartedAt((t) => t + 1); // remounts the check with a fresh start time
+    go('agent');
   };
 
   return (
-    <section className="studio-view svc-page" aria-labelledby="connect-heading">
-      <Heading overline="CONNECT AN AGENT" title="Give an agent this brain" />
-      {projects.data && list.length === 0 && (
-        <Notice kind="info">
-          No projects yet. <Link to="/projects/new">Onboard one first</Link>; agents can also connect without a project and pick one later with <code>select_project</code>.
+    <div className="ui-page ui-narrow">
+      <PageHeader title="Connect an agent" lede={<>Give a coding agent access to {brain}. Pick the agent and where it runs, follow the setup for that combination, and RealMemory confirms when the agent reads its memory.</>} />
+
+      <ol className="ui-steps">
+        {steps.map((k, i) => {
+          const state = i < currentIdx ? 'done' : i === currentIdx ? 'current' : 'upcoming';
+          return (
+            <li key={k} id={`step-${k}`} className={`ui-step ${state}`} aria-current={state === 'current' ? 'step' : undefined}>
+              <div className="ui-step-head">
+                <span className="ui-step-num" aria-hidden="true">{state === 'done' ? <Icon name="check" /> : i + 1}</span>
+                <div>
+                  <h2 id={`step-${k}-title`} tabIndex={-1}>
+                    <span className="sr-only">Step {i + 1} of {steps.length}{state === 'done' ? ', done' : ''}: </span>
+                    {STEP_TITLE[k]}
+                  </h2>
+                  {state === 'done' && summary[k] && <p className="ui-step-summary">{summary[k]}</p>}
+                </div>
+                {state === 'done' && k !== 'check' && (
+                  <Button variant="ghost" size="sm" onClick={() => go(k)} aria-label={`Change: ${STEP_TITLE[k]}`}>
+                    Change
+                  </Button>
+                )}
+              </div>
+              {state === 'current' && (
+                <div className="ui-step-body">
+                  {k === 'agent' && (
+                    <>
+                      <Choices legend="Agent" name="agent" value={agent} onChange={setAgent} options={AGENTS.map((x) => ({ value: x.value, title: x.title, description: x.description, mark: x.mark }))} />
+                      <div className="ui-step-foot">
+                        <Button variant="primary" onClick={next} iconEnd="chevron">Continue</Button>
+                      </div>
+                    </>
+                  )}
+
+                  {k === 'where' && (
+                    <>
+                      <Choices
+                        legend="Where the agent runs"
+                        name="where"
+                        columns={2}
+                        value={where}
+                        onChange={setWhere}
+                        options={[
+                          { value: 'here', title: 'This computer', mark: <Icon name="laptop" />, description: <><strong className="ui-host">{host}</strong>, where RealMemory runs. Nothing to share, no token.</> },
+                          { value: 'remote', title: 'Another computer', mark: <Icon name="server" />, description: <>A laptop, server or CI runner that can reach {host} over your network. Uses a token you can revoke.</> },
+                        ]}
+                      />
+                      <div className="ui-step-foot">
+                        <Button variant="primary" onClick={next} iconEnd="chevron">Continue</Button>
+                      </div>
+                    </>
+                  )}
+
+                  {k === 'project' && (
+                    <ProjectStep
+                      list={list}
+                      loading={!projects.data}
+                      project={project}
+                      setProjectId={(id) => {
+                        setNoProject(false);
+                        setProjectId(id);
+                        setProfile('');
+                      }}
+                      profileSlug={profileSlug}
+                      setProfile={setProfile}
+                      where={where}
+                      host={host}
+                      pin={pin}
+                      setPin={setPin}
+                      onContinue={next}
+                      onSkip={() => {
+                        setNoProject(true);
+                        setProjectId('');
+                        next();
+                      }}
+                    />
+                  )}
+
+                  {k === 'access' && <AccessStep agent={a} project={project} profile={profileSlug} host={host} token={token} setToken={setToken} onContinue={next} />}
+
+                  {k === 'setup' && <SetupStep agent={a} where={where} machine={machine} host={host} projectId={project?.id ?? ''} profile={profileSlug} pin={pin} token={token} onContinue={next} />}
+
+                  {k === 'check' && <CheckStep key={startedAt} agent={a} where={where} machine={machine} project={project} pageStart={startedAt} brain={brain} onReset={reset} />}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+function ProjectStep({ list, loading, project, setProjectId, profileSlug, setProfile, where, host, pin, setPin, onContinue, onSkip }: {
+  list: ProjectInfo[];
+  loading: boolean;
+  project: ProjectInfo | null;
+  setProjectId: (id: string) => void;
+  profileSlug: string;
+  setProfile: (s: string) => void;
+  where: Where;
+  host: string;
+  pin: boolean;
+  setPin: (v: boolean) => void;
+  onContinue: () => void;
+  onSkip: () => void;
+}) {
+  if (loading) return <p className="ui-muted">Loading projects…</p>;
+  if (list.length === 0) {
+    return (
+      <>
+        <Notice title="No projects yet">
+          Add the project first so the agent starts with its summary, conventions and role.{where === 'here' ? ' You can also connect now and let the agent pick a project later.' : ' Agents on other computers need a project.'}
+        </Notice>
+        <div className="ui-step-foot">
+          <ButtonLink to="/projects/new" variant="primary" icon="plus">Add a project</ButtonLink>
+          {where === 'here' && <Button variant="ghost" onClick={onSkip}>Continue without a project</Button>}
+        </div>
+      </>
+    );
+  }
+  const profiles = project?.profiles ?? [];
+  return (
+    <>
+      <Field label="Project" hint={project?.rootHint ? <>Folder on {host}: <code>{project.rootHint}</code></> : project ? 'No folder on this computer yet.' : undefined}>
+        <select className="ui-input" value={project?.id ?? ''} onChange={(e) => setProjectId(e.target.value)}>
+          {list.map((p) => (
+            <option key={p.id} value={p.id}>{p.name}</option>
+          ))}
+        </select>
+      </Field>
+      {profiles.length > 1 ? (
+        <Field label="Agent role" hint="The role, principles and preferences the agent receives.">
+          <select className="ui-input" value={profileSlug} onChange={(e) => setProfile(e.target.value)}>
+            {profiles.map((f) => (
+              <option key={f.slug} value={f.slug}>{f.name}</option>
+            ))}
+          </select>
+        </Field>
+      ) : profiles[0] ? (
+        <p className="ui-hint">The agent works as <strong>{profiles[0].name}</strong>. Add roles on the project page.</p>
+      ) : null}
+      {where === 'here' && (
+        <Details summary="More options" plain>
+          <label className="ui-check">
+            <input type="checkbox" checked={pin} onChange={(e) => setPin(e.target.checked)} />
+            <div>
+              <strong>Always use this project</strong>
+              <span>By default the agent works out the project from the folder it starts in. Turn this on if it starts somewhere else.</span>
+            </div>
+          </label>
+        </Details>
+      )}
+      <div className="ui-step-foot">
+        <Button variant="primary" onClick={onContinue} iconEnd="chevron" disabled={!project}>Continue</Button>
+      </div>
+    </>
+  );
+}
+
+function AccessStep({ agent, project, profile, host, token, setToken, onContinue }: {
+  agent: (typeof AGENTS)[number];
+  project: ProjectInfo | null;
+  profile: string;
+  host: string;
+  token: { token: string; remote: ClientSnippet[] | null } | null;
+  setToken: (t: { token: string; remote: ClientSnippet[] | null }) => void;
+  onContinue: () => void;
+}) {
+  const info = useStudio<ConnectInfo>(`/api/service/connect?project=${encodeURIComponent(project?.id ?? '')}&profile=${encodeURIComponent(profile)}`);
+  const enable = useAction();
+  const create = useAction();
+  const [label, setLabel] = useState(`${agent.title} on another computer`);
+  const d = info.data;
+
+  if (!project) return <Notice tone="warn" title="Pick a project first">Agents on other computers connect to one project. Go back one step and choose it.</Notice>;
+  if (!d) return <p className="ui-muted">Checking remote access…</p>;
+
+  return (
+    <>
+      {!d.remoteEnabled ? (
+        <div className="ui-stack-sm">
+          <p>
+            Remote access is off. Turning it on lets other computers reach this brain's memory endpoint on {host}. They only get the agent endpoint, never this app, and only with a token you create.
+          </p>
+          <div className="ui-step-foot">
+            <Button
+              variant="primary"
+              icon="globe"
+              busy={enable.busy}
+              onClick={() => void enable.run(() => command('service-settings', { patch: { remote: { enabled: true } } }), { success: 'Remote access is on.' }).then(() => info.refresh())}
+            >
+              Turn on remote access
+            </Button>
+            <Link className="ui-link ui-small" to="/settings#remote">Listen address and TLS in Settings</Link>
+          </div>
+          {enable.state === 'error' && <Notice tone="error" title="Couldn't turn on remote access">{enable.message}</Notice>}
+        </div>
+      ) : d.remoteError ? (
+        <Notice tone="error" title="Remote access is on, but not listening" action={<ButtonLink to="/settings#remote" size="sm">Open remote settings</ButtonLink>}>
+          {d.remoteError}
+        </Notice>
+      ) : (
+        <>
+          <Notice tone="ok" title="Remote access is on">
+            Other computers connect to <code>{d.remoteBase}</code>.
+          </Notice>
+          {d.remoteBase?.startsWith('http:') && (
+            <Notice tone="warn" title="This connection is not encrypted">
+              Use it over a private network such as Tailscale or WireGuard, or an SSH tunnel. To encrypt it, add a TLS certificate in <Link className="ui-link" to="/settings#remote">Settings</Link>.
+            </Notice>
+          )}
+          {!token ? (
+            <div className="ui-input-row">
+              <Field label="Token name" hint="So you can recognize and revoke it later in Settings.">
+                <input className="ui-input" value={label} onChange={(e) => setLabel(e.target.value)} />
+              </Field>
+              <Button
+                variant="primary"
+                icon="key"
+                busy={create.busy}
+                onClick={() =>
+                  void create
+                    .run(() => command<{ token: string; remote: ClientSnippet[] | null }>('service-token-create', { label: label || `${agent.title} on another computer`, projectId: project.id, profile }), { success: 'Token created.' })
+                    .then((r) => r && setToken(r))
+                }
+              >
+                Create token
+              </Button>
+            </div>
+          ) : (
+            <div className="ui-stack-sm">
+              <Notice tone="ok" title="Token created. Copy it now.">
+                It is shown only once and works for {project.name} only. On the other computer, add this line to the shell profile the agent starts from.
+              </Notice>
+              <CodeBlock machine="Other computer" label="~/.bashrc, ~/.zshrc or similar" code={`export REALMEMORY_TOKEN=${token.token}`} copyLabel="Copy token" />
+            </div>
+          )}
+          {create.state === 'error' && <Notice tone="error" title="Couldn't create the token">{create.message}</Notice>}
+          <div className="ui-step-foot">
+            <Button variant="primary" iconEnd="chevron" onClick={onContinue} disabled={!token}>Continue</Button>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+const PLACE: Record<AgentId, (m: string, pin: boolean, remote: boolean) => ReactNode> = {
+  'claude-code': (m, pin, remote) => (remote || pin ? <>In a terminal on {m}, open the project folder and run:</> : <>Run this once in a terminal on {m}. It works in every project you add.</>),
+  codex: (m) => <>Add this to <code>~/.codex/config.toml</code> on {m}:</>,
+  opencode: (m) => <>Add this to <code>opencode.json</code> in the project, or to <code>~/.config/opencode/opencode.json</code>, on {m}:</>,
+  cursor: (m) => <>Add this to <code>~/.cursor/mcp.json</code> on {m}, or to <code>.cursor/mcp.json</code> in the project:</>,
+  other: (m) => <>Add this server to the client's MCP settings on {m}:</>,
+};
+const RESTART: Record<AgentId, string> = {
+  'claude-code': 'Start Claude Code in the project folder. If it was already open, restart it so it loads RealMemory.',
+  codex: 'Start Codex in the project folder. Restart it if it was already running.',
+  opencode: 'Start OpenCode in the project folder. Restart it if it was already running.',
+  cursor: 'Reload Cursor and open the project. RealMemory appears under Settings, MCP.',
+  other: 'Restart the client so it loads the new server.',
+};
+
+function SetupStep({ agent, where, machine, host, projectId, profile, pin, token, onContinue }: {
+  agent: (typeof AGENTS)[number];
+  where: Where;
+  machine: string;
+  host: string;
+  projectId: string;
+  profile: string;
+  pin: boolean;
+  token: { token: string; remote: ClientSnippet[] | null } | null;
+  onContinue: () => void;
+}) {
+  const info = useStudio<ConnectInfo>(`/api/service/connect?project=${encodeURIComponent(projectId)}&profile=${encodeURIComponent(profile)}&pin=${pin ? 1 : 0}`);
+  const list = where === 'here' ? info.data?.local : token?.remote ?? info.data?.remote;
+  const snippet = list?.find((s) => s.client === agent.value);
+  const remote = where === 'remote';
+  if (info.error) return <Notice tone="error" title="Couldn't load the settings">{info.error}</Notice>;
+  if (!info.data) return <p className="ui-muted">Preparing the settings…</p>;
+  if (!snippet) return <Notice tone="warn" title="No settings for this combination yet">Turn on remote access and create a token in the previous step.</Notice>;
+  const machineLabel = remote ? 'Other computer' : host;
+  return (
+    <>
+      <ol className="ui-instructions">
+        {remote && (
+          <li>
+            <div>Make sure <code>REALMEMORY_TOKEN</code> from the previous step is set in the terminal the agent starts from.</div>
+          </li>
+        )}
+        <li>
+          <div>
+            <span>{PLACE[agent.value](machine, pin, remote)}</span>
+            <CodeBlock code={snippet.code} machine={machineLabel} label={snippet.where} />
+          </div>
+        </li>
+        <li>
+          <div>{RESTART[agent.value]}</div>
+        </li>
+      </ol>
+      <Details summary="How this works" icon="info" plain>
+        <p className="ui-hint">
+          {remote
+            ? `${agent.title} talks to RealMemory on ${host} over the network (MCP over HTTP). Nothing is installed on the other computer, and the token is read from REALMEMORY_TOKEN so it never sits in a file you might commit.`
+            : `${agent.title} launches RealMemory's small bridge (realmemory mcp). It needs no secret in the agent's settings, starts the service if it is stopped, and works out the project from the folder the agent starts in.`}
+        </p>
+        <p className="ui-hint">{snippet.instructions.replace(/`/g, '')}</p>
+      </Details>
+      <div className="ui-step-foot">
+        <Button variant="primary" iconEnd="chevron" onClick={onContinue}>I've added it</Button>
+      </div>
+    </>
+  );
+}
+
+function pickSession(rows: AgentSessionRow[], since: number, where: Where, projectId: string | null): AgentSessionRow | null {
+  const via = where === 'here' ? 'local' : 'remote';
+  const hits = rows.filter((s) => s.via === via && new Date(s.started_at).getTime() >= since && (!projectId || s.project_id === projectId || s.project_id === null));
+  return hits.find((s) => s.calls > 0 && s.project_id === projectId) ?? hits.find((s) => s.calls > 0) ?? hits[0] ?? null;
+}
+
+function CheckStep({ agent, where, machine, project, pageStart, brain, onReset }: { agent: (typeof AGENTS)[number]; where: Where; machine: string; project: ProjectInfo | null; pageStart: number; brain: string; onReset: () => void }) {
+  // Sessions that started shortly before this page opened still count: the agent may already be running.
+  const [since] = useState(() => Math.min(pageStart, Date.now()) - 120_000);
+  const sessions = useStudio<{ sessions: AgentSessionRow[] }>('/api/service/sessions', { pollMs: 2000 });
+  const { status } = useService();
+  const [waited, setWaited] = useState(0);
+  const [skipped, setSkipped] = useState(false);
+  useEffect(() => {
+    const t = window.setInterval(() => setWaited((w) => w + 1), 1000);
+    return () => window.clearInterval(t);
+  }, []);
+  const s = sessions.data ? pickSession(sessions.data.sessions, since, where, project?.id ?? null) : null;
+  const connected = !!s;
+  const used = !!s && s.calls > 0;
+  const who = s?.client ? s.client.replace(/\s+\d[\w.-]*$/, '') : null;
+  const slow = !connected && waited > 90;
+
+  if (used) {
+    return (
+      <div className="ui-finish" role="status">
+        <Icon name="check" />
+        <div>
+          <h3>{agent.title} is using {brain}</h3>
+          <p>
+            {who ?? 'The agent'} connected and called <code>{s!.last_tool ?? 'a memory tool'}</code> {ago(s!.first_call_at ?? s!.last_seen_at)}. From now on it reads context when a task starts and reports what it learns{project ? ` to ${project.name}` : ''}.
+          </p>
+          <div className="ui-row">
+            {project ? <ButtonLink to={`/projects/${project.id}`} variant="primary">Open {project.name}</ButtonLink> : <ButtonLink to="/" variant="primary">Go to overview</ButtonLink>}
+            <Button variant="secondary" onClick={onReset}>Connect another agent</Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (skipped) {
+    return (
+      <>
+        <Notice title="Not confirmed yet">
+          RealMemory hasn't seen {agent.short} yet, so this setup isn't verified. When it connects, it appears under Agents on the project page.
+        </Notice>
+        <div className="ui-step-foot">
+          {project && <ButtonLink to={`/projects/${project.id}`} variant="primary">Open {project.name}</ButtonLink>}
+          <Button variant="ghost" onClick={() => setSkipped(false)}>Keep checking</Button>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <p>
+        Start {agent.short} on {machine}
+        {project?.rootHint && where === 'here' ? <> in <code>{project.rootHint}</code></> : project ? ` in ${project.name}` : ''} and give it any task. RealMemory watches for it here.
+      </p>
+      <ul className="ui-evidence" aria-live="polite">
+        <li className={connected ? 'ok' : 'pending'}>
+          <span className="ui-ev-icon">{connected ? <Icon name="check" /> : <span className="ui-spinner" aria-hidden="true" />}</span>
+          <div>
+            <strong>{connected ? `${who ?? 'An MCP client'} connected` : `Waiting for ${agent.short} to connect`}</strong>
+            <span>
+              {connected
+                ? `Session opened ${ago(s!.started_at)} through ${where === 'here' ? 'the local bridge' : 'remote access'}${s!.client ? '' : '. The client did not report its name, so check it is the agent you just set up'}.`
+                : 'A session appears here as soon as the agent starts with the new settings.'}
+            </span>
+          </div>
+        </li>
+        <li className={connected ? 'pending' : 'idle'}>
+          <span className="ui-ev-icon">{connected ? <span className="ui-spinner" aria-hidden="true" /> : <Icon name="memory" />}</span>
+          <div>
+            <strong>It reads memory</strong>
+            <span>{connected ? 'Connected, waiting for its first memory call. Ask it something about the project; it should call get_context first.' : 'Confirmed when the agent makes its first memory call.'}</span>
+          </div>
+        </li>
+      </ul>
+      {connected && s!.project_id === null && project && (
+        <Notice tone="warn" title="Connected without a project">
+          It didn't start in {project.name}'s folder, so it will ask to choose a project. Start it in the project folder, or go back and turn on Always use this project.
         </Notice>
       )}
-
-      <Panel title="1. Project and profile" sub="Connecting gives the agent memory access only. Access to the code itself is separate (a checkout on that machine).">
-        <div className="svc-grid3">
-          <Field label="Project">
-            <select value={projectId} onChange={(e) => set('project', e.target.value)}>
-              {list.map((p) => (
-                <option key={p.id} value={p.id}>{p.name} ({p.id})</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Agent profile">
-            <select value={profile} onChange={(e) => set('profile', e.target.value)}>
-              {(project?.profiles ?? []).map((f) => (
-                <option key={f.slug} value={f.slug}>{f.name} ({f.slug})</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Where does the agent run?">
-            <div className="segmented" role="radiogroup">
-              <button type="button" role="radio" aria-checked={where === 'here'} className={where === 'here' ? 'selected' : ''} onClick={() => setWhere('here')}>This machine</button>
-              <button type="button" role="radio" aria-checked={where === 'remote'} className={where === 'remote' ? 'selected' : ''} onClick={() => setWhere('remote')}>Another machine</button>
-            </div>
-          </Field>
-        </div>
-      </Panel>
-
-      {where === 'remote' && (
-        <Panel title="2. Allow the connection" sub="Other machines reach only the MCP endpoint, never this app, and only with a token you create here.">
-          {info.data && !info.data.remoteEnabled && (
-            <Notice kind="warn">
-              Remote access is off. Turn it on in <Link to="/settings#remote">Settings › Remote access</Link>, then come back.
-            </Notice>
-          )}
-          {info.data?.remoteEnabled && info.data.remoteError && <Notice kind="error">The remote listener is not running: {info.data.remoteError}</Notice>}
-          {info.data?.remoteEnabled && info.data.remoteListening && (
-            <Notice kind="info">
-              Agents will connect to <code>{info.data.remoteBase}</code>. {info.data.remoteBase?.startsWith('http:') && 'That is plain HTTP: use it over a VPN (Tailscale, WireGuard) or an SSH tunnel, or add a TLS certificate in Settings.'}
-            </Notice>
-          )}
-          <div className="svc-row">
-            <Field label="Label" hint="So you know which token to revoke later.">
-              <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="laptop, CI runner, teammate…" />
-            </Field>
-            <button className="primary-button" type="button" disabled={!projectId} onClick={() => void createToken()}>
-              <Icon name="fingerprint" /> Create connection token
-            </button>
-          </div>
-          {error && <Notice kind="error">{error}</Notice>}
-          {created && (
-            <div className="svc-token">
-              <Notice kind="ok">Copy this token now. It is shown once and only its hash is kept. It works for {project?.name} only.</Notice>
-              <CodeBlock label="On the other machine" code={`export REALMEMORY_TOKEN=${created.token}`} />
-            </div>
-          )}
-        </Panel>
+      {sessions.error && <Notice tone="error" title="Can't check right now">The service didn't answer ({sessions.error}). {status ? '' : 'It may be stopped: see Settings.'}</Notice>}
+      {slow && (
+        <Notice tone="warn" title={`No connection from ${agent.short} yet`}>
+          <ul className="ui-bullets">
+            <li>Restart {agent.short} so it loads the new settings.</li>
+            {agent.check && <li>On {machine}, <code>{agent.check}</code> should list realmemory.</li>}
+            {where === 'remote' && <li>From the other computer, check it can reach the brain: <code>curl {status?.remote.base ?? 'http://host:9334'}/healthz</code></li>}
+            <li>Still nothing? The service log is at <code>{status?.files.log ?? 'realmemory logs'}</code>, or run <code>realmemory logs</code> on {where === 'here' ? machine : 'the brain computer'}.</li>
+          </ul>
+        </Notice>
       )}
-
-      <Panel
-        title={where === 'here' ? '2. Add RealMemory to your agent' : '3. Add RealMemory to the agent there'}
-        sub={
-          where === 'here'
-            ? 'The agent starts RealMemory\'s small stdio bridge. No secret goes into its config, the bridge starts the service if it is stopped, and it picks the project from the folder the agent runs in.'
-            : 'MCP over HTTP straight to this brain. Nothing needs installing on the other machine; the token comes from REALMEMORY_TOKEN.'
-        }
-        actions={
-          where === 'here' ? (
-            <label className="svc-pref">
-              <input type="checkbox" checked={pin} onChange={(e) => setPin(e.target.checked)} /> Pin to this project
-            </label>
-          ) : undefined
-        }
-      >
-        <div className="svc-tabs" role="tablist">
-          {snippets.map((s) => (
-            <button key={s.client} type="button" role="tab" aria-selected={shown?.client === s.client} className={shown?.client === s.client ? 'selected' : ''} onClick={() => setClient(s.client)}>
-              {s.label}
-            </button>
-          ))}
-        </div>
-        {where === 'remote' && !info.data?.remote && !created?.remote && <p className="rm-muted">Turn on remote access and create a token to see these settings.</p>}
-        {shown && (
-          <>
-            <CodeBlock label={shown.where} code={shown.code} />
-            <p className="svc-hint">{shown.instructions}</p>
-          </>
-        )}
-      </Panel>
-
-      <Panel title={where === 'here' ? '3. Check it' : '4. Check it'} sub="What a connected agent should do on its own, from AGENTS.md and the server's instructions.">
-        <ol className="svc-bullets svc-numbered">
-          <li>Start the agent in the project folder and give it a task. Its first call should be <code>get_context</code>.</li>
-          <li>It calls <code>recall</code> when it needs something specific and <code>report</code> when it learns something.</li>
-          <li>Its session shows up under the project's Agents, and its reports under Recent memories.</li>
-        </ol>
-        {project && <Link className="subtle-button svc-inline" to={`/projects/${project.id}`}>Open {project.name}</Link>}
-      </Panel>
-
-      <Panel title="Connection tokens" sub="Revoking a token cuts off its open sessions on their next request.">
-        {(tokens.data?.tokens ?? []).length === 0 ? (
-          <p className="rm-muted">No tokens yet.</p>
-        ) : (
-          <table className="svc-table">
-            <thead>
-              <tr><th>Label</th><th>Project</th><th>Profile</th><th>Created</th><th>Last used</th><th /></tr>
-            </thead>
-            <tbody>
-              {tokens.data!.tokens.map((t) => (
-                <tr key={t.id} className={t.revokedAt ? 'svc-dim' : ''}>
-                  <td>{t.label}</td>
-                  <td><code>{t.projectId ?? 'any'}</code></td>
-                  <td>{t.profileSlug ?? '-'}</td>
-                  <td>{ago(t.createdAt)}</td>
-                  <td>{t.revokedAt ? `revoked ${ago(t.revokedAt)}` : ago(t.lastUsedAt)}</td>
-                  <td>
-                    {!t.revokedAt && (
-                      <button className="subtle-button" type="button" onClick={() => void command('service-token-revoke', { id: t.id }).then(() => tokens.refresh())}>
-                        Revoke
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Panel>
-    </section>
+      <div className="ui-step-foot">
+        <Button variant="ghost" onClick={() => setSkipped(true)}>Finish without confirming</Button>
+        {connected && <Badge tone="ok">Connected</Badge>}
+      </div>
+    </>
   );
 }

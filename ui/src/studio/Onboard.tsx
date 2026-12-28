@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import Icon from './Icon';
 import { command, getJSON, useStudio } from './api';
-import { Field, Heading, NeedsService, Notice, Panel } from './ServiceBits';
+import { Badge, Button, ButtonLink, Card, Details, Field, KeyValues, NeedsService, Notice, PageHeader, Segmented } from './kit';
+import { useService } from './service-context';
 import type { IngestJob, IngestOptions, InstructionPreview, ProfileInfo, ProjectInfo, PublicSettings, ScanResult } from './service-api';
 
-const STEPS = ['Source', 'Purpose', 'Knowledge', 'Agent', 'Ingest & files'] as const;
+const STEPS = ['Folder', 'Details', 'What to learn', 'Agent role', 'Review and finish'] as const;
 
 const PREFERENCE_PRESETS = [
   'Lead with the result; keep updates short.',
@@ -41,19 +42,33 @@ function defaultsFor(kind: ProjectInfo['kind'], name: string) {
  */
 export default function Onboard() {
   return (
-    <NeedsService>
+    <NeedsService title="Add a project">
       <Wizard />
     </NeedsService>
   );
 }
 
 function Wizard() {
-  const navigate = useNavigate();
   const [params] = useSearchParams();
   const settings = useStudio<{ settings: PublicSettings }>('/api/service/settings');
   const hasModel = !!settings.data && settings.data.settings.processing.provider !== 'none' && (settings.data.settings.processing.apiKeySet || settings.data.settings.processing.provider === 'openai-compatible');
 
   const [step, setStep] = useState(0);
+  // Keyboard and screen-reader users land on the new step's heading.
+  const pageRef = useRef<HTMLDivElement>(null);
+  const firstStep = useRef(true);
+  useEffect(() => {
+    if (firstStep.current) {
+      firstStep.current = false;
+      return;
+    }
+    const h = pageRef.current?.querySelector<HTMLElement>('.ui-card-head h2');
+    if (h) {
+      h.tabIndex = -1;
+      h.focus({ preventScroll: true });
+      pageRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+  }, [step]);
   const [path, setPath] = useState(params.get('path') ?? '');
   const [browse, setBrowse] = useState<FsListing | null>(null);
   const [scan, setScan] = useState<ScanResult | null>(null);
@@ -74,8 +89,9 @@ function Wizard() {
   const [preview, setPreview] = useState<InstructionPreview | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [include, setInclude] = useState<Record<string, boolean>>({ 'AGENTS.md': true, 'SOUL.md': true, 'CLAUDE.md': true });
-  const [tab, setTab] = useState<'AGENTS.md' | 'SOUL.md' | 'CLAUDE.md'>('AGENTS.md');
-  const [showCurrent, setShowCurrent] = useState(false);
+  const [openFile, setOpenFile] = useState<string | null>(null);
+  const [showCurrent, setShowCurrent] = useState<string | null>(null);
+  const { host } = useService();
   const [written, setWritten] = useState<{ written: string[]; backups: string[]; marker: string } | null>(null);
 
   useEffect(() => {
@@ -164,155 +180,156 @@ function Wizard() {
     return true;
   }, [step, name, profile]);
 
-  const current = preview?.files.find((f) => f.name === tab);
   const p = job.data?.progress;
+  const chosen = [ingest.readme && scan?.readme && 'README', ingest.docs && scan?.docs.length && `${Math.min(scan.docs.length, ingest.maxDocs)} docs`, ingest.instructions && scan?.instructionFiles.length && 'agent instructions', ingest.manifests && scan?.manifests.length && 'stack and commands', ingest.layout && 'folder layout', ingest.attachLegacy && scan?.detection.legacyMemoryCount && `${scan.detection.legacyMemoryCount} earlier memories`, ingest.useModel && hasModel && 'model summary'].filter(Boolean) as string[];
+  const pct = job.data?.status === 'completed' ? 100 : p?.total ? Math.round((p.done / p.total) * 100) : 6;
+  const finished = !!written;
+  const addPref = () => {
+    if (!customPref.trim()) return;
+    setProfileTouched(true);
+    setProfile({ ...profile, preferences: [...profile.preferences, customPref.trim()] });
+    setCustomPref('');
+  };
 
   return (
-    <section className="studio-view svc-page" aria-labelledby="onboard-heading">
-      <Heading overline="ONBOARD A PROJECT" title="Teach RealMemory a project" actions={<Link className="subtle-button" to="/projects">Cancel</Link>} />
+    <div className="ui-page ui-narrow" ref={pageRef}>
+      <PageHeader
+        back={{ to: '/projects', label: 'Projects' }}
+        title={scan?.detection.project ? `Update ${scan.detection.project.name}` : 'Add a project'}
+        lede={`Teach RealMemory a codebase, docs folder or any folder on ${host}. Nothing in the folder changes until you approve the instruction files at the end.`}
+      />
 
-      <ol className="svc-steps" aria-label="Onboarding steps">
-        {STEPS.map((s, i) => (
-          <li key={s} className={i === step ? 'current' : i < step ? 'done' : ''} aria-current={i === step ? 'step' : undefined}>
-            <span>{i < step ? <Icon name="check" /> : i + 1}</span>
-            {s}
-          </li>
-        ))}
-      </ol>
+      {!finished && (
+        <>
+          <ol className="ui-progress-steps" aria-label="Progress">
+            {STEPS.map((s, i) => (
+              <li key={s} className={i === step ? 'current' : i < step ? 'done' : ''} aria-current={i === step ? 'step' : undefined}>
+                <span>{i + 1}. {s}</span>
+              </li>
+            ))}
+          </ol>
+          <div className="ui-progress-compact" aria-hidden="true">
+            <span>Step {step + 1} of {STEPS.length} · <strong>{STEPS[step]}</strong></span>
+            <div className="ui-bar"><i style={{ width: `${((step + 1) / STEPS.length) * 100}%` }} /></div>
+          </div>
+        </>
+      )}
 
-      {error && <Notice kind="error">{error}</Notice>}
+      {error && <Notice tone="error" title="Something went wrong">{error}</Notice>}
 
       {step === 0 && (
-        <Panel title="Where is it?" sub="A code repository, a docs or notes folder, or any directory on the machine running RealMemory. Nothing is changed until the last step.">
-          <div className="svc-row">
+        <Card title="Which folder?" description={`A repository, a docs or notes folder, or any folder on ${host}, the computer RealMemory runs on.`}>
+          <div className="ui-input-row">
             <Field label="Folder path">
-              <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/home/you/code/my-project" spellCheck={false} onKeyDown={(e) => e.key === 'Enter' && path && void doScan()} />
+              <input className="ui-input ui-mono" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/home/you/code/my-project" spellCheck={false} autoCapitalize="off" autoCorrect="off" onKeyDown={(e) => e.key === 'Enter' && path && void doScan()} />
             </Field>
-            <button className="subtle-button" type="button" onClick={() => void openBrowser(path || undefined)}>
-              <Icon name="records" /> Browse
-            </button>
-            <button className="primary-button" type="button" disabled={!path.trim() || busy} onClick={() => void doScan()}>
-              {busy ? 'Scanning…' : 'Scan folder'}
-            </button>
+            <Button icon="folder" onClick={() => void openBrowser(path || undefined)}>Browse</Button>
           </div>
           {browse && (
-            <div className="svc-browser">
-              <div className="svc-browser-head">
+            <div className="ui-browser">
+              <div className="ui-browser-head">
                 <code>{browse.path}</code>
-                {browse.markers.git && <span className="svc-pill">git</span>}
-                {browse.markers.realmemory && <span className="svc-pill">RealMemory project</span>}
-                <button className="subtle-button" type="button" onClick={() => { setPath(browse.path); setBrowse(null); }}>
-                  Use this folder
-                </button>
+                {browse.markers.git && <Badge>git</Badge>}
+                {browse.markers.realmemory && <Badge tone="accent">Already a project</Badge>}
+                <Button size="sm" variant="primary" onClick={() => { setPath(browse.path); setBrowse(null); }}>Use this folder</Button>
               </div>
-              <ul>
+              <ul aria-label="Sub-folders">
                 {browse.parent && (
-                  <li>
-                    <button type="button" onClick={() => void openBrowser(browse.parent!)}>..</button>
-                  </li>
+                  <li><button type="button" onClick={() => void openBrowser(browse.parent!)}><Icon name="undo" /> Up one level</button></li>
                 )}
                 {browse.entries.map((e) => (
-                  <li key={e}>
-                    <button type="button" onClick={() => void openBrowser(`${browse.path.replace(/\/$/, '')}/${e}`)}>{e}/</button>
-                  </li>
+                  <li key={e}><button type="button" onClick={() => void openBrowser(`${browse.path.replace(/\/$/, '')}/${e}`)}><Icon name="folder" /> {e}</button></li>
                 ))}
-                {browse.entries.length === 0 && <li className="rm-muted">No sub-folders.</li>}
+                {browse.entries.length === 0 && <li className="ui-hint" style={{ padding: 10 }}>No sub-folders.</li>}
               </ul>
             </div>
           )}
-        </Panel>
+          <div className="ui-wizard-nav">
+            <ButtonLink to="/projects" variant="ghost">Cancel</ButtonLink>
+            <Button variant="primary" iconEnd="chevron" disabled={!path.trim()} busy={busy} onClick={() => void doScan()}>{busy ? 'Scanning folder' : 'Scan folder'}</Button>
+          </div>
+        </Card>
       )}
 
-      {step >= 1 && scan && step < 4 && (
-        <div className="svc-scan-summary">
-          <code>{scan.detection.path}</code>
-          <span>{scan.fileCount.toLocaleString()} files{scan.truncated ? '+' : ''}</span>
-          {scan.languages.slice(0, 3).map((l) => (
-            <span key={l.name}>{l.name}</span>
-          ))}
-          {scan.detection.gitRemote && <span>git: {scan.detection.gitRemote}</span>}
-          {scan.detection.project && <span className="svc-pill">already {scan.detection.project.name} ({scan.detection.matchedBy})</span>}
+      {step >= 1 && step < 4 && scan && (
+        <div className="ui-chips" aria-label="Folder summary">
+          <span className="ui-chip"><Icon name="folder" /> {scan.detection.path}</span>
+          <span className="ui-chip">{scan.fileCount.toLocaleString()}{scan.truncated ? '+' : ''} files</span>
+          {scan.languages.slice(0, 3).map((l) => <span key={l.name} className="ui-chip">{l.name}</span>)}
+          {scan.detection.gitRemote && <span className="ui-chip">git</span>}
         </div>
       )}
 
       {step === 1 && scan && (
-        <Panel title="What is it for?" sub="This becomes the project summary agents see first. Keep it to what a new teammate needs.">
+        <Card title="Describe it" description="This becomes the summary every agent reads first. Write what a new teammate needs to know.">
           {scan.detection.project && (
-            <Notice kind="info">
-              This folder already belongs to <strong>{scan.detection.project.name}</strong> (<code>{scan.detection.project.id}</code>), matched by {scan.detection.matchedBy}. Continuing updates that project and keeps its memories.
-            </Notice>
+            <Notice title={`This folder is already ${scan.detection.project.name}`}>Continuing updates that project and keeps its memories.</Notice>
           )}
-          <div className="svc-grid2">
-            <Field label="Project name">
-              <input value={name} onChange={(e) => setName(e.target.value)} />
-            </Field>
-            <Field label="Kind">
-              <div className="segmented" role="radiogroup">
-                {(['codebase', 'knowledge-base', 'directory'] as const).map((k) => (
-                  <button key={k} type="button" role="radio" aria-checked={kind === k} className={kind === k ? 'selected' : ''} onClick={() => setKind(k)}>
-                    {k === 'knowledge-base' ? 'Knowledge base' : k[0].toUpperCase() + k.slice(1)}
-                  </button>
-                ))}
-              </div>
-            </Field>
-          </div>
-          <Field label="Purpose" hint={scan.suggestedPurpose ? 'Prefilled from the README or package.json. Edit freely.' : 'No README summary found. One or two sentences is enough.'}>
-            <textarea rows={4} value={purpose} onChange={(e) => setPurpose(e.target.value)} placeholder="What it is, who it is for, and what matters most when changing it." />
+          <Field label="Project name">
+            <input className="ui-input" value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
-        </Panel>
+          <Field label="Kind" htmlFor="kind">
+            <Segmented name="kind" label="Kind" value={kind} onChange={setKind} options={[{ value: 'codebase', label: 'Codebase' }, { value: 'knowledge-base', label: 'Knowledge base' }, { value: 'directory', label: 'Folder' }]} />
+          </Field>
+          <Field label="Purpose" hint={scan.suggestedPurpose ? 'Prefilled from the README or package.json. Edit freely.' : 'No README summary found. One or two sentences is enough.'}>
+            <textarea className="ui-textarea" rows={4} value={purpose} onChange={(e) => setPurpose(e.target.value)} placeholder="What it is, who it's for, and what matters most when changing it." />
+          </Field>
+          <WizardNav step={step} setStep={setStep} canNext={canNext} />
+        </Card>
       )}
 
       {step === 2 && scan && (
-        <Panel title="What should it learn first?" sub="Each choice becomes reviewable memories you can reinforce, correct or archive later. Agents keep adding to them as they work.">
-          <div className="svc-checks">
+        <Card title="What should it learn first?" description="Each choice becomes memories you can review, correct or archive later. Agents keep adding to them as they work.">
+          <div className="ui-checks">
             <Check on={ingest.readme} disabled={!scan.readme} set={(v) => setIngest({ ...ingest, readme: v })} title="README" detail={scan.readme ?? 'No README found'} />
-            <Check on={ingest.docs} disabled={!scan.docs.length} set={(v) => setIngest({ ...ingest, docs: v })} title="Docs and notes" detail={`${scan.docs.length} Markdown/text files${scan.docs.length > ingest.maxDocs ? `, the first ${ingest.maxDocs}` : ''}`}>
-              {scan.docs.length > 0 && (
-                <input className="svc-small-num" type="number" min={1} max={200} value={ingest.maxDocs} onChange={(e) => setIngest({ ...ingest, maxDocs: Number(e.target.value) })} aria-label="Maximum documents" />
-              )}
-            </Check>
+            <Check on={ingest.docs} disabled={!scan.docs.length} set={(v) => setIngest({ ...ingest, docs: v })} title="Docs and notes" detail={`${scan.docs.length} Markdown or text files${scan.docs.length > ingest.maxDocs ? `, the first ${ingest.maxDocs}` : ''}`} />
             <Check on={ingest.instructions} disabled={!scan.instructionFiles.length} set={(v) => setIngest({ ...ingest, instructions: v })} title="Existing agent instructions" detail={scan.instructionFiles.map((f) => f.path).join(', ') || 'None found'} />
             <Check on={ingest.manifests} disabled={!scan.manifests.length} set={(v) => setIngest({ ...ingest, manifests: v })} title="Stack and commands" detail={scan.manifests.join(', ') || 'No manifest found'} />
-            <Check on={ingest.layout} set={(v) => setIngest({ ...ingest, layout: v })} title="Folder layout" detail={scan.topLevel.filter((t) => t.dir).slice(0, 6).map((t) => `${t.name}/`).join(' ') || 'flat'} />
+            <Check on={ingest.layout} set={(v) => setIngest({ ...ingest, layout: v })} title="Folder layout" detail={scan.topLevel.filter((t) => t.dir).slice(0, 6).map((t) => `${t.name}/`).join(' ') || 'Flat folder'} />
             <Check
               on={ingest.attachLegacy}
               disabled={!scan.detection.legacyMemoryCount}
               set={(v) => setIngest({ ...ingest, attachLegacy: v })}
-              title="Memories from earlier sessions in this folder"
-              detail={scan.detection.legacyMemoryCount ? `${scan.detection.legacyMemoryCount} memories an earlier RealMemory version stored for this path. They are attached to the project, not copied or deleted.` : 'None found for this path'}
+              title="Earlier memories for this folder"
+              detail={scan.detection.legacyMemoryCount ? `${scan.detection.legacyMemoryCount} memories an earlier version stored here. They are attached, not copied or deleted.` : 'None found'}
             />
             <Check
               on={ingest.useModel}
               disabled={!hasModel}
               set={(v) => setIngest({ ...ingest, useModel: v })}
-              title="Ask the processing model for a summary"
-              detail={hasModel ? `Uses ${settings.data?.settings.processing.model}. Sends the README, package.json and file names to the provider.` : <>No processing model set. <Link to="/settings">Add one in Settings</Link> (optional).</>}
+              title="Summary from the processing model"
+              detail={hasModel ? `Uses ${settings.data?.settings.processing.model}. Sends the README, package.json and file names to the provider.` : <>Optional. <Link className="ui-link" to="/settings#models">Set up a model in Settings</Link>.</>}
             />
           </div>
-        </Panel>
+          {ingest.docs && scan.docs.length > 0 && (
+            <Details summary="Advanced" plain>
+              <div className="ui-row">
+                <label className="ui-label" htmlFor="maxdocs" style={{ fontWeight: 500 }}>Read at most</label>
+                <input id="maxdocs" className="ui-input ui-num" type="number" inputMode="numeric" min={1} max={200} value={ingest.maxDocs} onChange={(e) => setIngest({ ...ingest, maxDocs: Number(e.target.value) })} />
+                <span>docs</span>
+              </div>
+            </Details>
+          )}
+          <WizardNav step={step} setStep={setStep} canNext={canNext} />
+        </Card>
       )}
 
       {step === 3 && (
-        <Panel title="Who is the agent here?" sub="Saved as an agent profile and written to SOUL.md. Several agents can share a profile; you can add more profiles later.">
-          <div className="svc-grid2">
-            <Field label="Profile name">
-              <input value={profile.name} onChange={(e) => { setProfileTouched(true); setProfile({ ...profile, name: e.target.value }); }} />
-            </Field>
-            <Field label="Profile id" hint="Used in connection settings.">
-              <input value={profile.slug} onChange={(e) => { setProfileTouched(true); setProfile({ ...profile, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') }); }} spellCheck={false} />
-            </Field>
-          </div>
-          <Field label="Role">
-            <textarea rows={3} value={profile.role} onChange={(e) => { setProfileTouched(true); setProfile({ ...profile, role: e.target.value }); }} />
+        <Card title="How should agents work here?" description="Saved as the agent's role and written to SOUL.md. You can add more roles later on the project page.">
+          <Field label="Role name">
+            <input className="ui-input" value={profile.name} onChange={(e) => { setProfileTouched(true); setProfile({ ...profile, name: e.target.value }); }} />
+          </Field>
+          <Field label="Role" hint="One or two sentences, in the second person.">
+            <textarea className="ui-textarea" rows={3} value={profile.role} onChange={(e) => { setProfileTouched(true); setProfile({ ...profile, role: e.target.value }); }} />
           </Field>
           <Field label="Principles" hint="One per line.">
-            <textarea rows={4} value={profile.principles.join('\n')} onChange={(e) => { setProfileTouched(true); setProfile({ ...profile, principles: e.target.value.split('\n') }); }} />
+            <textarea className="ui-textarea" rows={4} value={profile.principles.join('\n')} onChange={(e) => { setProfileTouched(true); setProfile({ ...profile, principles: e.target.value.split('\n') }); }} />
           </Field>
-          <div className="svc-field">
-            <span className="svc-label">Working preferences</span>
-            <div className="svc-pref-list">
+          <div className="ui-field">
+            <span className="ui-label" id="prefs-l">Working preferences</span>
+            <div className="ui-checks" role="group" aria-labelledby="prefs-l">
               {[...new Set([...PREFERENCE_PRESETS, ...profile.preferences])].filter(Boolean).map((pref) => (
-                <label key={pref} className="svc-pref">
+                <label key={pref} className="ui-check">
                   <input
                     type="checkbox"
                     checked={profile.preferences.includes(pref)}
@@ -321,129 +338,135 @@ function Wizard() {
                       setProfile({ ...profile, preferences: e.target.checked ? [...profile.preferences, pref] : profile.preferences.filter((x) => x !== pref) });
                     }}
                   />
-                  {pref}
+                  <div><span style={{ color: 'var(--ui-body)', fontSize: 13.5 }}>{pref}</span></div>
                 </label>
               ))}
             </div>
-            <div className="svc-row">
-              <input value={customPref} onChange={(e) => setCustomPref(e.target.value)} placeholder="Add your own, e.g. Use pnpm, never npm." onKeyDown={(e) => { if (e.key === 'Enter' && customPref.trim()) { setProfileTouched(true); setProfile({ ...profile, preferences: [...profile.preferences, customPref.trim()] }); setCustomPref(''); } }} />
-              <button className="subtle-button" type="button" disabled={!customPref.trim()} onClick={() => { setProfileTouched(true); setProfile({ ...profile, preferences: [...profile.preferences, customPref.trim()] }); setCustomPref(''); }}>
-                <Icon name="plus" /> Add
-              </button>
+          </div>
+          <div className="ui-input-row">
+            <Field label="Add your own" optional>
+              <input className="ui-input" value={customPref} onChange={(e) => setCustomPref(e.target.value)} placeholder="Use pnpm, never npm." onKeyDown={(e) => e.key === 'Enter' && addPref()} />
+            </Field>
+            <Button icon="plus" disabled={!customPref.trim()} onClick={addPref}>Add</Button>
+          </div>
+          <Details summary="Advanced" plain>
+            <Field label="Role ID" hint="Used in connection settings. Lowercase letters, numbers and dashes.">
+              <input className="ui-input ui-mono" value={profile.slug} onChange={(e) => { setProfileTouched(true); setProfile({ ...profile, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') }); }} spellCheck={false} />
+            </Field>
+          </Details>
+          <WizardNav step={step} setStep={setStep} canNext={canNext} />
+        </Card>
+      )}
+
+      {step === 4 && !jobId && (
+        <Card title="Review and add" description="RealMemory creates the project, stores what you chose, then shows the instruction files for your approval.">
+          <KeyValues
+            items={[
+              ['Project', <span key="n"><strong style={{ color: 'var(--ui-text)' }}>{name}</strong> · {kind === 'knowledge-base' ? 'Knowledge base' : kind === 'directory' ? 'Folder' : 'Codebase'}</span>],
+              ['Folder', <code key="p">{path}</code>],
+              ['Learns from', chosen.join(', ') || 'Nothing selected'],
+              ['Agent role', profile.name],
+            ]}
+          />
+          <div className="ui-wizard-nav">
+            <Button variant="ghost" onClick={() => setStep(3)}>Back</Button>
+            <Button variant="primary" icon="plus" busy={busy} onClick={() => void start()}>{scan?.detection.project ? 'Update project' : 'Add project'}</Button>
+          </div>
+        </Card>
+      )}
+
+      {step === 4 && jobId && !finished && (
+        <Card title={job.data?.status === 'completed' ? 'Learned the project' : job.data?.status === 'failed' ? 'Learning stopped' : 'Learning the project'} description={job.data?.status === 'completed' ? `${p?.stored ?? 0} new memories, ${p?.reinforced ?? 0} reinforced, ${p?.attached ?? 0} earlier memories attached.` : p?.step ?? 'Starting…'}>
+          <div className="ui-stack-sm" aria-live="polite">
+            <div className="ui-bar" role="progressbar" aria-label="Learning progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}><i style={{ width: `${pct}%` }} /></div>
+            {p && job.data?.status === 'running' && <span className="ui-hint">{p.done} of {p.total || '…'} items · {p.stored} new memories so far</span>}
+          </div>
+          {job.data?.status === 'failed' && <Notice tone="error" title="Ingestion failed">{job.data.error}</Notice>}
+          {p?.warnings.map((w) => <Notice key={w} tone="warn">{w}</Notice>)}
+        </Card>
+      )}
+
+      {preview && !finished && (
+        <Card title="Approve the instruction files" description="Agents read these from the folder. Only the part between the RealMemory markers is generated; everything else in an existing file stays exactly as it is, and the old file is backed up first.">
+          <div className="ui-files">
+            {preview.files.map((f) => (
+              <div key={f.name} className="ui-file">
+                <div className="ui-file-row">
+                  <label>
+                    <input type="checkbox" checked={!!include[f.name]} onChange={(e) => setInclude({ ...include, [f.name]: e.target.checked })} />
+                    <strong>{f.name}</strong>
+                    <Badge tone={f.exists ? undefined : 'accent'}>{f.exists ? 'Update' : 'New'}</Badge>
+                    <span>{f.name === 'CLAUDE.md' ? 'For Claude Code, which reads CLAUDE.md' : f.name === 'SOUL.md' ? 'The agent role' : 'Project summary and memory workflow'}</span>
+                  </label>
+                  <Button size="sm" variant="ghost" icon="eye" aria-expanded={openFile === f.name} onClick={() => setOpenFile(openFile === f.name ? null : f.name)}>{openFile === f.name ? 'Hide' : 'Preview and edit'}</Button>
+                </div>
+                {openFile === f.name && (
+                  <div className="ui-file-edit">
+                    <span className="ui-hint">Writes to <code>{f.path}</code></span>
+                    {f.exists && f.current !== null && (
+                      <Button size="sm" variant="ghost" onClick={() => setShowCurrent(showCurrent === f.name ? null : f.name)} aria-expanded={showCurrent === f.name}>{showCurrent === f.name ? 'Hide the current file' : 'Show the current file'}</Button>
+                    )}
+                    {showCurrent === f.name && f.current !== null && <pre className="ui-pre">{f.current}</pre>}
+                    <textarea className="ui-textarea ui-editor" rows={16} spellCheck={false} value={drafts[f.name] ?? f.proposed} onChange={(e) => setDrafts({ ...drafts, [f.name]: e.target.value })} aria-label={`${f.name} content`} />
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+          <div className="ui-wizard-nav">
+            <ButtonLink to={`/projects/${projectId}`} variant="ghost">Skip, don't write files</ButtonLink>
+            <Button variant="primary" icon="check" busy={busy} disabled={!Object.values(include).some(Boolean)} onClick={() => void write()}>
+              Write {preview.files.filter((f) => include[f.name]).length} files
+            </Button>
+          </div>
+        </Card>
+      )}
+
+      {finished && projectId && (
+        <Card>
+          <div className="ui-finish" role="status">
+            <Icon name="check" />
+            <div>
+              <h3>{name} is ready</h3>
+              <p>
+                RealMemory stored {p?.stored ?? 0} memories and wrote {written!.written.length} instruction {written!.written.length === 1 ? 'file' : 'files'} plus <code>.realmemory/project.json</code> (safe to commit). Next, connect the agent that will work here.
+              </p>
+              <div className="ui-row">
+                <ButtonLink to={`/connect?project=${projectId}&profile=${profile.slug}`} variant="primary" icon="link">Connect an agent</ButtonLink>
+                <ButtonLink to={`/projects/${projectId}`}>Open project</ButtonLink>
+              </div>
             </div>
           </div>
-        </Panel>
-      )}
-
-      {step === 4 && (
-        <>
-          <Panel title="Ingest" sub={`Into ${name} as profile ${profile.slug}.`}>
-            {!jobId && (
-              <div className="svc-row">
-                <button className="primary-button" type="button" disabled={busy} onClick={() => void start()}>
-                  <Icon name="play" /> {busy ? 'Starting…' : 'Start ingestion'}
-                </button>
-                <span className="rm-muted">Creates the project and profile, then stores what you chose. You review the instruction files before anything is written to the folder.</span>
-              </div>
-            )}
-            {jobId && p && (
-              <div className="svc-progress-wrap">
-                <div className="svc-progress" role="progressbar" aria-valuemin={0} aria-valuemax={p.total || 1} aria-valuenow={p.done}>
-                  <i style={{ width: `${job.data?.status === 'completed' ? 100 : p.total ? Math.round((p.done / p.total) * 100) : 8}%` }} />
-                </div>
-                <p>
-                  <strong>{p.step}</strong> · {p.done}/{p.total} items · {p.stored} new memories · {p.reinforced} reinforced existing · {p.attached} earlier memories attached
-                </p>
-                {job.data?.status === 'failed' && <Notice kind="error">Ingestion failed: {job.data.error}</Notice>}
-                {p.warnings.map((w) => (
-                  <Notice key={w} kind="warn">{w}</Notice>
-                ))}
-              </div>
-            )}
-          </Panel>
-
-          {preview && (
-            <Panel
-              title="Instruction files"
-              sub="Only the part between the RealMemory markers is ours. Everything else in an existing file is kept exactly. Edit before writing if you like; the old file is backed up first."
-              actions={
-                <button className="primary-button" type="button" disabled={busy || !!written || !Object.values(include).some(Boolean)} onClick={() => void write()}>
-                  <Icon name="check" /> {written ? 'Written' : `Write ${preview.files.filter((f) => include[f.name]).length} files`}
-                </button>
-              }
-            >
-              <div className="svc-tabs" role="tablist">
-                {preview.files.map((f) => (
-                  <button key={f.name} type="button" role="tab" aria-selected={tab === f.name} className={tab === f.name ? 'selected' : ''} onClick={() => setTab(f.name)}>
-                    {f.name}
-                    <em>{f.exists ? 'update' : 'new'}</em>
-                  </button>
-                ))}
-              </div>
-              {current && (
-                <div className="svc-file">
-                  <div className="svc-row">
-                    <label className="svc-pref">
-                      <input type="checkbox" checked={!!include[current.name]} onChange={(e) => setInclude({ ...include, [current.name]: e.target.checked })} />
-                      Write {current.name} to <code>{current.path}</code>
-                    </label>
-                    {current.exists && (
-                      <button className="subtle-button" type="button" onClick={() => setShowCurrent((s) => !s)}>
-                        <Icon name="eye" /> {showCurrent ? 'Hide' : 'Show'} current file
-                      </button>
-                    )}
-                  </div>
-                  {current.name === 'CLAUDE.md' && <p className="svc-hint">For Claude Code, which reads CLAUDE.md instead of AGENTS.md. Untick it if nobody uses Claude Code here.</p>}
-                  {showCurrent && current.current !== null && <pre className="svc-current">{current.current}</pre>}
-                  <textarea className="svc-editor" rows={18} spellCheck={false} value={drafts[current.name] ?? current.proposed} onChange={(e) => setDrafts({ ...drafts, [current.name]: e.target.value })} aria-label={`${current.name} content`} />
-                </div>
-              )}
-              {written && (
-                <Notice kind="ok">
-                  Wrote {written.written.length} file{written.written.length === 1 ? '' : 's'} and <code>.realmemory/project.json</code> (safe to commit: no secrets).
-                  {written.backups.length > 0 && <> Backups of the old versions: {written.backups.map((b) => <code key={b}>{b}</code>)}</>}
-                </Notice>
-              )}
-            </Panel>
+          {written!.backups.length > 0 && (
+            <Details summary="Backups of the files that changed" plain>
+              <ul className="ui-list">{written!.backups.map((b) => <li key={b}><code>{b}</code></li>)}</ul>
+            </Details>
           )}
-        </>
+        </Card>
       )}
-
-      <div className="svc-nav">
-        {step > 0 && !jobId && (
-          <button className="subtle-button" type="button" onClick={() => setStep(step - 1)}>
-            Back
-          </button>
-        )}
-        {step > 0 && step < 4 && (
-          <button className="primary-button" type="button" disabled={!canNext} onClick={() => setStep(step + 1)}>
-            Next: {STEPS[step + 1]}
-          </button>
-        )}
-        {projectId && (written || job.data?.status === 'completed') && (
-          <>
-            <button className="primary-button" type="button" onClick={() => navigate(`/connect?project=${projectId}&profile=${profile.slug}`)}>
-              <Icon name="link" /> Connect an agent
-            </button>
-            <Link className="subtle-button" to={`/projects/${projectId}`}>
-              Open project
-            </Link>
-          </>
-        )}
-      </div>
-    </section>
+    </div>
   );
 }
 
-function Check({ on, set, title, detail, disabled, children }: { on: boolean; set: (v: boolean) => void; title: string; detail: React.ReactNode; disabled?: boolean; children?: React.ReactNode }) {
+function WizardNav({ step, setStep, canNext }: { step: number; setStep: (n: number) => void; canNext: boolean }) {
   return (
-    <label className={`svc-check${disabled ? ' disabled' : ''}`}>
+    <div className="ui-wizard-nav">
+      <Button variant="ghost" onClick={() => setStep(step - 1)}>Back</Button>
+      <Button variant="primary" iconEnd="chevron" disabled={!canNext} onClick={() => setStep(step + 1)}>
+        Continue
+      </Button>
+    </div>
+  );
+}
+
+function Check({ on, set, title, detail, disabled }: { on: boolean; set: (v: boolean) => void; title: string; detail: React.ReactNode; disabled?: boolean }) {
+  return (
+    <label className={`ui-check${disabled ? ' disabled' : ''}`}>
       <input type="checkbox" checked={on && !disabled} disabled={disabled} onChange={(e) => set(e.target.checked)} />
       <div>
         <strong>{title}</strong>
         <span>{detail}</span>
       </div>
-      {children}
     </label>
   );
 }

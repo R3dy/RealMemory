@@ -197,10 +197,13 @@ export class McpHttpService {
       try {
         const text = await tool.handler((request.params.arguments ?? {}) as Record<string, unknown>, session);
         if (session.id) {
+          const now = new Date().toISOString();
           this.root
             .connection()
-            .prepare("UPDATE agent_sessions SET calls = calls + 1, last_seen_at = ?, project_id = ?, profile_slug = ? WHERE id = ?")
-            .run(new Date().toISOString(), session.projectId, session.profileSlug, session.id);
+            .prepare(
+              "UPDATE agent_sessions SET calls = calls + 1, last_seen_at = ?, first_call_at = COALESCE(first_call_at, ?), last_tool = ?, project_id = ?, profile_slug = ? WHERE id = ?",
+            )
+            .run(now, now, tool.name, session.projectId, session.profileSlug, session.id);
         }
         return { content: [{ type: "text", text }] };
       } catch (e) {

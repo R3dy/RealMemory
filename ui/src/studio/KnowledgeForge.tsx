@@ -82,10 +82,11 @@ export default function KnowledgeForge() {
     <section className="studio-view forge-view" aria-labelledby="forge-heading">
       <div className="view-heading">
         <div>
-          <p className="overline">FROM EPISODES TO UNDERSTANDING</p>
+          <p className="overline">Brain</p>
           <h1 id="forge-heading">
-            Experience, distilled<span>.</span>
+            Knowledge<span>.</span>
           </h1>
+          <p className="rm-lede">Rules RealMemory formed from repeated experience, with the evidence behind each one.</p>
         </div>
         <div className="heading-actions">
           <button className="subtle-button" type="button" onClick={() => navigate(k?.sourceIds[0] && live ? `/?system=procedural` : '/')}>

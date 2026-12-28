@@ -1066,6 +1066,10 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
   calls        INTEGER NOT NULL DEFAULT 0
 );
 `;
+var SCHEMA_V8 = `
+ALTER TABLE agent_sessions ADD COLUMN first_call_at TEXT;
+ALTER TABLE agent_sessions ADD COLUMN last_tool TEXT;
+`;
 var MIGRATIONS = {
   1: SCHEMA_V1,
   2: SCHEMA_V2,
@@ -1073,7 +1077,8 @@ var MIGRATIONS = {
   4: SCHEMA_V4,
   5: SCHEMA_V5,
   6: SCHEMA_V6,
-  7: SCHEMA_V7
+  7: SCHEMA_V7,
+  8: SCHEMA_V8
 };
 function runMigrations(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS schema_version (
@@ -6977,7 +6982,10 @@ var McpHttpService = class {
       try {
         const text = await tool.handler(request2.params.arguments ?? {}, session);
         if (session.id) {
-          this.root.connection().prepare("UPDATE agent_sessions SET calls = calls + 1, last_seen_at = ?, project_id = ?, profile_slug = ? WHERE id = ?").run((/* @__PURE__ */ new Date()).toISOString(), session.projectId, session.profileSlug, session.id);
+          const now4 = (/* @__PURE__ */ new Date()).toISOString();
+          this.root.connection().prepare(
+            "UPDATE agent_sessions SET calls = calls + 1, last_seen_at = ?, first_call_at = COALESCE(first_call_at, ?), last_tool = ?, project_id = ?, profile_slug = ? WHERE id = ?"
+          ).run(now4, now4, tool.name, session.projectId, session.profileSlug, session.id);
         }
         return { content: [{ type: "text", text }] };
       } catch (e) {
@@ -7893,6 +7901,7 @@ async function runService(opts = {}) {
         maintenance: { ...settings.maintenance, last: await lastMaintenance(root) },
         restartRequired,
         files: { home: (0, import_node_path12.dirname)(paths.settings()), settings: paths.settings(), log: paths.log(), bin: binPath() },
+        host: (0, import_node_os7.hostname)(),
         platform: (0, import_node_os7.platform)(),
         node: process.version,
         commands: { start: `node ${binPath()} start`, stop: `node ${binPath()} stop`, status: `node ${binPath()} status` }

@@ -432,6 +432,10 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
   calls        INTEGER NOT NULL DEFAULT 0
 );
 `;
+var SCHEMA_V8 = `
+ALTER TABLE agent_sessions ADD COLUMN first_call_at TEXT;
+ALTER TABLE agent_sessions ADD COLUMN last_tool TEXT;
+`;
 var MIGRATIONS = {
   1: SCHEMA_V1,
   2: SCHEMA_V2,
@@ -439,7 +443,8 @@ var MIGRATIONS = {
   4: SCHEMA_V4,
   5: SCHEMA_V5,
   6: SCHEMA_V6,
-  7: SCHEMA_V7
+  7: SCHEMA_V7,
+  8: SCHEMA_V8
 };
 function runMigrations(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS schema_version (
