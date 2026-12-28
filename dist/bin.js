@@ -12,13 +12,13 @@ import {
   runRecallTrace,
   startBrowserServer,
   startMcpServer
-} from "./chunk-LPTNAVVS.js";
+} from "./chunk-HUNLQBVZ.js";
 import {
   buildReflexCache,
   decideAction,
   matchCall,
   printDoctorTable
-} from "./chunk-MDOAOOZB.js";
+} from "./chunk-7RRT2GCF.js";
 import {
   resetAffect
 } from "./chunk-UJBYGW3C.js";
@@ -28,7 +28,7 @@ import {
   generateUlid,
   loadConfig,
   parseSummarizationResponse
-} from "./chunk-5CHZUDSY.js";
+} from "./chunk-3RFQ63YY.js";
 import "./chunk-B5S5KXU7.js";
 import "./chunk-KBPDWWWR.js";
 import {
@@ -910,7 +910,7 @@ async function runBridge(opts = {}) {
 import { createServer as createHttpServer } from "http";
 import { createServer as createHttpsServer } from "https";
 import { readFileSync as readFileSync5, readdirSync as readdirSync2, statSync as statSync2, existsSync as existsSync8 } from "fs";
-import { homedir as homedir4, networkInterfaces, platform } from "os";
+import { homedir as homedir4, hostname as hostname2, networkInterfaces, platform } from "os";
 import { join as join7, resolve as resolve3, dirname as dirname4 } from "path";
 import { spawn as spawn2 } from "child_process";
 
@@ -1411,7 +1411,10 @@ var McpHttpService = class {
       try {
         const text = await tool.handler(request2.params.arguments ?? {}, session);
         if (session.id) {
-          this.root.connection().prepare("UPDATE agent_sessions SET calls = calls + 1, last_seen_at = ?, project_id = ?, profile_slug = ? WHERE id = ?").run((/* @__PURE__ */ new Date()).toISOString(), session.projectId, session.profileSlug, session.id);
+          const now = (/* @__PURE__ */ new Date()).toISOString();
+          this.root.connection().prepare(
+            "UPDATE agent_sessions SET calls = calls + 1, last_seen_at = ?, first_call_at = COALESCE(first_call_at, ?), last_tool = ?, project_id = ?, profile_slug = ? WHERE id = ?"
+          ).run(now, now, tool.name, session.projectId, session.profileSlug, session.id);
         }
         return { content: [{ type: "text", text }] };
       } catch (e) {
@@ -2224,6 +2227,7 @@ async function runService(opts = {}) {
         maintenance: { ...settings.maintenance, last: await lastMaintenance(root) },
         restartRequired,
         files: { home: dirname4(paths.settings()), settings: paths.settings(), log: paths.log(), bin: binPath() },
+        host: hostname2(),
         platform: platform(),
         node: process.version,
         commands: { start: `node ${binPath()} start`, stop: `node ${binPath()} stop`, status: `node ${binPath()} status` }

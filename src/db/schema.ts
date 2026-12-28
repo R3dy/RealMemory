@@ -377,7 +377,17 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
 );
 `;
 
-export const CURRENT_SCHEMA_VERSION = 7;
+/**
+ * Schema v8: connection evidence for the Connect page. `first_call_at` is when
+ * a session first used a memory tool and `last_tool` the tool it used last, so
+ * the app can tell an agent that only connected from one that read memory.
+ */
+export const SCHEMA_V8 = `
+ALTER TABLE agent_sessions ADD COLUMN first_call_at TEXT;
+ALTER TABLE agent_sessions ADD COLUMN last_tool TEXT;
+`;
+
+export const CURRENT_SCHEMA_VERSION = 8;
 
 /**
  * Migrations map: version -> SQL to apply.
@@ -391,6 +401,7 @@ const MIGRATIONS: Record<number, string> = {
   5: SCHEMA_V5,
   6: SCHEMA_V6,
   7: SCHEMA_V7,
+  8: SCHEMA_V8,
 };
 
 /**

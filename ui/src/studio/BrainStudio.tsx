@@ -159,10 +159,11 @@ export default function BrainStudio() {
     <section className="studio-view brain-view" aria-labelledby="brain-heading">
       <div className="view-heading">
         <div>
-          <p className="overline">A PERSISTENT COGNITIVE MODEL</p>
+          <p className="overline">Brain</p>
           <h1 id="brain-heading">
-            A mind, in motion<span>.</span>
+            Overview<span>.</span>
           </h1>
+          <p className="rm-lede">What this brain remembers, how its memories connect, and how a recall finds them.</p>
         </div>
         <div className="heading-actions">
           <button

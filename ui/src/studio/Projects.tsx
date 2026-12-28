@@ -2,55 +2,62 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import Icon from './Icon';
 import { command, useStudio } from './api';
-import { Field, Heading, NeedsService, Notice, Panel } from './ServiceBits';
-import { ago, type AgentSessionRow, type ProfileInfo, type ProjectInfo } from './service-api';
+import { Badge, Button, ButtonLink, Card, Details, Dot, EmptyState, Field, InlineStatus, KeyValues, NeedsService, Notice, PageHeader, Skeleton } from './kit';
+import { useAction } from './use-action';
+import { useService } from './service-context';
+import type { AgentSessionRow, ProfileInfo, ProjectInfo } from './service-api';
+import { ago } from './service-api';
 
-/** PROJECTS: every onboarded project, its profiles and who is connected. */
+const KIND_LABEL: Record<ProjectInfo['kind'], string> = { codebase: 'Codebase', 'knowledge-base': 'Knowledge base', directory: 'Folder' };
+
+/** PROJECTS: every project this brain knows, and one project's agents, roles and recent memories. */
 export default function Projects() {
   const { id } = useParams();
-  return <NeedsService>{id ? <ProjectDetail id={id} /> : <ProjectList />}</NeedsService>;
+  return <NeedsService title="Projects">{id ? <ProjectDetail id={id} /> : <ProjectList />}</NeedsService>;
 }
 
 function ProjectList() {
   const r = useStudio<{ projects: ProjectInfo[] }>('/api/service/projects');
   const projects = r.data?.projects ?? [];
+  const { host } = useService();
   return (
-    <section className="studio-view svc-page" aria-labelledby="projects-heading">
-      <Heading
-        overline="PROJECTS IN THIS BRAIN"
+    <div className="ui-page">
+      <PageHeader
         title="Projects"
-        actions={
-          <Link className="primary-button" to="/projects/new">
-            <Icon name="plus" /> Onboard a project
-          </Link>
-        }
+        lede={`The codebases, docs and folders this brain remembers. Each agent works inside one project.`}
+        actions={projects.length > 0 && <ButtonLink to="/projects/new" variant="primary" icon="plus">Add a project</ButtonLink>}
       />
-      {r.error && <Notice kind="error">{r.error}</Notice>}
-      {r.data && projects.length === 0 && (
-        <Panel title="No projects yet" sub="Onboard a code repository, a knowledge base or any folder. It takes a minute and needs no model or agent history.">
-          <Link className="primary-button svc-inline" to="/projects/new">
-            <Icon name="plus" /> Onboard your first project
-          </Link>
-        </Panel>
+      {r.error && <Notice tone="error" title="Couldn't load projects">{r.error}</Notice>}
+      {!r.data && !r.error && (
+        <div className="ui-project-grid">
+          {[0, 1, 2].map((i) => <div key={i} className="ui-project"><Skeleton lines={3} /></div>)}
+        </div>
       )}
-      <div className="svc-cards">
-        {projects.map((p) => (
-          <Link key={p.id} className="svc-card" to={`/projects/${p.id}`}>
-            <div className="svc-card-top">
-              <strong>{p.name}</strong>
-              <span className="svc-pill">{p.kind}</span>
-            </div>
-            <p>{p.purpose || 'No purpose written yet.'}</p>
-            <div className="svc-card-meta">
-              <span>{p.memories ?? 0} memories</span>
-              <span>{(p.profiles ?? []).map((f) => f.slug).join(', ') || 'no profile'}</span>
-              <span>active {ago(p.lastActivity)}</span>
-            </div>
-            <code>{p.id}</code>
-          </Link>
-        ))}
-      </div>
-    </section>
+      {r.data && projects.length === 0 && (
+        <Card>
+          <EmptyState icon="folder" title="Add your first project" actions={<ButtonLink to="/projects/new" variant="primary" icon="plus" size="lg">Add a project</ButtonLink>}>
+            Point RealMemory at a repository or folder on {host}. It learns the README, docs and conventions, then writes the instructions agents read. No model or agent history needed.
+          </EmptyState>
+        </Card>
+      )}
+      {projects.length > 0 && (
+        <div className="ui-project-grid">
+          {projects.map((p) => (
+            <Link key={p.id} className="ui-project" to={`/projects/${p.id}`}>
+              <div className="ui-project-top">
+                <strong>{p.name}</strong>
+                <Badge>{KIND_LABEL[p.kind]}</Badge>
+              </div>
+              <p>{p.purpose || 'No summary yet. Open the project to add one.'}</p>
+              <div className="ui-project-meta">
+                <span><Icon name="memory" /> {(p.memories ?? 0).toLocaleString()} memories</span>
+                <span>Active {ago(p.lastActivity ?? p.updatedAt)}</span>
+              </div>
+            </Link>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -64,158 +71,190 @@ interface Detail {
   defaultProfile: { slug: string; name: string; role: string; principles: string[]; preferences: string[] };
 }
 
+function sessionState(s: AgentSessionRow): { tone: 'ok' | 'idle'; label: string } {
+  if (!s.ended_at && Date.now() - new Date(s.last_seen_at).getTime() < 15 * 60_000) return { tone: 'ok', label: 'Active' };
+  return { tone: 'idle', label: s.ended_at ? `Ended ${ago(s.ended_at)}` : `Last seen ${ago(s.last_seen_at)}` };
+}
+
 function ProjectDetail({ id }: { id: string }) {
   const r = useStudio<Detail>(`/api/service/projects/${id}`, { pollMs: 5000 });
+  const { host } = useService();
   const d = r.data;
   const [editing, setEditing] = useState<ProfileInfo | null>(null);
-  const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [purpose, setPurpose] = useState<string | null>(null);
+  const savePurpose = useAction();
+  const saveProfile = useAction();
 
   useEffect(() => setPurpose(null), [id]);
 
-  if (r.error) return <Notice kind="error">{r.error}</Notice>;
-  if (!d) return <p className="rm-muted svc-page">Loading…</p>;
+  if (r.error) {
+    return (
+      <div className="ui-page">
+        <PageHeader title="Project" back={{ to: '/projects', label: 'Projects' }} />
+        <Notice tone="error" title="Couldn't load this project">{r.error}</Notice>
+      </div>
+    );
+  }
+  if (!d) {
+    return (
+      <div className="ui-page">
+        <PageHeader title="Loading project" back={{ to: '/projects', label: 'Projects' }} />
+        <Card><Skeleton lines={4} /></Card>
+      </div>
+    );
+  }
   const p = d.project;
-
-  const saveProfile = async () => {
-    if (!editing) return;
-    try {
-      await command('service-profile-save', { ...editing, projectId: p.id });
-      setEditing(null);
-      setMsg({ kind: 'ok', text: 'Profile saved. Regenerate the instruction files to update SOUL.md.' });
-      r.refresh();
-    } catch (e) {
-      setMsg({ kind: 'error', text: (e as Error).message });
-    }
-  };
+  const purposeDirty = purpose !== null && purpose !== p.purpose;
 
   return (
-    <section className="studio-view svc-page" aria-labelledby="project-heading">
-      <Heading
-        overline={`PROJECT · ${p.kind.toUpperCase()}`}
+    <div className="ui-page">
+      <PageHeader
+        back={{ to: '/projects', label: 'Projects' }}
         title={p.name}
+        lede={<>{KIND_LABEL[p.kind]} · {d.memories.toLocaleString()} memories{p.rootHint ? <> · on {host}</> : ''}</>}
         actions={
           <>
-            {p.rootHint && (
-              <Link className="subtle-button" to={`/projects/new?path=${encodeURIComponent(p.rootHint)}`}>
-                <Icon name="rotate" /> Re-run onboarding
-              </Link>
-            )}
-            <Link className="primary-button" to={`/connect?project=${p.id}`}>
-              <Icon name="link" /> Connect an agent
-            </Link>
+            {p.rootHint && <ButtonLink to={`/projects/new?path=${encodeURIComponent(p.rootHint)}`} icon="rotate">Run setup again</ButtonLink>}
+            <ButtonLink to={`/connect?project=${p.id}`} variant="primary" icon="link">Connect an agent</ButtonLink>
           </>
         }
       />
-      {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
-      <div className="svc-grid2 svc-top">
-        <Panel title="Identity" sub="The id is stable across checkouts and machines. It lives in .realmemory/project.json, which is safe to commit.">
-          <dl className="svc-kv">
-            <dt>Project id</dt>
-            <dd><code>{p.id}</code></dd>
-            <dt>Folder here</dt>
-            <dd><code>{p.rootHint ?? 'none on this machine'}</code></dd>
-            <dt>Git remote</dt>
-            <dd>{p.gitRemote ? <code>{p.gitRemote}</code> : 'none'}</dd>
-            <dt>Memories</dt>
-            <dd>{d.memories}</dd>
-          </dl>
-          <Field label="Purpose">
-            <textarea rows={3} value={purpose ?? p.purpose} onChange={(e) => setPurpose(e.target.value)} />
-          </Field>
-          {purpose !== null && purpose !== p.purpose && (
-            <button
-              className="subtle-button svc-inline"
-              type="button"
-              onClick={() =>
-                void command('service-project-update', { projectId: p.id, purpose })
-                  .then(() => { setPurpose(null); r.refresh(); })
-                  .catch((e: Error) => setMsg({ kind: 'error', text: e.message }))
-              }
-            >
-              Save purpose
-            </button>
-          )}
-        </Panel>
-        <Panel title="Agents" sub="MCP sessions this brain has seen for the project.">
-          {d.sessions.length === 0 ? (
-            <p className="rm-muted">No agent has connected yet.</p>
-          ) : (
-            <table className="svc-table">
-              <thead>
-                <tr><th>Client</th><th>Profile</th><th>Via</th><th>Calls</th><th>Last seen</th></tr>
-              </thead>
-              <tbody>
-                {d.sessions.map((s) => (
-                  <tr key={s.id}>
-                    <td>{s.client ?? 'unknown'}</td>
-                    <td>{s.profile_slug ?? '-'}</td>
-                    <td>{s.via}</td>
-                    <td>{s.calls}</td>
-                    <td>{s.ended_at ? `ended ${ago(s.ended_at)}` : ago(s.last_seen_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </Panel>
-      </div>
 
-      <Panel
-        title="Agent profiles"
-        sub="Role, principles and working preferences. get_context returns them and SOUL.md is generated from them."
-        actions={
-          <button className="subtle-button" type="button" onClick={() => setEditing({ id: '', projectId: p.id, ...d.defaultProfile, slug: 'reviewer', name: 'Reviewer', role: `You review changes to ${p.name} for correctness and risk before they merge.` })}>
-            <Icon name="plus" /> Add profile
-          </button>
-        }
-      >
-        <div className="svc-cards">
-          {d.profiles.map((f) => (
-            <div key={f.id} className="svc-card">
-              <div className="svc-card-top">
-                <strong>{f.name}</strong>
-                <code>{f.slug}</code>
+      <div className="ui-grid-main">
+        <div className="ui-stack">
+          <Card title="Summary" description="The first thing every agent reads about this project.">
+            <Field label="Purpose">
+              <textarea className="ui-textarea" rows={4} value={purpose ?? p.purpose} onChange={(e) => setPurpose(e.target.value)} placeholder="What it is, who it's for, and what matters most when changing it." />
+            </Field>
+            {(purposeDirty || savePurpose.state !== 'idle') && (
+              <div className="ui-card-foot">
+                <InlineStatus state={purposeDirty && savePurpose.state === 'idle' ? 'warn' : savePurpose.state} text={purposeDirty && savePurpose.state === 'idle' ? 'Unsaved change' : savePurpose.message} />
+                {purposeDirty && <Button variant="ghost" onClick={() => setPurpose(null)}>Discard</Button>}
+                <Button variant="primary" disabled={!purposeDirty} busy={savePurpose.busy} onClick={() => void savePurpose.run(() => command('service-project-update', { projectId: p.id, purpose }), { success: 'Summary saved.' }).then((ok) => { if (ok) { setPurpose(null); r.refresh(); } })}>Save</Button>
               </div>
-              <p>{f.role}</p>
-              <ul className="svc-bullets">
-                {f.preferences.slice(0, 4).map((x) => <li key={x}>{x}</li>)}
-              </ul>
-              <button className="subtle-button svc-inline" type="button" onClick={() => setEditing(f)}>
-                <Icon name="edit" /> Edit
-              </button>
-            </div>
-          ))}
-        </div>
-        {editing && (
-          <div className="svc-editbox">
-            <div className="svc-grid2">
-              <Field label="Name"><input value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} /></Field>
-              <Field label="Profile id"><input value={editing.slug} disabled={!!editing.id} onChange={(e) => setEditing({ ...editing, slug: e.target.value })} /></Field>
-            </div>
-            <Field label="Role"><textarea rows={2} value={editing.role} onChange={(e) => setEditing({ ...editing, role: e.target.value })} /></Field>
-            <Field label="Principles" hint="One per line."><textarea rows={3} value={editing.principles.join('\n')} onChange={(e) => setEditing({ ...editing, principles: e.target.value.split('\n') })} /></Field>
-            <Field label="Working preferences" hint="One per line."><textarea rows={3} value={editing.preferences.join('\n')} onChange={(e) => setEditing({ ...editing, preferences: e.target.value.split('\n') })} /></Field>
-            <div className="svc-row">
-              <button className="primary-button" type="button" onClick={() => void saveProfile()}>Save profile</button>
-              <button className="subtle-button" type="button" onClick={() => setEditing(null)}>Cancel</button>
-            </div>
-          </div>
-        )}
-      </Panel>
+            )}
+            <Details summary="Identity and location" plain>
+              <KeyValues
+                items={[
+                  ['Project ID', <code key="i">{p.id}</code>],
+                  [`Folder on ${host}`, p.rootHint ? <code key="f">{p.rootHint}</code> : 'None on this computer'],
+                  ['Git remote', p.gitRemote ? <code key="g">{p.gitRemote}</code> : 'None'],
+                  ['Marker file', <span key="m"><code>.realmemory/project.json</code> in the folder. Safe to commit: it holds no secrets, and lets any checkout find this project.</span>],
+                ]}
+              />
+            </Details>
+          </Card>
 
-      <Panel title="Recent memories" sub="Newest first, including what agents reported." actions={<Link className="subtle-button" to="/memories">Open memory index</Link>}>
-        <ul className="svc-memlist">
-          {d.recent.map((m) => (
-            <li key={m.id}>
-              <span className="svc-pill">{m.reportKind ?? m.type}</span>
-              <span>{m.content}</span>
-              <em>{m.client ? `${m.client} · ` : ''}{ago(m.createdAt)}</em>
-            </li>
-          ))}
-          {d.recent.length === 0 && <li className="rm-muted">Nothing stored yet.</li>}
-        </ul>
-      </Panel>
-    </section>
+          <Card title="Recent memories" description="Newest first, including what agents reported." actions={<ButtonLink to="/memories" size="sm" variant="ghost">All memories</ButtonLink>}>
+            {d.recent.length === 0 ? (
+              <p className="ui-hint">Nothing stored yet. Connected agents add memories as they work.</p>
+            ) : (
+              <ul className="ui-list">
+                {d.recent.map((m) => (
+                  <li key={m.id}>
+                    <div>
+                      <span className="ui-clamp-3" title={m.content.length > 240 ? m.content.slice(0, 600) : undefined}>{m.content}</span>
+                      <div className="ui-list-meta">
+                        {(m.reportKind ?? m.type).replace(/_/g, ' ')} · {m.client ? `${m.client.replace(/\s+\d[\w.-]*$/, '')} · ` : ''}
+                        {ago(m.createdAt)}
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </div>
+
+        <div className="ui-stack">
+          <Card title="Agents" description="Agent sessions this brain has seen for the project." actions={d.sessions.length > 0 && <ButtonLink to={`/connect?project=${p.id}`} size="sm" variant="ghost" icon="plus">Connect</ButtonLink>}>
+            {d.sessions.length === 0 ? (
+              <div className="ui-stack-sm">
+                <p className="ui-hint">No agent has connected yet.</p>
+                <ButtonLink to={`/connect?project=${p.id}`} variant="secondary" icon="link">Connect an agent</ButtonLink>
+              </div>
+            ) : (
+              <ul className="ui-list">
+                {d.sessions.slice(0, 8).map((s) => {
+                  const st = sessionState(s);
+                  return (
+                    <li key={s.id}>
+                      <Dot tone={st.tone} />
+                      <div>
+                        <strong>{s.client?.replace(/\s+\d[\w.-]*$/, '') ?? 'MCP client'}</strong>
+                        <div className="ui-list-meta">
+                          {st.label} · {s.via === 'local' ? `on ${host}` : 'remote'} · {s.calls} memory {s.calls === 1 ? 'call' : 'calls'}
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Card>
+
+          <Card
+            title="Agent roles"
+            description="Role, principles and preferences an agent receives. SOUL.md is written from these."
+            actions={!editing && <Button size="sm" variant="ghost" icon="plus" onClick={() => setEditing({ id: '', projectId: p.id, ...d.defaultProfile, slug: 'reviewer', name: 'Reviewer', role: `You review changes to ${p.name} for correctness and risk before they merge.` })}>Add role</Button>}
+          >
+            {saveProfile.state === 'success' && <Notice tone="ok">{saveProfile.message}</Notice>}
+            {!editing && (
+              <ul className="ui-list">
+                {d.profiles.map((f) => (
+                  <li key={f.id}>
+                    <div>
+                      <strong>{f.name}</strong>
+                      <div className="ui-list-meta" style={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{f.role}</div>
+                    </div>
+                    <div className="ui-list-end">
+                      <Button size="sm" variant="ghost" icon="edit" onClick={() => { saveProfile.reset(); setEditing(f); }} aria-label={`Edit ${f.name}`}>Edit</Button>
+                    </div>
+                  </li>
+                ))}
+                {d.profiles.length === 0 && <li className="ui-hint">No roles yet.</li>}
+              </ul>
+            )}
+            {editing && (
+              <div className="ui-stack">
+                <Field label="Name">
+                  <input className="ui-input" value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
+                </Field>
+                <Field label="Role" hint="One or two sentences, in the second person.">
+                  <textarea className="ui-textarea" rows={3} value={editing.role} onChange={(e) => setEditing({ ...editing, role: e.target.value })} />
+                </Field>
+                <Field label="Principles" hint="One per line.">
+                  <textarea className="ui-textarea" rows={4} value={editing.principles.join('\n')} onChange={(e) => setEditing({ ...editing, principles: e.target.value.split('\n') })} />
+                </Field>
+                <Field label="Working preferences" hint="One per line.">
+                  <textarea className="ui-textarea" rows={3} value={editing.preferences.join('\n')} onChange={(e) => setEditing({ ...editing, preferences: e.target.value.split('\n') })} />
+                </Field>
+                {!editing.id && (
+                  <Field label="Role ID" hint="Used in connection settings. Lowercase letters, numbers and dashes.">
+                    <input className="ui-input ui-mono" value={editing.slug} onChange={(e) => setEditing({ ...editing, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') })} />
+                  </Field>
+                )}
+                {saveProfile.state === 'error' && <Notice tone="error">{saveProfile.message}</Notice>}
+                <div className="ui-card-foot">
+                  <Button variant="ghost" onClick={() => setEditing(null)}>Cancel</Button>
+                  <Button
+                    variant="primary"
+                    disabled={!editing.name.trim() || !editing.role.trim()}
+                    busy={saveProfile.busy}
+                    onClick={() =>
+                      void saveProfile
+                        .run(() => command('service-profile-save', { ...editing, principles: editing.principles.filter((x) => x.trim()), preferences: editing.preferences.filter((x) => x.trim()), projectId: p.id }), { success: 'Role saved. Run setup again to refresh SOUL.md in the folder.', sticky: true })
+                        .then((ok) => { if (ok) { setEditing(null); r.refresh(); } })
+                    }
+                  >
+                    Save role
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Card>
+        </div>
+      </div>
+    </div>
   );
 }

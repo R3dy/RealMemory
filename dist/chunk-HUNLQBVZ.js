@@ -4,7 +4,7 @@ import {
   formatRecallResults,
   generateUlid,
   loadConfig
-} from "./chunk-5CHZUDSY.js";
+} from "./chunk-3RFQ63YY.js";
 import {
   archiveMemory,
   deweightMemory,

@@ -110,6 +110,8 @@ export interface AgentSessionRow {
   last_seen_at: string;
   ended_at: string | null;
   calls: number;
+  first_call_at?: string | null;
+  last_tool?: string | null;
 }
 
 export interface ServiceStatus {
@@ -131,6 +133,7 @@ export interface ServiceStatus {
   maintenance: { enabled: boolean; intervalHours: number; last: null | { finishedAt: string; decayed: boolean; duplicatesMerged: number; rulesFormed: number; telemetryTrimmed: number; errors: string[] } };
   restartRequired: string[];
   files: { home: string; settings: string; log: string; bin: string };
+  host?: string;
   platform: string;
   node: string;
   commands: { start: string; stop: string; status: string };
@@ -149,11 +152,22 @@ export interface PublicSettings {
   importedFrom?: string;
 }
 
+/** Relative time ("3 min ago"). */
 export function ago(iso: string | null | undefined): string {
   if (!iso) return 'never';
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 45) return 'just now';
+  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
   if (s < 86400) return `${Math.round(s / 3600)} h ago`;
   return `${Math.round(s / 86400)} d ago`;
+}
+
+/** Human uptime ("3 h 12 min"). */
+export function uptime(seconds: number): string {
+  if (seconds < 60) return `${seconds} s`;
+  const m = Math.floor(seconds / 60);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `${h} h ${m % 60} min`;
+  return `${Math.floor(h / 24)} days`;
 }

@@ -30,10 +30,11 @@ export default function App() {
         <Route path="memories/:id" element={<Memories />} />
         <Route path="atlas" element={<Atlas />} />
         <Route path="live" element={<Brain />} />
-        <Route path="health" element={<Health />} />
+        <Route path="memory-health" element={<Health />} />
+        <Route path="health" element={<Navigate to="/memory-health" replace />} />
         {/* older links keep working */}
         <Route path="brain" element={<Navigate to="/live" replace />} />
-        <Route path="vitals" element={<Navigate to="/health" replace />} />
+        <Route path="vitals" element={<Navigate to="/memory-health" replace />} />
         <Route path="domains" element={<Navigate to="/atlas" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

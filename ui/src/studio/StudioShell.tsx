@@ -1,67 +1,118 @@
-import { useEffect, useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import CommandPalette from '@/components/shell/CommandPalette';
 import SourceMenu from '@/components/shell/SourceMenu';
-import { getDataSourceInfo, MEMORIES } from '@/lib/data';
+import { getDataSourceInfo, isBooting } from '@/lib/data';
+import { NAV, navFor, type NavItem } from '@/lib/nav';
 import { useUiStore } from '@/lib/ui-store';
 import Icon from './Icon';
-import { useStudio, type Capabilities, type EvalRun, type SystemInfo } from './api';
-import { SYSTEM_ORDER, SYSTEM_TYPES, fmtDate, type SystemKey } from './systems';
 import { DEMO_WORKSPACE } from './demo';
+import { Button, Dot, Notice, type Tone } from './kit';
+import ServiceProvider from './ServiceProvider';
+import { useService } from './service-context';
 import './studio.css';
 import './studio-extra.css';
-import './service.css';
+import './ui.css';
 
-export const STUDIO_VIEWS = [
-  { to: '/', label: 'Brain Studio', icon: 'brain' },
-  { to: '/forge', label: 'Knowledge Forge', icon: 'layers' },
-  { to: '/lab', label: 'Learning Lab', icon: 'chart' },
-] as const;
-
-export const SETUP_VIEWS = [
-  { to: '/projects', label: 'Projects', icon: 'layers' },
-  { to: '/connect', label: 'Connect an agent', icon: 'link' },
-  { to: '/settings', label: 'Settings', icon: 'sliders' },
-] as const;
-
-export const RECORD_VIEWS = [
-  { to: '/memories', label: 'Memory index', icon: 'records' },
-  { to: '/atlas', label: 'Domain atlas', icon: 'network' },
-  { to: '/live', label: 'Telemetry', icon: 'radio' },
-  { to: '/health', label: 'Vitals', icon: 'heart' },
-] as const;
-
-const TITLES: Record<string, string> = Object.fromEntries([...STUDIO_VIEWS, ...SETUP_VIEWS, ...RECORD_VIEWS].map((v) => [v.to, v.label]));
+/** The older record views keep their own design tokens inside `.rm-records`. */
+const RECORD_ROUTES = new Set(['/memories', '/atlas', '/live', '/memory-health']);
+const GROUP_LABEL: Record<NavItem['group'], string> = { brain: 'Brain', setup: 'Setup', more: 'More views', settings: 'Service' };
+const TABS = ['/', '/projects', '/connect', '/settings'];
 
 /**
- * The approved Studio frame: sidebar (brand, workspace, cognition views,
- * memory systems, snapshot, RealHax lockup) and the top bar (breadcrumb,
- * search, data-source chip). The memory index, domain atlas, telemetry and
- * vitals stay available as record views under the same frame.
+ * The app frame. Desktop: a sidebar grouped by task (what the brain knows,
+ * setup, more views, settings) with the current brain and where it runs at
+ * the top. Phones: a sticky top bar with the brain, and a bottom tab bar for
+ * the four everyday jobs plus a "More" sheet.
  */
 export default function StudioShell() {
+  return (
+    <ServiceProvider>
+      <Frame />
+    </ServiceProvider>
+  );
+}
+
+/** One reading of the service state for every status indicator in the frame. */
+function serviceState(svc: ReturnType<typeof useService>): { tone: Tone; label: string; short: string } {
+  if (svc.phase === 'stopped') return { tone: 'error', label: 'Service stopped', short: 'Stopped' };
+  if (svc.phase === 'restarting') return { tone: 'pending', label: 'Restarting…', short: 'Restarting…' };
+  // An error after a good poll means the service went away: don't keep showing the old status.
+  if (svc.error) return { tone: 'error', label: 'Service not responding', short: 'Not responding' };
+  if (svc.status) return svc.status.restartRequired.length ? { tone: 'warn', label: 'Restart needed', short: `Running on ${svc.host}` } : { tone: 'ok', label: 'Service running', short: `Running on ${svc.host}` };
+  return { tone: 'pending', label: 'Connecting…', short: 'Connecting…' };
+}
+
+function useBrainIdentity() {
   const { dataVersion } = useUiStore();
-  const navigate = useNavigate();
-  const { pathname } = useLocation();
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  void dataVersion;
+  const svc = useService();
   const info = getDataSourceInfo();
   const demo = info.mode !== 'live';
-  const systems = useStudio<{ systems: SystemInfo[]; projectId: string | null }>('/api/systems');
-  const caps = useStudio<Capabilities>('/api/capabilities');
-  const evals = useStudio<{ runs: EvalRun[] }>('/api/evals');
-  const service = useStudio<{ brain: { brainName: string } }>('/api/service/status');
+  const name = demo ? (info.mode === 'import' ? 'Imported file' : isBooting() ? 'RealMemory' : DEMO_WORKSPACE.name) : svc.status?.brain.brainName ?? 'RealMemory';
+  let tone: Tone | 'idle' = 'idle';
+  let sub = 'Demo data';
+  if (demo && isBooting()) {
+    tone = 'pending';
+    sub = 'Connecting…';
+  } else if (info.mode === 'import') sub = 'Read-only import';
+  else if (!demo) {
+    const st = serviceState(svc);
+    tone = st.tone;
+    sub = st.short;
+  }
+  return { demo, name, tone, sub, svc };
+}
 
-  const counts = systemCounts(systems.data?.systems ?? null, demo);
-  void dataVersion;
-  const base = '/' + (pathname.split('/')[1] ?? '');
-  const title = TITLES[base] ?? 'Brain Studio';
-  const isRecord = RECORD_VIEWS.some((v) => v.to === base);
-  const workspace = demo ? (info.mode === 'import' ? 'Imported file' : DEMO_WORKSPACE.name) : service.data?.brain.brainName ?? caps.data?.projectId ?? 'This machine';
-  const lastSnapshot = evals.data?.runs.find((r) => r.status === 'completed');
+function BrainCard({ compact }: { compact?: boolean }) {
+  const b = useBrainIdentity();
+  return (
+    <Link className="ui-brain-card" to="/settings" aria-label={`${b.name}, ${b.sub}. Open settings`} title="Brain and service settings">
+      <span className="ui-avatar">{(b.name[0] ?? 'R').toUpperCase()}</span>
+      <div>
+        <strong>{b.name}</strong>
+        <span className="ui-brain-sub">
+          <Dot tone={b.tone} />
+          {b.sub}
+        </span>
+      </div>
+      {!compact && <Icon name="chevron" className="ui-chev" />}
+    </Link>
+  );
+}
+
+function NavEntry({ item, onNavigate }: { item: NavItem; onNavigate?: () => void }) {
+  const { svc, demo } = useBrainIdentity();
+  return (
+    <NavLink to={item.to} end={item.to === '/'} className={({ isActive }) => `ui-nav-item${isActive ? ' active' : ''}`} onClick={onNavigate}>
+      <Icon name={item.icon} />
+      <span>{item.label}</span>
+      {item.to === '/settings' && !demo && <span className="ui-nav-end"><Dot tone={serviceState(svc).tone} /></span>}
+      {item.to === '/settings' && !demo && (svc.status?.restartRequired.length ?? 0) > 0 && <span className="sr-only">Restart needed</span>}
+    </NavLink>
+  );
+}
+
+function Frame() {
+  const { pathname } = useLocation();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const current = navFor(pathname);
+  const isRecord = RECORD_ROUTES.has('/' + (pathname.split('/')[1] ?? ''));
+  const { demo, svc } = useBrainIdentity();
+  const moreActive = current.group === 'more' || current.to === '/memories' || current.to === '/forge' || current.to === '/lab';
+  const [moreViewsOpen, setMoreViewsOpen] = useState(current.group === 'more');
+  const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    document.title = `RealMemory — ${title}`;
-  }, [title]);
+    document.title = `${current.label} · RealMemory`;
+  }, [current.label]);
+
+  useEffect(() => {
+    if (current.group === 'more') setMoreViewsOpen(true);
+    setMoreOpen(false);
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [pathname, current.group]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -83,110 +134,95 @@ export default function StudioShell() {
     };
   }, []);
 
-  const goSystem = (key: SystemKey) => navigate(`/?system=${key}`);
+  const group = (g: NavItem['group']) => NAV.filter((n) => n.group === g);
 
   return (
     <div className="rm-studio">
-      <div className="application">
-        <aside className="sidebar">
-          <NavLink className="studio-brand" to="/" title="RealMemory by RealHax" aria-label="RealMemory Brain Studio">
-            <span className="brand-mark">
-              <Icon name="brain" />
-            </span>
+      <a className="ui-skip" href="#main">Skip to content</a>
+      <div className="ui-app">
+        <aside className="ui-sidebar" aria-label="Main navigation">
+          <Link className="ui-brand" to="/" aria-label="RealMemory home">
+            <Icon name="brain" />
             <span>RealMemory</span>
-          </NavLink>
-          <div className="workspace" title={demo ? 'Demo workspace' : 'Project this server is scoped to'}>
-            <span className="workspace-avatar">{(workspace[0] ?? 'R').toUpperCase()}</span>
-            <div>
-              <strong className="rm-truncate">{workspace}</strong>
-              <span>{demo ? 'Demo workspace' : service.data ? 'RealMemory service' : 'Local memory store'}</span>
+          </Link>
+          <BrainCard />
+          <nav aria-label="Brain">
+            <div className="ui-nav-group">
+              <div className="ui-nav-label">Brain</div>
+              {group('brain').map((n) => <NavEntry key={n.to} item={n} />)}
             </div>
-          </div>
-          <div className="nav-label">COGNITION</div>
-          <nav className="studio-nav" aria-label="Studio views">
-            {STUDIO_VIEWS.map((v) => (
-              <NavLink key={v.to} to={v.to} end={v.to === '/'} className={({ isActive }) => (isActive ? 'active' : '')} aria-label={v.label}>
-                <Icon name={v.icon} />
-                <span>{v.label}</span>
-              </NavLink>
-            ))}
           </nav>
-          <div className="sidebar-divider" />
-          <div className="nav-label">SETUP</div>
-          <nav className="studio-nav" aria-label="Setup views">
-            {SETUP_VIEWS.map((v) => (
-              <NavLink key={v.to} to={v.to} className={({ isActive }) => (isActive ? 'active' : '')} aria-label={v.label}>
-                <Icon name={v.icon} />
-                <span>{v.label}</span>
-              </NavLink>
-            ))}
-          </nav>
-          <div className="sidebar-divider" />
-          <div className="nav-label">MEMORY SYSTEMS</div>
-          <div className="memory-system-list">
-            {SYSTEM_ORDER.map((k) => (
-              <button key={k} type="button" data-region={k} onClick={() => goSystem(k)}>
-                <span className="swatch coral" />
-                {k[0].toUpperCase() + k.slice(1)}
-                <span>{counts[k] === null ? '—' : counts[k]!.toLocaleString()}</span>
-              </button>
-            ))}
-          </div>
-          <div className="sidebar-divider" />
-          <div className="nav-label">RECORDS</div>
-          <nav className="studio-nav rm-record-nav" aria-label="Record views">
-            {RECORD_VIEWS.map((v) => (
-              <NavLink key={v.to} to={v.to} className={({ isActive }) => (isActive ? 'active' : '')} aria-label={v.label}>
-                <Icon name={v.icon} />
-                <span>{v.label}</span>
-              </NavLink>
-            ))}
-          </nav>
-          <div className="sidebar-bottom">
-            <div className="snapshot-card">
-              <Icon name="snapshot" />
-              <div>
-                <strong>{demo ? `Snapshot ${DEMO_WORKSPACE.snapshotLabel}` : lastSnapshot ? `Snapshot ${lastSnapshot.snapshot.sha256?.slice(0, 6) ?? ''}` : 'Live store'}</strong>
-                <span>{demo ? 'Experience, preserved.' : lastSnapshot ? `Frozen ${fmtDate(lastSnapshot.snapshot.takenAt)}` : 'No frozen snapshot yet'}</span>
-              </div>
-              <span className="snapshot-status" />
+          <nav aria-label="Setup">
+            <div className="ui-nav-group">
+              <div className="ui-nav-label">Setup</div>
+              {group('setup').map((n) => <NavEntry key={n.to} item={n} />)}
             </div>
-            <a className="back-link" href="https://github.com/R3dy/RealMemory" target="_blank" rel="noreferrer">
-              <picture>
-                <source media="(max-width:900px)" srcSet={`${import.meta.env.BASE_URL}brand/realhax-app-icon.svg`} />
-                <img src={`${import.meta.env.BASE_URL}brand/realhax-lockup-on-dark.svg`} alt="RealHax" width={120} height={39} />
-              </picture>
-              <span>Open source</span>
-            </a>
+          </nav>
+          <details className="ui-nav-more ui-nav-group" open={moreViewsOpen} onToggle={(e) => setMoreViewsOpen((e.target as HTMLDetailsElement).open)}>
+            <summary className="ui-nav-item">
+              <Icon name="more" />
+              <span>More views</span>
+              <Icon name="chevron" className="ui-chev" />
+            </summary>
+            <nav aria-label="More views" className="ui-nav-group">
+              {group('more').map((n) => <NavEntry key={n.to} item={n} />)}
+            </nav>
+          </details>
+          <div className="ui-sidebar-foot">
+            <nav aria-label="Service" className="ui-nav-group">
+              {group('settings').map((n) => <NavEntry key={n.to} item={n} />)}
+            </nav>
+            <div className="ui-made-by">
+              <a href="https://github.com/R3dy/RealMemory" target="_blank" rel="noreferrer" aria-label="RealMemory on GitHub, an open-source tool by RealHax">
+                <img src={`${import.meta.env.BASE_URL}brand/realhax-lockup-on-dark.svg`} alt="RealHax" width={78} height={25} />
+              </a>
+              <a href="https://github.com/R3dy/RealMemory" target="_blank" rel="noreferrer">Open source</a>
+            </div>
           </div>
         </aside>
 
-        <div className="main-column">
-          <header className="topbar">
-            <div className="breadcrumb">
-              <span className="rm-truncate">{workspace}</span>
-              <span className="crumb-slash">/</span>
-              <strong>{title}</strong>
+        <div className="ui-main-col">
+          <header className="ui-topbar">
+            <div className="ui-phone-only" style={{ flex: 1, minWidth: 0, display: 'flex' }}>
+              <BrainCard compact />
             </div>
-            <div className="topbar-tools">
-              <button className="search-button" type="button" onClick={() => setPaletteOpen(true)} aria-label="Search memories">
+            <div className="ui-crumbs ui-desk-only">
+              <span>{GROUP_LABEL[current.group]}</span>
+              <span className="ui-crumb-sep" aria-hidden="true">/</span>
+              <strong aria-current="page">{current.label}</strong>
+            </div>
+            <div className="ui-topbar-tools">
+              <button className="ui-search ui-desk-only" type="button" onClick={() => setPaletteOpen(true)} aria-label="Search memories and pages" aria-keyshortcuts="Control+K Meta+K">
                 <Icon name="search" />
-                <span>Search memories</span>
-                <kbd>⌘ K</kbd>
+                <span>Search memories and pages</span>
+                <kbd>⌘K</kbd>
               </button>
-              {demo && (
-                <span className="demo-chip" title="Synthetic demonstration data, not a real memory store">
-                  <i className="tiny-diamond" />
-                  DEMO WORKSPACE
+              <button className="ui-icon-btn ui-phone-only" type="button" onClick={() => setPaletteOpen(true)} aria-label="Search">
+                <Icon name="search" />
+              </button>
+              {demo && isBooting() ? (
+                <span className="ui-status-pill ui-desk-only"><Dot tone="pending" /> Connecting…</span>
+              ) : demo ? (
+                <span className="rm-records rm-source">
+                  <SourceMenu />
                 </span>
+              ) : (
+                <Link className="ui-status-pill ui-desk-only" to="/settings" title="Service status">
+                  <Dot tone={serviceState(svc).tone} />
+                  {serviceState(svc).label}
+                </Link>
               )}
-              <span className="rm-records rm-source">
-                <SourceMenu />
-              </span>
             </div>
           </header>
 
-          <main className={`studio-main${isRecord ? ' rm-records-main' : ''}`}>
+          <main id="main" ref={mainRef} tabIndex={-1} className={`studio-main${isRecord ? ' rm-records-main' : ''}`}>
+            {svc.restarted && !svc.phase && (
+              <div className="ui-restarted">
+                <Notice tone="info" title="RealMemory restarted" action={<Button size="sm" variant="primary" onClick={() => window.location.reload()}>Reload</Button>}>
+                  Reload this page to keep making changes.
+                </Notice>
+              </div>
+            )}
             {isRecord ? (
               <div className="rm-records">
                 <Outlet />
@@ -197,6 +233,25 @@ export default function StudioShell() {
           </main>
         </div>
       </div>
+
+      <nav className="ui-tabbar" aria-label="Main">
+        {TABS.map((to) => {
+          const n = NAV.find((x) => x.to === to)!;
+          const active = current.to === to;
+          return (
+            <Link key={to} to={to} className={`ui-tab${active ? ' active' : ''}`} aria-current={active ? 'page' : undefined}>
+              <Icon name={n.icon} />
+              <span>{to === '/connect' ? 'Connect' : n.label}</span>
+            </Link>
+          );
+        })}
+        <button type="button" className={`ui-tab${moreActive ? ' active' : ''}`} onClick={() => setMoreOpen(true)} aria-haspopup="dialog" aria-expanded={moreOpen}>
+          <Icon name="more" />
+          <span>More</span>
+        </button>
+      </nav>
+      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} />
+
       {paletteOpen && (
         <div className="rm-records">
           <CommandPalette onClose={() => setPaletteOpen(false)} />
@@ -206,14 +261,41 @@ export default function StudioShell() {
   );
 }
 
-function systemCounts(live: SystemInfo[] | null, demo: boolean): Record<SystemKey, number | null> {
-  if (live) {
-    const by = Object.fromEntries(live.map((s) => [s.key, s.available ? s.active : null]));
-    return { episodic: by.episodic ?? 0, semantic: by.semantic ?? 0, procedural: by.procedural ?? 0, working: by.working ?? null };
-  }
-  if (demo) {
-    const count = (k: keyof typeof SYSTEM_TYPES) => MEMORIES.filter((m) => m.status === 'active' && SYSTEM_TYPES[k].includes(m.type)).length;
-    return { episodic: count('episodic'), semantic: count('semantic'), procedural: count('procedural'), working: null };
-  }
-  return { episodic: null, semantic: null, procedural: null, working: null };
+/** Phone "More" sheet: everything not in the tab bar. */
+function MoreSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) d.showModal();
+    else if (!open && d.open) d.close();
+  }, [open]);
+  const items = (keys: string[]) => keys.map((k) => NAV.find((n) => n.to === k)!);
+  return (
+    <dialog
+      ref={ref}
+      className="ui-sheet"
+      aria-label="More"
+      onClose={onClose}
+      onClick={(e) => {
+        if (e.target === ref.current) ref.current.close();
+      }}
+    >
+      <div className="ui-sheet-grip" aria-hidden="true" />
+      <div className="ui-sheet-head">
+        <h2>More</h2>
+        <button type="button" className="ui-icon-btn" onClick={() => ref.current?.close()} aria-label="Close">
+          <Icon name="close" />
+        </button>
+      </div>
+      <div className="ui-nav-label">Brain</div>
+      <div className="ui-nav-group">{items(['/memories', '/forge', '/lab']).map((n) => <NavEntry key={n.to} item={n} onNavigate={onClose} />)}</div>
+      <div className="ui-nav-label">More views</div>
+      <div className="ui-nav-group">{items(['/atlas', '/live', '/memory-health']).map((n) => <NavEntry key={n.to} item={n} onNavigate={onClose} />)}</div>
+      <div className="ui-made-by" style={{ marginTop: 16 }}>
+        <img src={`${import.meta.env.BASE_URL}brand/realhax-lockup-on-dark.svg`} alt="RealHax" width={78} height={25} />
+        <a href="https://github.com/R3dy/RealMemory" target="_blank" rel="noreferrer">Open source on GitHub</a>
+      </div>
+    </dialog>
+  );
 }

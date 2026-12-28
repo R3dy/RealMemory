@@ -60,10 +60,11 @@ export default function LearningLab() {
     <section className="studio-view lab-view" aria-labelledby="lab-heading">
       <div className="view-heading">
         <div>
-          <p className="overline">MEASURE THE DIFFERENCE MEMORY MAKES</p>
+          <p className="overline">Brain</p>
           <h1 id="lab-heading">
-            Learning, with evidence<span>.</span>
+            Evaluations<span>.</span>
           </h1>
+          <p className="rm-lede">Run the same tasks with memory off and on, and measure the difference.</p>
         </div>
         <div className="heading-actions">
           <button className="subtle-button" type="button" onClick={() => setProtocolOpen(true)}>

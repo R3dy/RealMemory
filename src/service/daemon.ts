@@ -1,7 +1,7 @@
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
-import { homedir, networkInterfaces, platform } from "node:os";
+import { homedir, hostname, networkInterfaces, platform } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { spawn } from "node:child_process";
 import { MemoryStore } from "../store";
@@ -185,6 +185,7 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
         maintenance: { ...settings.maintenance, last: await lastMaintenance(root) },
         restartRequired,
         files: { home: dirname(paths.settings()), settings: paths.settings(), log: paths.log(), bin: binPath() },
+        host: hostname(),
         platform: platform(),
         node: process.version,
         commands: { start: `node ${binPath()} start`, stop: `node ${binPath()} stop`, status: `node ${binPath()} status` },
