@@ -59,3 +59,50 @@ on the Claude Code logs. On the Codex logs it warned before 1,556 failures and
 
 That an agent acts on the warning. That needs real agents (see
 `bench/learning`).
+
+## Results so far
+
+**The unseen Codex run failed.** It ran once, with the core frozen at `8ccd335`.
+
+| Check | Claude Code (studied) | Codex (unseen) |
+|---|---|---|
+| Repeat failures warned about | 48 of 107 | **12 of 210** |
+| Warnings that were right | 134 of 153 | **150 of 338** |
+| Lessons kept | 12 | 46, 25 of them gone quiet |
+| Lessons shown in the wrong project | 0 | **2** |
+| Time to replay | 7 s | 484 s |
+
+The masked logs gave 210 repeats on Codex, against 191 when they were first
+counted.
+
+Two things were wrong:
+
+- **The core.** It misread every Codex folder (written as `file:///...`), took
+  names the agent made up to type less for a cause, and kept empty lessons about
+  files that were not there.
+- **Rule 3 for unseen logs.** It masks paths, so any missing file repeats any
+  other. Of the 210, 133 were "some file was not there", with 102 different
+  names. 46 more were test results, test titles or printed code. Only 31 were
+  mistakes of another kind. The rule stays as it was for the numbers here.
+
+After fixing the core, both sets replayed again. Codex is now studied too, so
+this shows progress, not a pass.
+
+| Check | Claude Code | Codex |
+|---|---|---|
+| Repeat failures warned about | 49 of 107 | 17 of 210 |
+| Warnings that were right | 136 of 155 (88%) | 175 of 243 (72%) |
+| Lessons kept, judged useful | 12 of 13 | 13 of 17 |
+| With the right fix, with a wrong one | 10, 1 | 11, 1 |
+| Lessons shown in the wrong project | 0 | 0 |
+| Time to replay, slowest advice | 8 s, 4 ms | 25 s, 5 ms |
+
+Of the 68 wrong Codex warnings, 25 were about a command that does fail but had
+thrown its own error away (`2>/dev/null`), so the log cannot show it. They count
+as wrong.
+
+Failure spotting: 186 of 200 results judged right (93%), half of them called
+failures and half not, taken at fixed intervals from both sets. An independent
+scan found no secret in any lesson or warning.
+
+The OpenCode logs have not been read.
