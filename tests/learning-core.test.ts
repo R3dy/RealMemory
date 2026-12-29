@@ -298,6 +298,15 @@ describe("learning", () => {
     expect(w.text).toContain("`shopctl3");
   });
 
+  it("passes on what a tool says about its own replacement", () => {
+    const l = new Learner();
+    background(l);
+    const old = { tool: "mcp__shop__find_order", command: undefined, report: "failed" as const, exitCode: null };
+    for (const s of ["a", "b"]) l.observe(did(s, "", "Deprecated: `find_order` has been replaced by `search_orders`.", old));
+    const [w] = l.advise(did("c", "", "", { ...old, output: "" }));
+    expect(w.text).toContain("replaced by `search_orders`");
+  });
+
   it("does not offer looking at something in place of changing it", () => {
     const l = new Learner();
     background(l);
@@ -351,6 +360,14 @@ describe("reading session logs", () => {
     expect(r.push(result("t2", "a.txt\nb.txt"))[0]).toMatchObject({ session: "s1", thread: "helper", report: "ok", output: "" });
     r.push(call("t3", { command: "rm -r x" }));
     expect(r.push(result("t3", "PreToolUse hook error: not allowed", true))[0].report).toBe("blocked");
+    // A connected tool's answer stays private; why it failed does not.
+    const mcp = (id: string) => call(id, {}).replace('"Bash"', '"mcp__shop__find_order"');
+    r.push(mcp("t4"));
+    expect(r.push(result("t4", "Order 7 for sam@example.test"))[0]).toMatchObject({ report: "ok", output: "" });
+    r.push(mcp("t5"));
+    expect(r.push(result("t5", "Deprecated: `find_order` has been replaced by `search_orders`.\nAsk sam@example.test", true))[0].output).toBe(
+      "Deprecated: `find_order` has been replaced by `search_orders`.\nAsk [email]",
+    );
     expect(r.push("not json \"tool_")).toEqual([]);
   });
 

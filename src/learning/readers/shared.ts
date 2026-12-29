@@ -22,6 +22,12 @@ export function keepOutput(output: string, failed: boolean): string {
   return kept.length ? redactLog(kept.join("\n")) : "";
 }
 
+/** Just why a tool said no: its first lines, masked. */
+export function keepReason(text: string): string {
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  return redactLog(lines.slice(0, 3).map((l) => l.slice(0, 300)).join("\n"));
+}
+
 /** Commands are masked and capped; very long ones are mostly inline files. */
 export function keepCommand(command: string): string {
   return redactLog(command.length < 8000 ? command : command.slice(0, 8000));

@@ -1,5 +1,5 @@
 import type { AgentAction } from "../action";
-import { asText, keepCommand, keepOutput } from "./shared";
+import { asText, keepCommand, keepOutput, keepReason } from "./shared";
 
 /**
  * Reads Claude Code's session logs (`~/.claude/projects/<folder>/*.jsonl` and
@@ -52,7 +52,7 @@ export class ClaudeCodeReader {
         const extra = d.toolUseResult && typeof d.toolUseResult === "object" ? d.toolUseResult : {};
         const report = b.is_error ? whyRefused(text) : "ok";
         const code = /^Exit code (\d+)/.exec(text);
-        // Other tools' answers can hold anything, so only their outcome is kept.
+        // Other tools' answers can hold anything, so only the reason of a failure is kept.
         const isPrivate = call.tool.startsWith("mcp__");
         out.push({
           ...call,
@@ -61,7 +61,7 @@ export class ClaudeCodeReader {
           exitCode: code ? Number(code[1]) : report === "ok" ? 0 : null,
           benign: Boolean(extra.returnCodeInterpretation),
           hiddenFailure: extra.hiddenRunFailure === "other",
-          output: isPrivate ? "" : keepOutput(text.replace(/^Exit code \d+\n?/, ""), report === "failed"),
+          output: isPrivate ? (report === "failed" ? keepReason(text) : "") : keepOutput(text.replace(/^Exit code \d+\n?/, ""), report === "failed"),
         });
       }
     }

@@ -53,7 +53,7 @@ const SHOUTED = /^(?:ERROR|FATAL)[: ]\s*(.{6,})$/;
 /** A test or check that did its job. */
 const ASSERTION = /^(?:AssertionError|expect\w*\b|FAIL\b|✖|×)/;
 const SAYS_SO =
-  /^(?:unknown (?:json field|flag|option|command|argument|subcommand|shorthand flag)|unrecognized (?:argument|option)|invalid (?:argument|option|value|flag|choice)|no such (?:file|command|option|tool|container|service)|command not found|could not |cannot |can't |unable to |failed to |permission denied|access denied|file does not exist|string to replace not found|file has not been read|not a git repository|you must |missing (?:required|script)|expected an? \w+ but got|required (?:flag|option|argument)|connection (?:refused|timed out)|[\w.]{3,40}: timeout \d+|enoent\b|eacces\b|eaddrinuse\b|(?:output|input) does not match|the following (?:arguments|required))/i;
+  /^(?:unknown (?:json field|flag|option|command|argument|subcommand|shorthand flag)|unrecognized (?:argument|option)|invalid (?:argument|option|value|flag|choice)|no such (?:file|command|option|tool|container|service)|command not found|could not |cannot |can't |unable to |failed to |permission denied|access denied|file does not exist|string to replace not found|file has not been read|not a git repository|you must |missing (?:required|script)|expected an? \w+ but got|required (?:flag|option|argument)|connection (?:refused|timed out)|[\w.]{3,40}: (?:timeout \d+|net::err_)|enoent\b|eacces\b|eaddrinuse\b|(?:output|input) does not match|the following (?:arguments|required))/i;
 /** An API or CLI that answers in JSON: `{"error":{"message":"..."}}`. */
 const JSON_ERROR = /^\{.{0,120}"(?:error|errors|_tag|code|status)".*?"message"\s*:\s*"((?:[^"\\]|\\.){6,300})"/;
 const COMPLAINT =
@@ -199,7 +199,7 @@ export function errorLines(output: string, command: string, programs: Set<string
 }
 
 const ADVICE =
-  /^(?:to (?:add|fix|allow|resolve|use|install|run)\b.{5,}|(?:please )?(?:use|try|run|install|add|set|pass|specify) (?![-(=]).{8,}|did you mean\b.{4,}|(?:hint|next step): .{8,}|.*\bis not available\b.{0,30}[\u2014-].{8,}|.*\b(?:try|run|use) [`'"].{4,})/i;
+  /^(?:to (?:add|fix|allow|resolve|use|install|run)\b.{5,}|(?:please )?(?:use|try|run|install|add|set|pass|specify) (?![-(=]).{8,}|did you mean\b.{4,}|(?:hint|next step): .{8,}|.*\bis not available\b.{0,30}[\u2014-].{8,}|.*\b(?:try|run|use|replaced by) [`'"].{4,})/i;
 
 /** The tool's own suggestion on the complaint's line or just below it. */
 function findAdvice(lines: string[], from: number, command: string): string | null {
