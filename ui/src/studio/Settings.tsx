@@ -596,7 +596,7 @@ function MaintenanceCard({ cur, st, refresh }: { cur: PublicSettings | null; st:
       <div className="ui-card-head">
         <div>
           <h2 id="maint-h">Maintenance</h2>
-          <p>Keeps memory tidy in the background: weakens and archives what nobody uses, merges duplicates, and, with search by meaning on, forms rules from lessons that repeat. Agents get those rules right away; only rules drafted on the Knowledge page wait for your approval.</p>
+          <p>Keeps memory tidy in the background: weakens and archives what nobody uses (never your preferences), merges duplicates, and, with search by meaning on, forms rules from lessons that repeat. Agents get those rules right away; only rules drafted on the Knowledge page wait for your approval.</p>
         </div>
         <div className="ui-card-actions">
           <Button icon="play" busy={run.busy} onClick={() => void run.run(() => command<{ duplicatesMerged?: number; rulesFormed?: number }>('service-maintenance-run', {}), { success: (r) => `Finished: ${r.duplicatesMerged ?? 0} duplicates merged, ${r.rulesFormed ?? 0} rules formed.` }).then(refresh)}>Run now</Button>

@@ -70,7 +70,8 @@ describe("corrections", () => {
     const pref = idIn(await call(a, "report", { kind: "preference", content: "Write commit messages in German." }));
     await call(a, "report", { kind: "preference", content: "Write commit messages in English.", supersedes: pref });
     const ctx = await call(a, "get_context", {});
-    const rules = ctx.slice(ctx.indexOf("## Rules"), ctx.indexOf("## Most important"));
+    expect(ctx).toContain("## What the user asked for");
+    const rules = ctx.slice(ctx.indexOf("## What the user asked for"));
     expect(rules).toContain("English");
     expect(rules).not.toContain("German");
 
@@ -132,6 +133,61 @@ describe("time", () => {
     }
     expect(status(used)).toBe("active");
     expect(status(idle)).toBe("archived");
+  });
+});
+
+describe("say it once", () => {
+  const age = (id: string, days: number) => root.connection().prepare(`UPDATE memories SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', created_at, '-${days} days'), last_used_at = NULL WHERE id = ?`).run(id);
+
+  it("still gives an agent what the user said years ago and nobody ever recalled", async () => {
+    const id = idIn(await call(a, "report", { kind: "preference", scope: "global", content: "Never deploy on a Friday." }));
+    age(id, 1000);
+    await root.decay();
+    expect(status(id)).toBe("active");
+    expect(await call(b, "get_context", { task: "Rename a CSS class" })).toContain("Never deploy on a Friday.");
+  });
+
+  it("gives every session all of it, in full, however new or weak", async () => {
+    const said = Array.from({ length: 30 }, (_, i) => `Preference ${"abcdefghijklmnopqrstuvwxyzABCD"[i]}${i}: name the file part${i} after topic${i}.`);
+    for (const content of said) await root.forProject(null).store({ content, type: "user_preference", scope: "global", confidence: 0.2 });
+    const long = `When you write a report: ${"say what was tested and how. ".repeat(30)}End with the open points.`;
+    await root.forProject(null).store({ content: long, type: "user_preference", scope: "global", confidence: 0.1 });
+    const ctx = await call(b, "get_context", { task: "Rename a CSS class" });
+    for (const content of said) expect(ctx).toContain(content);
+    expect(ctx).toContain("End with the open points.");
+  });
+
+  it("says so when there is more than fits, and where to read the rest", async () => {
+    for (let n = 0; n < 5; n++) await root.forProject(null).store({ content: `House style ${n}: ${`word${n} `.repeat(500)}`, type: "user_preference", scope: "global" });
+    expect(await call(a, "get_context", {})).toMatch(/- [1-9] more did not fit here/);
+  });
+
+  it("drops a preference the user replaced", async () => {
+    const old = idIn(await call(a, "report", { kind: "preference", content: "Use tabs in every file." }));
+    await call(a, "report", { kind: "preference", content: "Use two spaces in every file.", supersedes: old });
+    const ctx = await call(a, "get_context", {});
+    expect(ctx).toContain("two spaces");
+    expect(ctx).not.toContain("Use tabs");
+  });
+
+  it("never lets a replaced wish come back because its replacement wore off", async () => {
+    const old = idIn(await call(a, "report", { kind: "preference", content: "Write the changelog in German." }));
+    const second = idIn(await call(a, "report", { kind: "correction", content: "The changelog is written in French.", supersedes: old }));
+    const last = idIn(await call(a, "report", { kind: "correction", content: "Changelog language: Dutch, for all entries.", supersedes: second }));
+    const other = idIn(await call(a, "report", { kind: "correction", content: "The API listens on port 3000." }));
+    for (const id of [old, second, last, other]) age(id, 1000);
+    await root.decay();
+    expect(status(other)).toBe("archived");
+    expect(status(last)).toBe("active");
+    const ctx = await call(a, "get_context", {});
+    expect(ctx).toContain("Dutch");
+    expect(ctx).not.toMatch(/German|French/);
+  });
+
+  it("keeps one project's wishes out of another's", async () => {
+    await call(a, "report", { kind: "preference", content: "Name branches after the ticket." });
+    expect(await call(a, "get_context", {})).toContain("Name branches after the ticket.");
+    expect(await call(b, "get_context", {})).not.toContain("Name branches after the ticket.");
   });
 });
 

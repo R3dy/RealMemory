@@ -10,12 +10,15 @@ import type { EdgeType, Memory, MemoryType } from './data';
 
 let decayDays = 30;
 let archiveBelow = 0.05;
+/** Ids the store never archives for age. Until it says which, every preference. */
+let ageless: ReadonlySet<string> | null = null;
 const DAY = 86_400_000;
 
 /** Take over the store's own settings, sent with the memories. Anything unusable is ignored. */
-export function setDecay(d?: { days?: unknown; archiveBelow?: unknown }): void {
+export function setDecay(d?: { days?: unknown; archiveBelow?: unknown; ageless?: unknown }): void {
   if (typeof d?.days === 'number' && d.days > 0) decayDays = d.days;
   if (typeof d?.archiveBelow === 'number' && d.archiveBelow > 0 && d.archiveBelow < 1) archiveBelow = d.archiveBelow;
+  ageless = Array.isArray(d?.ageless) ? new Set(d.ageless) : null;
 }
 
 /** The weight below which the store archives a memory. */
@@ -55,9 +58,14 @@ export const STRENGTH_LABEL: Record<Strength, string> = {
   archived: 'Archived',
 };
 
-/** Days until the weight crosses the archive line if nobody uses it again. */
-export function daysUntilArchive(m: Pick<Memory, 'weight' | 'status'>): number | null {
-  if (m.status === 'archived') return null;
+/** True for what a person asked for, and for what replaced it: it holds until someone changes it. */
+export function neverFades(m: Pick<Memory, 'id' | 'type'>): boolean {
+  return ageless ? ageless.has(m.id) : m.type === 'user_preference';
+}
+
+/** Days until the weight crosses the archive line if nobody uses it again. `null` when that won't happen or already has. */
+export function daysUntilArchive(m: Pick<Memory, 'id' | 'weight' | 'status' | 'type'>): number | null {
+  if (m.status === 'archived' || neverFades(m)) return null;
   if (m.weight <= archiveBelow) return 0;
   return Math.log(m.weight / archiveBelow) * decayDays;
 }

@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **Say it once.** What you asked for no longer fades. Preferences have no age, are never archived for age, and `get_context` gives every session all of them in full. Before, a session got the eight strongest, and because new ones start weak, something you told one agent might never reach the next. What replaces a preference lasts as long, so an old wish can't come back.
 - **What the app says is now what it does.** Every label, option and number was checked against the code and a real brain with many projects, and the false ones are gone:
   - The map had "This project only", though the page belongs to no project. It now lists your projects by name. Memories are grouped by project, where the map called nearly all of them "unsorted", and by kind once you pick one.
   - Memory health showed the demo's numbers on real brains. It now counts your own memories: how many were ever recalled, how many are weak, what gets archived next, and what needs you.

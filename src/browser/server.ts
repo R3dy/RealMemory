@@ -513,12 +513,13 @@ async function handleGraph(
   // them: without them a phone loads a brain of 500 memories in 0.3 MB, not 4 MB.
   // `projectId` says who can recall a memory: null means agents in every project.
   // `total` counts every match, so a reader can tell when `limit` cut the list.
-  // `decay` is the store's own rule, for forecasts that match what it will do.
+  // `decay` is the store's own rule, for forecasts that match what it will do;
+  // `ageless` lists the memories it never archives for age.
   const projectIds = new Map(
     (store.connection().prepare("SELECT id, project_id FROM memories").all() as Array<{ id: string; project_id: string | null }>).map((r) => [r.id, r.project_id]),
   );
   const slim = nodes.map((n) => ({ ...n, embedding: undefined, projectId: projectIds.get(n.id) ?? null }));
-  const decay = { days: store.settings.decayHalfLifeDays ?? 30, archiveBelow: store.settings.archiveThreshold ?? 0.05 };
+  const decay = { days: store.settings.decayHalfLifeDays ?? 30, archiveBelow: store.settings.archiveThreshold ?? 0.05, ageless: [...store.askedFor()] };
   sendJson(res, 200, { nodes: slim, edges, total, decay });
 }
 

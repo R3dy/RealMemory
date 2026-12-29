@@ -13,13 +13,13 @@ import {
   runRecallTrace,
   startBrowserServer,
   startMcpServer
-} from "./chunk-SUTTJ5NY.js";
+} from "./chunk-5HQKMM4D.js";
 import {
   buildReflexCache,
   decideAction,
   matchCall,
   printDoctorTable
-} from "./chunk-I35Y7CSZ.js";
+} from "./chunk-UAQL3MWT.js";
 import {
   resetAffect
 } from "./chunk-UJBYGW3C.js";
@@ -29,7 +29,7 @@ import {
   generateUlid,
   loadConfig,
   parseSummarizationResponse
-} from "./chunk-DEBPPPFI.js";
+} from "./chunk-TPCMJFWZ.js";
 import "./chunk-B5S5KXU7.js";
 import "./chunk-KBPDWWWR.js";
 import {
@@ -953,6 +953,8 @@ var REPORT_KINDS = {
 };
 var STANDING = /* @__PURE__ */ new Set(["correction", "safety", "cost"]);
 var MAX_CORRECTIONS = 15;
+var PREFERENCES_ROOM = 12e3;
+var MAX_PATTERNS = 5;
 var getContextSchema = z.object({
   task: z.string().optional().describe("One line: what you are about to work on. Used to pull the relevant memories."),
   limit: z.number().int().min(1).max(20).optional().default(8)
@@ -1002,8 +1004,8 @@ var relateSchema = z.object({
 });
 var reinforceSchema = z.object({ id: z.string(), reason: z.string().optional() });
 var archiveSchema = z.object({ id: z.string(), reason: z.string().describe("Why it should stop surfacing.") });
-function short(m, extra = "") {
-  const text = m.content.length > 500 ? `${m.content.slice(0, 497)}...` : m.content;
+function short(m, extra = "", max = 500) {
+  const text = m.content.length > max ? `${m.content.slice(0, max - 3)}...` : m.content;
   return `- [${m.id}] (${m.type}${m.scope === "global" ? ", global" : ""}${extra}) ${text.replace(/\s+/g, " ")}`;
 }
 function supersededBy(db, ids) {
@@ -1062,27 +1064,43 @@ function createAgentTools(root, opts = {}) {
         if (project.purpose) out.push(project.purpose);
         out.push("", "## You", ...profileBlock(profile));
         const listed = /* @__PURE__ */ new Set();
-        const list = (m, extra = "") => {
+        const list = (m, extra = "", max) => {
           listed.add(m.id);
-          out.push(short(m, extra));
+          out.push(short(m, extra, max));
         };
         const withoutOutdated = (ms) => {
           const old = supersededBy(db(), ms.map((m) => m.id));
           return ms.filter((m) => !old.has(m.id));
         };
+        const asked = store.askedFor();
         const lessons = await store.search({ types: ["lesson_learned"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: 200 });
-        const corrections = withoutOutdated(lessons.memories.filter((m) => STANDING.has(m.category ?? ""))).slice(0, MAX_CORRECTIONS);
+        const corrections = withoutOutdated(lessons.memories.filter((m) => STANDING.has(m.category ?? "") && !asked.has(m.id))).slice(0, MAX_CORRECTIONS);
         if (corrections.length) {
           out.push("", "## Corrections in force", "Earlier work here was rejected or had to be fixed because of these. They apply to new work too, also where the code at hand does not show them yet. The user's own instructions win if they conflict.");
           for (const m of corrections) list(m);
         }
         const rules = listKnowledge(db(), { status: "active" }).filter((k) => k.projectId === project.id || k.scope === "global");
-        const prefs = await store.search({ types: ["user_preference", "task_pattern"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: 8 });
-        const current = withoutOutdated(prefs.memories);
-        if (rules.length || current.length) {
-          out.push("", "## Rules and preferences in force");
+        const reachable = db().prepare("SELECT id FROM memories WHERE status = 'active' AND (project_id IS NULL OR project_id = ?)").all(project.id);
+        const wishes = await Promise.all(reachable.filter((r) => asked.has(r.id)).map(async (r) => (await store.get(r.id, false)).memory));
+        const prefs = withoutOutdated(wishes).sort((a, b) => b.weight - a.weight);
+        if (prefs.length) {
+          out.push("", "## What the user asked for", "In force until the user changes it. Before you ask the user something, see whether this or the project's purpose already answers it.");
+          let room = PREFERENCES_ROOM;
+          let left = 0;
+          for (const m of prefs) {
+            if (m.content.length > room) left++;
+            else {
+              room -= m.content.length;
+              list(m, "", PREFERENCES_ROOM);
+            }
+          }
+          if (left) out.push(`- ${left} more did not fit here. Read them with search, types ["user_preference"].`);
+        }
+        const patterns = withoutOutdated((await store.search({ types: ["task_pattern"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: MAX_PATTERNS })).memories);
+        if (rules.length || patterns.length) {
+          out.push("", "## Rules and ways of working");
           for (const k of rules.slice(0, 6)) out.push(`- [${k.code}] ${ruleText(k).replace(/\s+/g, " ")}`);
-          for (const m of current) list(m);
+          for (const m of patterns) list(m);
         }
         store.markUsed([...listed]);
         const recent = await store.search({ types: ["session_summary", "codebase_fact"], scope: "project", sortBy: "created", sortOrder: "desc", limit: 12 });

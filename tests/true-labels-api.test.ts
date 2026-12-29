@@ -75,7 +75,7 @@ describe("/api/graph", () => {
     const g = await read("/api/graph?limit=2&scope=all");
     expect(g.nodes).toHaveLength(2);
     expect(g.total).toBe(3);
-    expect(g.decay).toEqual({ days: 30, archiveBelow: 0.05 });
+    expect(g.decay).toEqual({ days: 30, archiveBelow: 0.05, ageless: [shared.id] });
     const all = (await read("/api/graph?limit=50&scope=all")).nodes as Array<{ id: string; projectId: string | null }>;
     expect(all.find((n) => n.id === a.id)?.projectId).toBe(shop);
     expect(all.find((n) => n.id === shared.id)?.projectId).toBeNull();

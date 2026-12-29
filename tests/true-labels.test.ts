@@ -135,9 +135,15 @@ describe("forecasts", () => {
   });
 
   it("name the day a memory reaches the archive line", () => {
-    const left = daysUntilArchive({ weight: 0.6, status: "active" })!;
+    const left = daysUntilArchive({ id: "m1", weight: 0.6, status: "active", type: "lesson_learned" })!;
     expect(projectedWeight(0.6, left)).toBeCloseTo(archiveLine(), 10);
-    expect(daysUntilArchive({ weight: 0.6, status: "archived" })).toBeNull();
+    expect(daysUntilArchive({ id: "m1", weight: 0.6, status: "archived", type: "lesson_learned" })).toBeNull();
+    // what the user asked for has no such day
+    expect(daysUntilArchive({ id: "m1", weight: 0.1, status: "active", type: "user_preference" })).toBeNull();
+    // the store names them, and a correction that replaced a preference is one
+    setDecay({ ageless: ["m2"] });
+    expect(daysUntilArchive({ id: "m2", weight: 0.1, status: "active", type: "lesson_learned" })).toBeNull();
+    expect(daysUntilArchive({ id: "m1", weight: 0.1, status: "active", type: "lesson_learned" })).not.toBeNull();
   });
 
   it("call a new, unused memory medium or weak, never fading", () => {

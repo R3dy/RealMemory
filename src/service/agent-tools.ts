@@ -73,6 +73,10 @@ export const REPORT_KINDS: Record<string, { type: MemoryType; category: string; 
 const STANDING = new Set(["correction", "safety", "cost"]);
 /** Most corrections get_context lists, strongest first. The rest are found by relevance. */
 const MAX_CORRECTIONS = 15;
+/** Room for the user's preferences, in characters (about 3,000 tokens). A hundred ordinary ones fit. */
+const PREFERENCES_ROOM = 12_000;
+/** Most learned ways of working get_context lists, strongest first. */
+const MAX_PATTERNS = 5;
 
 const getContextSchema = z.object({
   task: z.string().optional().describe("One line: what you are about to work on. Used to pull the relevant memories."),
@@ -124,8 +128,8 @@ const relateSchema = z.object({
 const reinforceSchema = z.object({ id: z.string(), reason: z.string().optional() });
 const archiveSchema = z.object({ id: z.string(), reason: z.string().describe("Why it should stop surfacing.") });
 
-function short(m: Pick<Memory, "id" | "type" | "content" | "weight" | "scope">, extra = ""): string {
-  const text = m.content.length > 500 ? `${m.content.slice(0, 497)}...` : m.content;
+function short(m: Pick<Memory, "id" | "type" | "content" | "weight" | "scope">, extra = "", max = 500): string {
+  const text = m.content.length > max ? `${m.content.slice(0, max - 3)}...` : m.content;
   return `- [${m.id}] (${m.type}${m.scope === "global" ? ", global" : ""}${extra}) ${text.replace(/\s+/g, " ")}`;
 }
 
@@ -207,32 +211,52 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
         out.push("", "## You", ...profileBlock(profile));
 
         const listed = new Set<string>();
-        const list = (m: Memory, extra = "") => {
+        const list = (m: Memory, extra = "", max?: number) => {
           listed.add(m.id);
-          out.push(short(m, extra));
+          out.push(short(m, extra, max));
         };
         const withoutOutdated = (ms: Memory[]) => {
           const old = supersededBy(db(), ms.map((m) => m.id));
           return ms.filter((m) => !old.has(m.id));
         };
 
+        const asked = store.askedFor();
+
         // What earlier agents got wrong comes first and does not depend on
         // looking similar to the task: "never return a bare array" matters to
         // a task that never mentions arrays.
         const lessons = await store.search({ types: ["lesson_learned"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: 200 });
-        const corrections = withoutOutdated(lessons.memories.filter((m) => STANDING.has(m.category ?? ""))).slice(0, MAX_CORRECTIONS);
+        const corrections = withoutOutdated(lessons.memories.filter((m) => STANDING.has(m.category ?? "") && !asked.has(m.id))).slice(0, MAX_CORRECTIONS);
         if (corrections.length) {
           out.push("", "## Corrections in force", "Earlier work here was rejected or had to be fixed because of these. They apply to new work too, also where the code at hand does not show them yet. The user's own instructions win if they conflict.");
           for (const m of corrections) list(m);
         }
 
         const rules = listKnowledge(db(), { status: "active" }).filter((k) => k.projectId === project.id || k.scope === "global");
-        const prefs = await store.search({ types: ["user_preference", "task_pattern"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: 8 });
-        const current = withoutOutdated(prefs.memories);
-        if (rules.length || current.length) {
-          out.push("", "## Rules and preferences in force");
+        // Everything the user asked for, whole, however new or rarely matched it
+        // is: a preference an agent never sees is one the user has to repeat.
+        const reachable = db().prepare("SELECT id FROM memories WHERE status = 'active' AND (project_id IS NULL OR project_id = ?)").all(project.id) as Array<{ id: string }>;
+        const wishes = await Promise.all(reachable.filter((r) => asked.has(r.id)).map(async (r) => (await store.get(r.id, false)).memory));
+        const prefs = withoutOutdated(wishes).sort((a, b) => b.weight - a.weight);
+        if (prefs.length) {
+          out.push("", "## What the user asked for", "In force until the user changes it. Before you ask the user something, see whether this or the project's purpose already answers it.");
+          let room = PREFERENCES_ROOM;
+          let left = 0;
+          for (const m of prefs) {
+            if (m.content.length > room) left++;
+            else {
+              room -= m.content.length;
+              list(m, "", PREFERENCES_ROOM);
+            }
+          }
+          if (left) out.push(`- ${left} more did not fit here. Read them with search, types ["user_preference"].`);
+        }
+
+        const patterns = withoutOutdated((await store.search({ types: ["task_pattern"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: MAX_PATTERNS })).memories);
+        if (rules.length || patterns.length) {
+          out.push("", "## Rules and ways of working");
           for (const k of rules.slice(0, 6)) out.push(`- [${k.code}] ${ruleText(k).replace(/\s+/g, " ")}`);
-          for (const m of current) list(m);
+          for (const m of patterns) list(m);
         }
         // Shown in every session of an active project, so they are in use.
         store.markUsed([...listed]);
