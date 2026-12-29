@@ -99,6 +99,7 @@ export default function Home() {
 
   const select = useCallback(
     (id: string | null) => {
+      if (!id && !params.get('m')) return;
       const next = new URLSearchParams(params);
       if (id) next.set('m', id);
       else next.delete('m');
@@ -161,7 +162,8 @@ export default function Home() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !(e.target as HTMLElement)?.closest('input')) select(null);
+      // Escape in an open sheet or menu closes that, and leaves the map as it is
+      if (e.key === 'Escape' && !(e.target as HTMLElement)?.closest('input, dialog, [role="menu"]')) select(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
