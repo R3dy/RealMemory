@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import Icon from './Icon';
+import { countProjects } from '@/lib/projects';
+import { useMemories } from '@/lib/use-memories';
 import { command, useStudio } from './api';
 import { Badge, Button, ButtonLink, Card, Details, Dot, EmptyState, Field, InlineStatus, KeyValues, NeedsService, Notice, PageHeader, Skeleton } from './kit';
 import { useAction } from './use-action';
@@ -20,6 +22,7 @@ function ProjectList() {
   const r = useStudio<{ projects: ProjectInfo[] }>('/api/service/projects');
   const projects = r.data?.projects ?? [];
   const { host } = useService();
+  const total = useProjectTotals();
   return (
     <div className="ui-page">
       <PageHeader
@@ -50,16 +53,53 @@ function ProjectList() {
               </div>
               <p>{p.purpose || 'No summary yet. Open the project to add one.'}</p>
               <div className="ui-project-meta">
-                <span><Icon name="memory" /> {(p.memories ?? 0).toLocaleString()} memories</span>
+                <span><Icon name="memory" /> {total(p).toLocaleString()} memories</span>
                 <span>Active {ago(p.lastActivity ?? p.updatedAt)}</span>
               </div>
             </Link>
           ))}
         </div>
       )}
+      {r.data && <NamedOnly registered={projects} />}
     </div>
   );
 }
+
+/** Projects that memories mention but nobody set up here. The map and the Memories list show them, so this page has to explain them. */
+function NamedOnly({ registered }: { registered: ProjectInfo[] }) {
+  const { memories } = useMemories();
+  const known = new Set(registered.map((p) => p.name));
+  const others = countProjects(memories).filter((c) => c.name && c.count > 0 && !known.has(c.name));
+  if (!others.length) return null;
+  const shared = !memories.some((m) => m.project && m.projectId && !known.has(m.project));
+  return (
+    <Card
+      title={`Named on memories only (${others.length})`}
+      description={`These memories came from projects that are not set up here. No agent can work in one until you add it.${shared ? ' Until then, agents in every project can get these memories.' : ''}`}
+    >
+      <div className="ui-chips">
+        {others.map((c) => (
+          <Link key={c.name} className="ui-chip" to={memoriesLink(c.name)}>
+            {c.name} <span className="ui-list-meta">{c.count.toLocaleString()}</span>
+          </Link>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+/**
+ * How many active memories came from a project. Some of them are shared with
+ * every project and carry no project id, so the count goes by where a memory
+ * was recorded: the same number the Memories list and the map show.
+ */
+function useProjectTotals(): (p: ProjectInfo) => number {
+  const { memories } = useMemories();
+  const byName = new Map(countProjects(memories).map((c) => [c.name, c.count]));
+  return (p) => byName.get(p.name) ?? 0;
+}
+
+const memoriesLink = (name: string) => `/memories?project=${encodeURIComponent(name)}`;
 
 interface Detail {
   project: ProjectInfo;
@@ -80,6 +120,7 @@ function ProjectDetail({ id }: { id: string }) {
   const r = useStudio<Detail>(`/api/service/projects/${id}`, { pollMs: 5000 });
   const { host } = useService();
   const d = r.data;
+  const total = useProjectTotals();
   const [editing, setEditing] = useState<ProfileInfo | null>(null);
   const [purpose, setPurpose] = useState<string | null>(null);
   const savePurpose = useAction();
@@ -105,13 +146,14 @@ function ProjectDetail({ id }: { id: string }) {
   }
   const p = d.project;
   const purposeDirty = purpose !== null && purpose !== p.purpose;
+  const recorded = total(p);
 
   return (
     <div className="ui-page">
       <PageHeader
         back={{ to: '/projects', label: 'Projects' }}
         title={p.name}
-        lede={<>{KIND_LABEL[p.kind]} · {d.memories.toLocaleString()} memories{p.rootHint ? <> · on {host}</> : ''}</>}
+        lede={<>{KIND_LABEL[p.kind]} · <Link to={memoriesLink(p.name)}>{recorded.toLocaleString()} memories</Link>{recorded > d.memories ? `, ${(recorded - d.memories).toLocaleString()} of them shared with every project` : ''}{p.rootHint ? <> · on {host}</> : ''}</>}
         actions={
           <>
             {p.rootHint && <ButtonLink to={`/projects/new?path=${encodeURIComponent(p.rootHint)}`} icon="rotate">Run setup again</ButtonLink>}
@@ -145,7 +187,7 @@ function ProjectDetail({ id }: { id: string }) {
             </Details>
           </Card>
 
-          <Card title="Recent memories" description="Newest first, including what agents reported." actions={<ButtonLink to="/memories" size="sm" variant="ghost">All memories</ButtonLink>}>
+          <Card title="Recent memories" description="Newest first, including what agents reported." actions={<ButtonLink to={memoriesLink(p.name)} size="sm" variant="ghost">All memories</ButtonLink>}>
             {d.recent.length === 0 ? (
               <p className="ui-hint">Nothing stored yet. Connected agents add memories as they work.</p>
             ) : (

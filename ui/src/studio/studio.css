@@ -80,7 +80,6 @@
 .rm-studio .brain-stats small:where(:not(.rm-records, .rm-records *)){font-size:12px;color:#9BA5A7;font-weight:400;letter-spacing:0}
 .rm-studio .brain-stats>div>svg:where(:not(.rm-records, .rm-records *)){position:absolute;right:17px;bottom:17px;width:68px;height:22px;stroke:#CDD7DC;fill:none;stroke-width:1.5;opacity:.7}
 .rm-studio .brain-stats>div>i:where(:not(.rm-records, .rm-records *)){position:absolute;right:16px;bottom:19px;color:#9BA5A7}
-.rm-studio .brain-stats>div:first-child small:where(:not(.rm-records, .rm-records *)){display:none}
 .rm-studio .brain-stats .stat-link:where(:not(.rm-records, .rm-records *)){border:0;background:linear-gradient(110deg,#252A347a,#131A2033);color:#DCE8F8;text-align:left}
 .rm-studio .stat-link strong:where(:not(.rm-records, .rm-records *)){font-size:26px}
 .rm-studio .stat-link small:where(:not(.rm-records, .rm-records *)){color:#9BA5A7}

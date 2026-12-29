@@ -5,6 +5,7 @@
  */
 import type { Memory, MemoryType } from './data';
 import { TYPE_COLOR, TYPE_LABEL, TYPE_ORDER, headlineOf, strengthOf, type Strength } from './memory-model';
+import { sortProjects, type ProjectCount } from './projects';
 
 export type SortCol = 'kind' | 'project' | 'strength' | 'used' | 'added';
 export interface Sort {
@@ -32,7 +33,7 @@ export const SORT_PRESETS: { label: string; short: string; sort: Sort }[] = [
   { label: 'Newest', short: 'Newest', sort: { col: 'added', dir: 'desc' } },
   { label: 'Oldest', short: 'Oldest', sort: { col: 'added', dir: 'asc' } },
   { label: 'Strongest', short: 'Strongest', sort: { col: 'strength', dir: 'desc' } },
-  { label: 'Fading soonest', short: 'Fading', sort: { col: 'strength', dir: 'asc' } },
+  { label: 'Weakest', short: 'Weakest', sort: { col: 'strength', dir: 'asc' } },
   { label: 'Most recalled', short: 'Recalled', sort: { col: 'used', dir: 'desc' } },
   { label: 'Project A to Z', short: 'Project', sort: { col: 'project', dir: 'asc' } },
 ];
@@ -54,26 +55,9 @@ export interface LibraryRow {
   haystack: string;
 }
 
-const PROJECT_ID = /^prj_[0-9a-f]+$/;
-
-/**
- * The project a memory came from, as a name people know. Agents that connect
- * through the service store a project id, older ones a plain name. A raw id is
- * never shown: without a name for it, the memory's domain is used instead.
- */
-export function projectOf(m: Pick<Memory, 'source' | 'domain'>, names: ReadonlyMap<string, string>): string {
-  const p = m.source?.project;
-  if (p) {
-    const name = names.get(p);
-    if (name) return name;
-    if (!PROJECT_ID.test(p)) return p;
-  }
-  return m.domain ?? '';
-}
-
-export function buildRows(memories: Memory[], names: ReadonlyMap<string, string>): LibraryRow[] {
+export function buildRows(memories: Memory[]): LibraryRow[] {
   return memories.map((m) => {
-    const project = projectOf(m, names);
+    const project = m.project ?? '';
     return {
       m,
       headline: headlineOf(m),
@@ -98,12 +82,12 @@ export interface LibraryResult {
    */
   strengths: Record<'all' | Strength, number>;
   kinds: Map<MemoryType, number>;
-  projects: { name: string; count: number }[];
+  projects: ProjectCount[];
 }
 
 export function queryLibrary(rows: LibraryRow[], view: Omit<LibraryView, 'page'>): LibraryResult {
   const terms = searchTerms(view.q);
-  const strengths: LibraryResult['strengths'] = { all: 0, strong: 0, stable: 0, fading: 0, archived: 0 };
+  const strengths: LibraryResult['strengths'] = { all: 0, strong: 0, medium: 0, weak: 0, archived: 0 };
   const kinds: LibraryResult['kinds'] = new Map();
   const projects = new Map<string, number>();
   const list: LibraryRow[] = [];
@@ -126,7 +110,7 @@ export function queryLibrary(rows: LibraryRow[], view: Omit<LibraryView, 'page'>
     strengths,
     kinds,
     // most memories first, "no project" last
-    projects: [...projects].map(([name, count]) => ({ name, count })).sort((a, b) => Number(!a.name) - Number(!b.name) || b.count - a.count || a.name.localeCompare(b.name)),
+    projects: sortProjects([...projects].map(([name, count]) => ({ name, count }))),
   };
 }
 

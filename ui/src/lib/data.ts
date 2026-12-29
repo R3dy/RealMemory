@@ -39,6 +39,10 @@ export interface Memory {
   metadata: Record<string, any>; // lesson_learned: {assumed, reality, lesson, reinforced: []}
   //                                 codebase_fact: {location, evidence} · session_summary: {outcomes: []}
   status: 'active' | 'archived';
+  /** Project that alone can recall it; null when every project can. Missing in imports and older servers. */
+  projectId?: string | null;
+  /** Project name for people, `''` for none. Set when a dataset loads (see `projectOf`). */
+  project?: string;
 }
 
 export interface GraphEdge {
@@ -47,20 +51,6 @@ export interface GraphEdge {
   target: string;
   type: EdgeType;
   createdAt: string;
-}
-
-export interface Stats {
-  totalMemories: number;
-  byType: Record<MemoryType, number>;
-  byScope: { project: number; global: number };
-  totalRelationships: number;
-}
-
-export interface DomainInfo {
-  name: string;
-  count: number;
-  types: MemoryType[];
-  categories: string[];
 }
 
 export interface MetricPoint {
@@ -661,56 +651,12 @@ const DEMO_METRICS: Metric[] = buildMetrics();
 
 // Live datasets are mutated IN PLACE (see swapDataset) so every existing
 // importer of MEMORIES / EDGES keeps working without signature changes.
-export const MEMORIES: Memory[] = [...DEMO_MEMORIES];
+export const MEMORIES: Memory[] = labelled(DEMO_MEMORIES);
 export const EDGES: GraphEdge[] = [...DEMO_EDGES];
+/** Agent-measured numbers. Demo series only ever sit here while the demo is on screen. */
 const METRICS: Metric[] = [...DEMO_METRICS];
 
 let BY_ID = new Map(MEMORIES.map((m) => [m.id, m]));
-
-// Server-provided aggregates (live mode only). When present they win over the
-// locally computed values; cleared on any dataset swap.
-let statsOverride: Stats | null = null;
-let domainsOverride: DomainInfo[] | null = null;
-
-export function getStats(): Stats {
-  if (statsOverride) return statsOverride;
-  const byType = Object.fromEntries(
-    MEMORIES.reduce<Map<MemoryType, number>>((acc, m) => {
-      acc.set(m.type, (acc.get(m.type) ?? 0) + 1);
-      return acc;
-    }, new Map()),
-  ) as Record<MemoryType, number>;
-  return {
-    totalMemories: MEMORIES.length,
-    byType,
-    byScope: {
-      project: MEMORIES.filter((m) => m.scope === 'project').length,
-      global: MEMORIES.filter((m) => m.scope === 'global').length,
-    },
-    totalRelationships: EDGES.length,
-  };
-}
-
-export function getDomains(): DomainInfo[] {
-  if (domainsOverride) return domainsOverride;
-  const map = new Map<string, { count: number; types: Set<MemoryType>; categories: Set<string> }>();
-  for (const m of MEMORIES) {
-    if (!m.domain) continue;
-    if (!map.has(m.domain)) map.set(m.domain, { count: 0, types: new Set(), categories: new Set() });
-    const d = map.get(m.domain)!;
-    d.count++;
-    d.types.add(m.type);
-    if (m.category) d.categories.add(m.category);
-  }
-  return [...map.entries()]
-    .map(([name, d]) => ({
-      name,
-      count: d.count,
-      types: [...d.types],
-      categories: [...d.categories],
-    }))
-    .sort((a, b) => b.count - a.count);
-}
 
 export function getGraph(filters: GraphFilters = {}): Graph {
   const {
@@ -803,6 +749,8 @@ export const NOW_ISO = iso(NOW);
 // Data-source layer — live RealMemory API / JSON import / demo simulation
 // ---------------------------------------------------------------------------
 
+import { setDecay } from './memory-model';
+import { ProjectNames, projectOf } from './projects';
 import { uiStore } from './ui-store';
 
 export type DataSourceMode = 'live' | 'import' | 'demo';
@@ -813,6 +761,8 @@ export interface DataSourceInfo {
   nodeCount: number;
   edgeCount: number;
   loadedAt: string;
+  /** Memories in the store. More than `nodeCount` when the load limit cut the list. */
+  total?: number;
 }
 
 // Relative by default — fetches resolve against the page origin. This makes the
@@ -932,10 +882,11 @@ export function normalizeMemory(raw: any): Memory | null {
     confidence: clamp01(num(raw.confidence, 0.8)),
     createdAt: isoOr(raw.createdAt, nowIso),
     updatedAt: isoOr(raw.updatedAt, nowIso),
-    accessCount: Math.max(0, Math.round(num(raw.accessCount, 1))),
+    accessCount: Math.max(0, Math.round(num(raw.accessCount, 0))),
     reinforcementCount: Math.max(0, Math.round(num(raw.reinforcementCount, 0))),
     metadata: raw.metadata && typeof raw.metadata === 'object' && !Array.isArray(raw.metadata) ? raw.metadata : {},
     status: raw.status === 'archived' ? 'archived' : 'active',
+    projectId: raw.projectId === null || typeof raw.projectId === 'string' ? raw.projectId : undefined,
   };
 }
 
@@ -997,74 +948,64 @@ function bumpVersion() {
   uiStore.set({ dataVersion: uiStore.getState().dataVersion + 1 });
 }
 
-/** Replace the module-level dataset IN PLACE and notify the UI. */
-function swapDataset(nodes: Memory[], edges: GraphEdge[], info: DataSourceInfo) {
+let projectNames = new ProjectNames();
+
+/** The name of a registered project, or undefined when it is not (or no longer) registered. */
+export function getProjectName(id: string): string | undefined {
+  return projectNames.get(id);
+}
+
+/** The same memories with their project written out as a name. */
+function labelled(nodes: Memory[], names = new ProjectNames()): Memory[] {
+  return nodes.map((m) => ({ ...m, project: projectOf(m, names) }));
+}
+
+/**
+ * Replace the module-level dataset IN PLACE and notify the UI. Demo metrics
+ * never outlive the demo: without this, a store with no metrics of its own
+ * showed the demo's made-up numbers as if they were the user's.
+ */
+function swapDataset(nodes: Memory[], edges: GraphEdge[], info: DataSourceInfo, names?: ProjectNames) {
+  projectNames = names ?? new ProjectNames();
+  nodes = labelled(nodes, names);
   MEMORIES.length = 0;
   MEMORIES.push(...nodes);
+  METRICS.length = 0;
+  if (info.mode === 'demo') METRICS.push(...DEMO_METRICS);
   EDGES.length = 0;
   EDGES.push(...edges);
   BY_ID = new Map(nodes.map((m) => [m.id, m]));
-  statsOverride = null;
-  domainsOverride = null;
   sourceInfo = info;
   bumpVersion();
 }
 
-// ---- server aggregates (optional, live mode) --------------------------------
-
-function validStats(raw: any): raw is Stats {
-  return (
-    raw &&
-    typeof raw === 'object' &&
-    Number.isFinite(raw.totalMemories) &&
-    Number.isFinite(raw.totalRelationships) &&
-    raw.byType &&
-    typeof raw.byType === 'object' &&
-    raw.byScope &&
-    Number.isFinite(raw.byScope.project) &&
-    Number.isFinite(raw.byScope.global)
-  );
-}
-
-function validDomains(raw: any): raw is DomainInfo[] {
-  return (
-    Array.isArray(raw) &&
-    raw.every((d) => d && typeof d.name === 'string' && Number.isFinite(d.count) && Array.isArray(d.types) && Array.isArray(d.categories))
-  );
-}
+// ---- agent-measured metrics (optional, live mode) ---------------------------
 
 function validMetrics(raw: any): raw is Metric[] {
   return Array.isArray(raw) && raw.length > 0 && raw.every((m) => m && typeof m.metric_name === 'string' && Array.isArray(m.series));
 }
 
-function fetchAggregates(base: string) {
-  // fire-and-forget: swap in server aggregates when they arrive
+/** Numbers the agent itself measured, when it reports any. Never filled in with anything else. */
+function fetchMetrics(base: string) {
   void (async () => {
-    let touched = false;
-    try {
-      const stats = await fetchJSON(`${base}/api/stats`);
-      if (validStats(stats)) {
-        statsOverride = stats;
-        touched = true;
-      }
-    } catch { /* keep computed */ }
-    try {
-      const domains = await fetchJSON(`${base}/api/domains`);
-      if (validDomains(domains)) {
-        domainsOverride = domains;
-        touched = true;
-      }
-    } catch { /* keep computed */ }
     try {
       const metrics = await fetchJSON(`${base}/api/metrics`);
-      if (validMetrics(metrics)) {
-        METRICS.length = 0;
-        METRICS.push(...metrics);
-        touched = true;
-      }
-    } catch { /* keep demo series */ }
-    if (touched) uiStore.set({ aggregateVersion: uiStore.getState().aggregateVersion + 1 });
+      if (!validMetrics(metrics) || sourceInfo.mode !== 'live' || sourceInfo.baseUrl !== base) return;
+      METRICS.length = 0;
+      METRICS.push(...metrics);
+      uiStore.set({ aggregateVersion: uiStore.getState().aggregateVersion + 1 });
+    } catch { /* none to show */ }
   })();
+}
+
+/** Names for the project ids on memories. A server without projects just has none. */
+async function fetchProjectNames(base: string, timeoutMs: number): Promise<ProjectNames> {
+  try {
+    const { projects } = await fetchJSON(`${base}/api/service/projects`, timeoutMs);
+    return new ProjectNames((projects as { id: unknown; name: unknown }[]).filter((p): p is { id: string; name: string } => typeof p?.id === 'string' && typeof p?.name === 'string'));
+  } catch {
+    return new ProjectNames();
+  }
 }
 
 // ---- stored import ----------------------------------------------------------
@@ -1151,18 +1092,26 @@ async function initDataSourceOnce(baseOverride?: string): Promise<DataSourceInfo
   try {
     // The app served by RealMemory waits longer: a big brain can take a few
     // seconds to load, and falling back to demo data there would mislead.
-    const json = await fetchJSON(`${base}/api/graph?limit=2000&scope=all`, servedByRealMemory() && !baseOverride ? 20_000 : FETCH_TIMEOUT_MS);
+    const timeout = servedByRealMemory() && !baseOverride ? 20_000 : FETCH_TIMEOUT_MS;
+    const [json, names] = await Promise.all([fetchJSON(`${base}/api/graph?limit=2000&scope=all&status=all`, timeout), fetchProjectNames(base, timeout)]);
     const { nodes, edges } = normalizeGraphPayload(json, { allowEmpty: true });
-    swapDataset(nodes, edges, {
-      mode: 'live',
-      baseUrl: base,
-      nodeCount: nodes.length,
-      edgeCount: edges.length,
-      loadedAt: iso(Date.now()),
-    });
+    setDecay(json.decay);
+    swapDataset(
+      nodes,
+      edges,
+      {
+        mode: 'live',
+        baseUrl: base,
+        nodeCount: nodes.length,
+        edgeCount: edges.length,
+        loadedAt: iso(Date.now()),
+        total: Math.max(nodes.length, num(json.total, nodes.length)),
+      },
+      names,
+    );
     if (base) lsSet(LS_API_BASE, base);
     else lsRemove(LS_API_BASE);
-    fetchAggregates(base);
+    fetchMetrics(base);
     return sourceInfo;
   } catch {
     // silent fail — offline / cloud preview / wrong port
@@ -1177,6 +1126,16 @@ async function initDataSourceOnce(baseOverride?: string): Promise<DataSourceInfo
     });
   }
   return sourceInfo;
+}
+
+const STALE_MS = 5 * 60_000;
+
+/** Coming back to a tab that was left open loads the memories again, so its numbers are today's. */
+export function refreshOnReturn(): void {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || sourceInfo.mode !== 'live') return;
+    if (Date.now() - Date.parse(sourceInfo.loadedAt) > STALE_MS) void initDataSource(sourceInfo.baseUrl || undefined);
+  });
 }
 
 /** Test `${base}/health`, then re-init against that base. */
@@ -1217,8 +1176,6 @@ export function importDataset(json: unknown): ImportResult {
 /** Restore the built-in deterministic demo dataset. */
 export function resetToDemo(): void {
   lsRemove(LS_IMPORT);
-  METRICS.length = 0;
-  METRICS.push(...DEMO_METRICS);
   swapDataset([...DEMO_MEMORIES], [...DEMO_EDGES], {
     mode: 'demo',
     nodeCount: DEMO_MEMORIES.length,

@@ -33,6 +33,8 @@ export type LivenessBadge = 'live' | 'stale' | 'idle' | 'empty' | 'demo';
 const POLL_INTERVAL_MS = 2000;
 const SSE_RECONNECT_DELAY_MS = 3000;
 const MAX_BUFFERED_EVENTS = 200;
+/** An event this recent means the agent is working right now (same rule as the server's snapshot). */
+const LIVE_MS = 30_000;
 
 function resolveBase(): string {
   // Same resolution logic as data.ts — relative by default, ?api= override, localStorage fallback.
@@ -104,10 +106,8 @@ export function useBrainStream(enabled = true) {
         const es = new EventSource(url);
         esRef.current = es;
 
-        es.onopen = () => {
-          setConnected(true);
-          setBadge('live');
-        };
+        // An open connection says nothing about the agent: the badge comes from the time of the last event.
+        es.onopen = () => setConnected(true);
 
         es.onerror = () => {
           setConnected(false);
@@ -136,12 +136,8 @@ export function useBrainStream(enabled = true) {
             // The SSE id field carries the seq.
             const seq = typeof ev.lastEventId === 'string' ? parseInt(ev.lastEventId, 10) : 0;
             if (seq > lastSeqRef.current) lastSeqRef.current = seq;
-            const event: BrainEvent = {
-              seq: seq || Date.now(),
-              kind,
-              payload,
-              recordedAt: new Date().toISOString(),
-            };
+            const recordedAt = typeof payload.recordedAt === 'string' ? payload.recordedAt : new Date().toISOString();
+            const event: BrainEvent = { seq: seq || Date.now(), kind, payload, recordedAt };
             setEvents((prev) => {
               const next = [...prev, event];
               if (next.length > MAX_BUFFERED_EVENTS) {
@@ -149,7 +145,7 @@ export function useBrainStream(enabled = true) {
               }
               return next;
             });
-            setBadge('live');
+            if (Date.now() - Date.parse(recordedAt) < LIVE_MS) setBadge('live');
           } catch {
             // Malformed payload — ignore.
           }

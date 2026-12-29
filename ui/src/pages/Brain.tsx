@@ -1,25 +1,210 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router';
-import { ArrowUpRight, CircleHelp } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router';
+import { ArrowUpRight, ChevronDown, CircleHelp } from 'lucide-react';
 import { ActionSheet } from '@/components/mobile/ActionSheet';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { Hex } from '@/components/memory/parts';
-import { getMemory, type Memory } from '@/lib/data';
+import { clientName, describeActivity, whoDid, type ActivityItem } from '@/lib/activity';
+import { useActivity, useActivityPings } from '@/lib/use-activity';
+import { getDataSourceInfo, getMemory, getProjectName, type Memory } from '@/lib/data';
 import { describeEvent, useLiveFeed, useLivePings } from '@/lib/live-events';
 import LiveCortex from '@/components/cortex/LiveCortex';
-import { TYPE_COLOR, TYPE_LABEL, relativeTime } from '@/lib/memory-model';
+import { TYPE_COLOR, TYPE_LABEL, headlineOf, relativeTime } from '@/lib/memory-model';
+import { NO_PROJECT, projectLabel } from '@/lib/projects';
+import { useUiStore } from '@/lib/ui-store';
 import { useBrainStream, type BrainEvent, type LivenessBadge } from '@/lib/use-brain-stream';
 import { cn } from '@/lib/utils';
+import { useStudio } from '@/studio/api';
+import { ago } from '@/studio/service-api';
 
 /**
- * LIVE: what the agent is doing with its memory right now. Driven by the real
- * brain event stream; on demo data it plays a labelled scripted replay. The
- * badge reflects real event recency.
+ * ACTIVITY: what agents did with this memory. Any agent that connects shows
+ * up here, from the records it leaves behind. The OpenCode plugin also reports
+ * its inner steps; that view opens only when it has reported some, and plays a
+ * labelled scripted replay on demo data.
  */
+export default function Activity() {
+  useUiStore(); // re-render when the data source swaps
+  const [params, setParams] = useSearchParams();
+  const mode = getDataSourceInfo().mode;
+  const steps = useStudio<{ eventCount: number }>('/api/brain/state');
+  if (mode === 'demo') return <AgentLoop />;
+  if (mode === 'import') {
+    return (
+      <Page title="No activity here" lede="You are looking at an export. It holds memories, not what agents did with them. Connect to a running RealMemory to see that." />
+    );
+  }
+  const hasSteps = (steps.data?.eventCount ?? 0) > 0;
+  const showSteps = hasSteps && params.get('view') === 'steps';
+  const toggle = hasSteps ? (
+    <button type="button" className="rm-btn" onClick={() => setParams(showSteps ? {} : { view: 'steps' }, { replace: true })}>
+      {showSteps ? 'All agents' : 'OpenCode, step by step'}
+    </button>
+  ) : null;
+  return showSteps ? <AgentLoop action={toggle} /> : <AgentActivity action={toggle} />;
+}
+
+function Page({ title, lede, aside, children }: { title: string; lede: string; aside?: React.ReactNode; children?: React.ReactNode }) {
+  return (
+    <div className="safe-bottom mx-auto w-full max-w-[1320px] px-4 pb-16 pt-6 sm:px-8 sm:pt-12">
+      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+        <div className="max-w-[720px]">
+          <h1 className="rm-display text-[clamp(30px,4.6vw,60px)] leading-[1.05]">
+            {title}
+            <span className="dot">.</span>
+          </h1>
+          <p className="mt-3 max-w-[560px] text-[15px] leading-[1.6] text-dim sm:mt-4">{lede}</p>
+        </div>
+        {aside}
+      </header>
+      {children}
+    </div>
+  );
+}
+
+/** Tag colour per kind of activity. Red is for use, silver for what was written, grey for what faded. */
+const VERB_COLOR: Record<string, string> = { recall: '#fa2f4c', store: '#f4f2ee', reinforce: '#cdd7dc', knowledge: '#f4f2ee', restore: '#cdd7dc', deweight: '#ab2b41' };
+const PAGE = 20;
+
+function AgentActivity({ action }: { action: React.ReactNode }) {
+  const { data, error } = useActivity();
+  const items = data?.items;
+  const pings = useActivityPings(items);
+  const [shown, setShown] = useState(PAGE);
+  const active = data?.activeNow ?? [];
+  const last = items?.find((i) => i.actor.startsWith('agent'));
+  const names = [...new Set(active.map((a) => clientName(a.client)))];
+  const lit = pings.size ? items?.[0] : undefined;
+  const caption = lit ? { stage: describeActivity(lit, getMemory).verb, text: sentence(lit), color: VERB_COLOR[lit.kind] ?? '#929aa6' } : null;
+
+  return (
+    <Page
+      title="What your agents did"
+      lede="Every recall, save and correction that went through this memory, newest first."
+      aside={
+        data && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span className={cn('rm-chip h-9 px-3.5', active.length > 0 && 'is-live')}>
+              <i className={active.length ? 'animate-pulse' : ''} />
+              {active.length ? `${names.join(', ')} active` : 'No agent active'}
+            </span>
+            <span className="text-[13px] text-dim">{active.length ? 'Used memory in the last 15 minutes' : last ? `Last one ${ago(last.at)}` : 'None has used this memory yet'}</span>
+            {action}
+          </div>
+        )
+      }
+    >
+      {error && (
+        <p className="mt-6 rounded-[12px] border border-line bg-surface px-4 py-3 text-[14px] text-red-soft" role="alert">
+          Couldn't load the activity: {error}
+        </p>
+      )}
+      <section className="mt-7 sm:mt-10" aria-label="Last 7 days">
+        <p className="mb-3 text-[13px] text-dim">Last 7 days</p>
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-[18px] border border-line bg-line lg:grid-cols-4">
+          <Total label="Recalls by agents" value={data?.week.recalls} accent />
+          <Total label="Memories added" value={data?.week.added} />
+          <Total label="Memories confirmed" value={data?.week.confirmed} />
+          <Total label="Agent sessions" value={data?.week.sessions} />
+        </div>
+      </section>
+
+      <section className="rm-card mt-6 overflow-hidden">
+        {!data ? (
+          <Empty text={error ? 'Nothing to show.' : 'Loading…'} />
+        ) : !items?.length ? (
+          <Empty text="No agent has used this memory yet. Connect one and its recalls and saves show up here." to={{ href: '/connect', label: 'Connect an agent' }} />
+        ) : (
+          <>
+            <ol className="divide-y divide-line">
+              {items.slice(0, shown).map((i) => (
+                <ActivityRow key={i.id} item={i} fresh={i.memoryIds.some((id) => pings.has(id))} />
+              ))}
+            </ol>
+            {items.length > shown && (
+              <button type="button" className="min-h-12 w-full border-t border-line text-[14px] text-steel hover:bg-surface-2 hover:text-hi" onClick={() => setShown((n) => n + PAGE)}>
+                Show {Math.min(PAGE, items.length - shown)} more
+              </button>
+            )}
+          </>
+        )}
+      </section>
+
+      <LiveCortex pings={pings} caption={caption} title="Your memories. One lights up when it is used or changed." />
+    </Page>
+  );
+}
+
+function projectOfItem(i: ActivityItem): string {
+  if (i.kind === 'recall') return i.projectId ? getProjectName(i.projectId) ?? 'Unnamed project' : NO_PROJECT;
+  const found = new Set(i.memoryIds.map(getMemory).flatMap((m) => (m ? [projectLabel(m)] : [])));
+  return found.size === 1 ? [...found][0] : found.size ? 'Several projects' : '';
+}
+
+function sentence(i: ActivityItem): string {
+  const d = describeActivity(i, getMemory);
+  return `${whoDid(i.actor)}: ${d.detail ?? d.text}`;
+}
+
+function ActivityRow({ item, fresh }: { item: ActivityItem; fresh: boolean }) {
+  const d = describeActivity(item, getMemory);
+  const mems = item.memoryIds.map(getMemory).filter((m): m is Memory => !!m);
+  const project = projectOfItem(item);
+  const single = item.count === 1 && item.kind !== 'recall' ? mems[0] : undefined;
+  return (
+    <li className={cn('grid grid-cols-[minmax(0,1fr)] gap-x-5 gap-y-1.5 px-4 py-4 sm:grid-cols-[96px_minmax(0,1fr)_auto] sm:px-6', fresh && 'bg-[rgba(250,47,76,0.05)]')}>
+      <span className="flex items-baseline justify-between gap-3 sm:block">
+        <span className="rm-mono text-[11px] uppercase tracking-[0.08em]" style={{ color: VERB_COLOR[item.kind] ?? '#929aa6' }}>
+          {d.verb}
+        </span>
+        <time className="text-[12.5px] text-faint sm:hidden" dateTime={item.at}>
+          {ago(item.at)}
+        </time>
+      </span>
+      <div className="min-w-0">
+        {single ? (
+          <Link to={`/memories/${single.id}`} className="line-clamp-2 text-[14.5px] leading-snug text-hi hover:underline">
+            {d.detail}
+          </Link>
+        ) : (
+          <p className="text-[14.5px] leading-snug text-hi">{item.kind === 'recall' && d.detail ? `“${d.detail}”` : d.detail ?? d.text}</p>
+        )}
+        <p className="mt-1 text-[13px] text-dim">
+          {[whoDid(item.actor), project, item.kind === 'deweight' ? d.text : item.kind === 'archive' ? item.text : d.detail && !single ? d.text : null].filter(Boolean).join(' · ')}
+        </p>
+        {item.kind === 'recall' && mems.length > 0 && (
+          <details className="group/got mt-1.5">
+            <summary className="-my-1 inline-flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-[13px] text-steel hover:text-hi sm:min-h-8 [&::-webkit-details-marker]:hidden">
+              What it got
+              <ChevronDown size={14} className="transition-transform group-open/got:rotate-180" />
+            </summary>
+            <ul className="mt-1 flex flex-col">
+              {mems.map((m) => (
+                <li key={m.id}>
+                  <Link to={`/memories/${m.id}`} className="group flex min-h-11 items-center gap-3 rounded-[10px] py-1.5 pr-2 hover:bg-surface-2 sm:min-h-9">
+                    <i className="h-2 w-2 shrink-0 rotate-45 rounded-[2px]" style={{ background: TYPE_COLOR[m.type] }} title={TYPE_LABEL[m.type]} />
+                    <span className="line-clamp-2 text-[13.5px] leading-snug text-dim group-hover:text-hi">{headlineOf(m)}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
+      <time className="hidden whitespace-nowrap text-[12.5px] text-faint sm:block" dateTime={item.at} title={new Date(item.at).toLocaleString()}>
+        {ago(item.at)}
+      </time>
+    </li>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// The OpenCode plugin's inner steps
+
 const BADGE_CONFIG: Record<LivenessBadge, { label: string; cls: string; hint: string }> = {
-  live: { label: 'LIVE', cls: 'is-live', hint: 'Events arriving from your agent' },
-  stale: { label: 'STALE', cls: 'is-demo', hint: 'No events for a while' },
-  idle: { label: 'IDLE', cls: '', hint: 'Connected, waiting for the agent' },
+  live: { label: 'LIVE', cls: 'is-live', hint: 'A step in the last 30 seconds' },
+  stale: { label: 'STALE', cls: 'is-demo', hint: 'No step in the last 5 minutes' },
+  idle: { label: 'IDLE', cls: '', hint: 'A step in the last 5 minutes' },
   empty: { label: 'NO SIGNAL', cls: '', hint: 'No events yet' },
   demo: { label: 'DEMO REPLAY', cls: 'is-demo', hint: 'A scripted replay over the demo memories' },
 };
@@ -44,7 +229,7 @@ const STAGE_COLOR: Record<string, string> = {
   Event: '#929aa6',
 };
 
-export default function Brain() {
+function AgentLoop({ action }: { action?: React.ReactNode }) {
   const stream = useBrainStream();
   const { events, badge, isReplay } = useLiveFeed(stream);
   const cfg = BADGE_CONFIG[badge];
@@ -114,8 +299,8 @@ export default function Brain() {
   const streamCard = (
     <section className={cn('rm-card flex flex-col overflow-hidden', isPhone ? 'mt-6' : 'min-h-[420px]')}>
       <header className="flex items-center justify-between border-b border-line px-5 py-4">
-        <h2 className="text-[15px] font-semibold text-hi">Event stream</h2>
-        <span className="rm-label">{isReplay ? 'demo replay' : `${events.length} buffered`}</span>
+        <h2 className="text-[15px] font-semibold text-hi">Steps</h2>
+        <span className="rm-label">{isReplay ? 'demo replay' : `last ${events.length}`}</span>
       </header>
       {described.length === 0 ? (
         <Empty />
@@ -131,13 +316,13 @@ export default function Brain() {
                     <span className="rm-mono text-[10.5px] uppercase tracking-[0.12em]" style={{ color: STAGE_COLOR[stage] }}>
                       {stage}
                     </span>
-                    <span className="rm-mono ml-auto text-[11px] text-faint">{e.recordedAt.slice(11, 19)}</span>
+                    <span className="rm-mono ml-auto text-[11px] text-faint">{clock(e.recordedAt)}</span>
                   </span>
                   <span className={cn('leading-snug', i === 0 ? 'text-hi' : 'text-steel')}>{text}</span>
                 </li>
               ) : (
                 <li key={e.seq} className={cn('grid grid-cols-[64px_76px_1fr] items-baseline gap-2 rounded-[10px] px-3 py-2.5 text-[13px]', i === 0 && 'bg-[rgba(250,47,76,0.05)]')}>
-                  <span className="rm-mono text-[11px] text-faint">{e.recordedAt.slice(11, 19)}</span>
+                  <span className="rm-mono text-[11px] text-faint">{clock(e.recordedAt)}</span>
                   <span className="rm-mono text-[10.5px] uppercase tracking-[0.12em]" style={{ color: STAGE_COLOR[stage] }}>
                     {stage}
                   </span>
@@ -150,7 +335,7 @@ export default function Brain() {
     </section>
   );
 
-  const cortex = <LiveCortex pings={pings} caption={latest ? { stage: latest.stage, text: latest.text, color: STAGE_COLOR[latest.stage] ?? '#929aa6' } : null} replay={isReplay} />;
+  const cortex = <LiveCortex pings={pings} caption={latest ? { stage: latest.stage, text: latest.text, color: STAGE_COLOR[latest.stage] ?? '#929aa6' } : null} title={isReplay ? 'Cortex · demo replay' : 'Cortex'} />;
   const signal = (
     <span className={cn('rm-chip h-9 px-3.5 text-[11.5px] tracking-[0.12em]', cfg.cls)} title={cfg.hint}>
       <i className={badge === 'live' ? 'animate-pulse' : ''} />
@@ -164,9 +349,9 @@ export default function Brain() {
         <header>
           <div className="flex items-start gap-3">
             <div className="min-w-0 flex-1">
-              <p className="rm-eyebrow">Live recall</p>
+              <p className="rm-eyebrow">{isReplay ? 'Demo replay' : 'OpenCode plugin'}</p>
               <h1 className="rm-display mt-3 text-[28px] leading-[1.05]">
-                What your agent is thinking<span className="dot">.</span>
+                Inside an OpenCode session<span className="dot">.</span>
               </h1>
             </div>
             <button type="button" className="rm-touch-btn mt-1" onClick={() => setHelp(true)} aria-label="How the loop works" aria-haspopup="dialog">
@@ -176,6 +361,7 @@ export default function Brain() {
           <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1">
             {signal}
             <span className="text-[13px] text-dim">{cfg.hint}</span>
+            {action}
           </div>
         </header>
         {totalsGrid}
@@ -186,7 +372,7 @@ export default function Brain() {
         </div>
         <ActionSheet open={help} onClose={() => setHelp(false)} title="How the loop works">
           <p className="text-[15px] leading-[1.6] text-steel">
-            Every request runs through the same loop. Watch it recall what matters, catch a repeat mistake before it happens, and write down what it learned.
+            The RealMemory plugin for OpenCode reports each step: what it recalled, which repeat mistakes it stopped, and what it wrote down.
           </p>
           <ol className="mt-5 flex flex-col gap-3">
             {STAGES.map((st, i) => {
@@ -212,17 +398,18 @@ export default function Brain() {
     <div className="safe-bottom mx-auto w-full max-w-[1320px] px-4 pb-16 pt-8 sm:px-8 sm:pt-12">
       <header className="flex flex-wrap items-end justify-between gap-6">
         <div className="max-w-[720px]">
-          <p className="rm-eyebrow">Live recall</p>
+          <p className="rm-eyebrow">{isReplay ? 'Demo replay' : 'OpenCode plugin'}</p>
           <h1 className="rm-display mt-4 text-[clamp(34px,4.6vw,60px)]">
-            What your agent is thinking<span className="dot">.</span>
+            Inside an OpenCode session<span className="dot">.</span>
           </h1>
           <p className="mt-4 max-w-[560px] text-[15px] leading-[1.65] text-dim">
-            Every request runs through the same loop. Watch it recall what matters, catch a repeat mistake before it happens, and write down what it learned.
+            The RealMemory plugin for OpenCode reports each step: what it recalled, which repeat mistakes it stopped, and what it wrote down.
           </p>
         </div>
         <div className="flex flex-col items-start gap-2 sm:items-end">
           {signal}
           <span className="text-[12.5px] text-faint">{cfg.hint}</span>
+          {action}
         </div>
       </header>
 
@@ -243,11 +430,14 @@ export default function Brain() {
   );
 }
 
-function Total({ label, value, accent }: { label: string; value: number; accent?: boolean }) {
+/** Local wall-clock time, to the second. */
+const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour12: false });
+
+function Total({ label, value, accent }: { label: string; value: number | undefined; accent?: boolean }) {
   return (
     <div className="bg-surface px-5 py-5">
-      <p className="rm-label">{label}</p>
-      <p className={cn('rm-num mt-2 text-[34px] leading-none', accent && 'text-red')}>{value}</p>
+      <p className="text-[13.5px] text-dim">{label}</p>
+      <p className={cn('rm-num mt-2 text-[34px] leading-none', accent && 'text-red')}>{value === undefined ? '–' : value.toLocaleString()}</p>
     </div>
   );
 }
@@ -277,7 +467,7 @@ function ContextWindow({ ev }: { ev?: BrainEvent }) {
     <section className="rm-card overflow-hidden">
       <header className="border-b border-line px-5 py-4">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-[15px] font-semibold text-hi">In the agent's context now</h2>
+          <h2 className="text-[15px] font-semibold text-hi">What the last request loaded</h2>
           {ev && <span className="rm-label">{relativeTime(ev.recordedAt)}</span>}
         </div>
         <div className="mt-3 flex items-center gap-3">
@@ -320,12 +510,17 @@ function ContextWindow({ ev }: { ev?: BrainEvent }) {
   );
 }
 
-function Empty({ text = 'Waiting for your agent. Start a session in OpenCode and events will stream in here.' }: { text?: string }) {
+function Empty({ text = 'Waiting for the next step. Start a session in OpenCode and it shows up here.', to }: { text?: string; to?: { href: string; label: string } }) {
   return (
     <div className="grid flex-1 place-items-center px-6 py-14 text-center">
       <div>
         <Hex size={26} fill="#252a34" className="mx-auto" />
         <p className="mx-auto mt-4 max-w-[320px] text-[13.5px] leading-relaxed text-dim">{text}</p>
+        {to && (
+          <Link to={to.href} className="rm-btn rm-btn-primary mt-5">
+            {to.label}
+          </Link>
+        )}
       </div>
     </div>
   );

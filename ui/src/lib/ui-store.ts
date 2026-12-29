@@ -1,15 +1,10 @@
 import { useSyncExternalStore } from 'react';
-import type { Scope } from './data';
-
-export type ScopeFilter = Scope | 'all';
 
 export interface UiState {
-  /** Project / global / all: shared by the Field and the Library. */
-  scope: ScopeFilter;
   reducedMotion: boolean;
   /** Bumped by the data layer whenever the dataset is swapped (live/import/demo). */
   dataVersion: number;
-  /** Bumped when server aggregates (stats/domains/metrics) arrive. */
+  /** Bumped when agent-measured metrics arrive. */
   aggregateVersion: number;
 }
 
@@ -17,7 +12,6 @@ const MEDIA_REDUCED =
   typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 let state: UiState = {
-  scope: 'all',
   reducedMotion: MEDIA_REDUCED,
   dataVersion: 0,
   aggregateVersion: 0,

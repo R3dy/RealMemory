@@ -1,23 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ArrowLeft, BrainCircuit, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Search, SlidersHorizontal, X } from 'lucide-react';
 import { ActionSheet, SheetSection } from '@/components/mobile/ActionSheet';
 import MemoryDossier from '@/components/memory/MemoryDossier';
 import { FilterMenu, LibraryCards, LibrarySkeleton, LibraryTable, PageArrows, PageRange, PagerBar, PagerTouch } from '@/components/memory/LibraryParts';
 import { Hex } from '@/components/memory/parts';
 import { getMemory, isBooting, type MemoryType } from '@/lib/data';
-import { DEFAULT_VIEW, PAGE_SIZES, SORT_PRESETS, buildRows, kindChoices, paginate, projectOf, queryLibrary, sameSort, searchTerms, type LibraryView } from '@/lib/library';
+import { DEFAULT_VIEW, PAGE_SIZES, SORT_PRESETS, buildRows, kindChoices, paginate, queryLibrary, sameSort, searchTerms, type LibraryView } from '@/lib/library';
 import { STRENGTH_LABEL, TYPE_LABEL, type Strength } from '@/lib/memory-model';
+import { NO_PROJECT } from '@/lib/projects';
 import { useMemories } from '@/lib/use-memories';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { useStudio } from '@/studio/api';
-import type { ProjectInfo } from '@/studio/service-api';
 
 const VIEW_KEY = 'rm.library.view';
 const SIZE_KEY = 'rm.library.pageSize';
 const SCROLL_KEY = 'rm.library.scroll';
-const STRENGTHS = ['all', 'strong', 'stable', 'fading', 'archived'] as const;
-const NO_PROJECT = 'No project';
+const STRENGTHS = ['all', 'strong', 'medium', 'weak', 'archived'] as const;
 
 function load<T>(store: () => Storage, key: string, fallback: T): T {
   try {
@@ -39,13 +37,39 @@ const device = () => localStorage;
 
 /**
  * Search, filters, order and page survive opening a memory and a reload, per
- * tab. Anything but turning the page goes back to page 1.
+ * tab. Anything but turning the page goes back to page 1. A link with
+ * `?project=` or `?strength=` opens the list on just that, without older filters.
  */
 function useLibraryView() {
-  const [view, setView] = useState<LibraryView>(() => ({ ...DEFAULT_VIEW, ...load<Partial<LibraryView>>(tab, VIEW_KEY, {}) }));
+  const [params, setParams] = useSearchParams();
+  const linked = useMemo(() => {
+    const strength = STRENGTHS.find((s) => s === params.get('strength'));
+    return params.has('project') || strength ? { ...DEFAULT_VIEW, project: params.get('project'), strength: strength ?? 'all' } : null;
+  }, [params]);
+  const [view, setView] = useState<LibraryView>(() => {
+    if (linked) return linked;
+    const v = { ...DEFAULT_VIEW, ...load<Partial<LibraryView>>(tab, VIEW_KEY, {}) };
+    // a tab left open across an update may remember a filter that no longer exists
+    return STRENGTHS.includes(v.strength) ? v : { ...v, strength: 'all' };
+  });
   useEffect(() => save(tab, VIEW_KEY, view), [view]);
+  // a link followed while this page is already open
+  const [followed, setFollowed] = useState(linked);
+  if (linked && linked !== followed) {
+    setFollowed(linked);
+    setView(linked);
+  }
+  useEffect(() => {
+    if (linked) setParams({}, { replace: true });
+  }, [linked, setParams]);
   const change = useCallback((patch: Partial<LibraryView>) => setView((v) => ({ ...v, page: 1, ...patch })), []);
   return [view, change] as const;
+}
+
+/** The tabs scroll sideways on phones: bring the chosen one into sight, for example after a link to "Archived". */
+function showTab(el: HTMLButtonElement | null) {
+  const row = el?.parentElement;
+  if (el && row && row.scrollWidth > row.clientWidth) row.scrollLeft = el.offsetLeft - row.offsetLeft - (row.clientWidth - el.offsetWidth) / 2;
 }
 
 /** What scrolls the page: the document on phones, the shell's content column on wider screens. */
@@ -53,8 +77,6 @@ function pageScroller(): Element {
   const main = document.getElementById('main');
   return main && getComputedStyle(main).overflowY !== 'visible' ? main : document.scrollingElement ?? document.documentElement;
 }
-
-const NO_NAMES: ReadonlyMap<string, string> = new Map();
 
 /**
  * MEMORIES: everything stored, a page at a time. Phones get full-width rows
@@ -78,11 +100,7 @@ export default function Memories() {
   const anchorRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  // Memories from connected agents carry a project id; the service knows its name.
-  const service = useStudio<{ projects: ProjectInfo[] }>('/api/service/projects');
-  const names = useMemo(() => (service.data ? new Map(service.data.projects.map((p) => [p.id, p.name])) : NO_NAMES), [service.data]);
-
-  const rows = useMemo(() => buildRows(memories, names), [memories, names]);
+  const rows = useMemo(() => buildRows(memories), [memories]);
   const { list, strengths, kinds, projects } = useMemo(() => queryLibrary(rows, view), [rows, view]);
   const terms = useMemo(() => searchTerms(view.q), [view.q]);
   const info = paginate(list.length, view.page, size);
@@ -183,7 +201,7 @@ export default function Memories() {
   }, [panelOpen, close]);
 
   const position = index >= 0 ? `${(index + 1).toLocaleString()} of ${list.length.toLocaleString()}` : '';
-  const dossier = selected && <MemoryDossier key={selected.id} memory={selected} project={projectOf(selected, names)} onOpenMemory={open} foldDetails={isPhone} />;
+  const dossier = selected && <MemoryDossier key={selected.id} memory={selected} onOpenMemory={open} foldDetails={isPhone} />;
 
   if (reading) {
     return (
@@ -225,7 +243,7 @@ export default function Memories() {
   const tabs = (
     <div className="rm-lib-tabs" role="group" aria-label="Strength">
       {STRENGTHS.filter((s) => s !== 'archived' || (!booting && strengths.archived > 0) || view.strength === 'archived').map((s) => (
-        <button key={s} type="button" aria-pressed={view.strength === s} onClick={() => change({ strength: s })}>
+        <button key={s} type="button" ref={view.strength === s ? showTab : undefined} aria-pressed={view.strength === s} onClick={() => change({ strength: s })}>
           {s === 'all' ? 'All' : STRENGTH_LABEL[s as Strength]} <small>{booting ? '' : strengths[s].toLocaleString()}</small>
         </button>
       ))}

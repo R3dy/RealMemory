@@ -78,8 +78,12 @@ export default function SourceMenu() {
           <p className="rm-label">Data source</p>
           <p className="mt-2 text-[15px] font-semibold text-hi">{label}</p>
           <p className="mt-1 text-[13px] text-dim">
-            {info.nodeCount} memories · {info.edgeCount} links.{' '}
-            {info.mode === 'demo' ? 'Sample data so you can look around. Connect your server to see your own.' : 'Everything stays on this machine.'}
+            {(info.total ?? info.nodeCount).toLocaleString()} memories · {info.edgeCount.toLocaleString()} links.{' '}
+            {info.mode === 'demo'
+              ? 'Sample data so you can look around. Connect your server to see your own.'
+              : info.mode === 'import'
+                ? 'Read from a file. Nothing is sent anywhere.'
+                : 'Stored in the database of that RealMemory. If a processing model is set up, some memory text is sent to it: see Settings.'}
           </p>
 
           <div className="rm-rule my-4" />

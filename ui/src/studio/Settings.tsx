@@ -379,7 +379,7 @@ function ProcessingCard({ cur, refresh }: { cur: PublicSettings | null; refresh:
     <Card
       title="Processing model"
       level={3}
-      description="Optional. Writes project summaries during onboarding and runs evaluations. Keys stay on this computer and are never sent back to the browser."
+      description="Optional. Drafts rules on the Knowledge page, writes project summaries during setup and runs evaluations. For that, the text of the memories or files involved is sent to this provider. Keys stay on this computer and are never sent back to the browser."
       actions={configured ? <Badge tone={test.state === 'error' ? 'error' : 'ok'}><Dot tone={test.state === 'error' ? 'error' : 'ok'} /> {PROVIDER_LABEL[c.provider].split(' ')[0]} · {c.model || 'no model'}</Badge> : <Badge>Not set up</Badge>}
     >
       <div className="ui-grid-2">
@@ -404,7 +404,7 @@ function ProcessingCard({ cur, refresh }: { cur: PublicSettings | null; refresh:
           </Field>
         )}
       </div>
-      {p.provider === 'none' && <p className="ui-hint">Without a model, onboarding uses the README and file layout, and everything else works the same.</p>}
+      {p.provider === 'none' && <p className="ui-hint">Without a model, project setup uses the README and file layout, rules are built from the memories’ own words, and evaluations use the built-in test. No memory text is sent to a model for these.</p>}
       {test.state === 'error' && <Notice tone="error" title={save.state === 'success' ? 'Saved, but the test request failed' : 'The test request failed'}>{String(test.message ?? '').replace(/\.?$/, '.')} Check the model id and key, then test again.</Notice>}
       {test.state === 'success' && <Notice tone="ok">{test.message}</Notice>}
       {(dirty || configured || save.state !== 'idle' || removeKey.state !== 'idle') && <div className="ui-card-foot">
@@ -433,7 +433,7 @@ function EmbeddingCard({ cur, refresh, restartRequired, onRestart }: { cur: Publ
     <Card
       title="Search by meaning"
       level={3}
-      description="Embeddings let recall match memories by meaning, not only by keyword. The local model runs on this computer."
+      description="Embeddings let recall match memories by meaning, not only by keyword. The local model runs on this computer. With an API, the text of every memory and question is sent to it."
       actions={<Badge tone={c.mode === 'off' ? undefined : 'ok'}>{c.mode === 'local' ? 'Local model' : c.mode === 'remote' ? 'API' : 'Keywords only'}</Badge>}
     >
       <Field label="Mode" htmlFor="emb-mode">
@@ -596,7 +596,7 @@ function MaintenanceCard({ cur, st, refresh }: { cur: PublicSettings | null; st:
       <div className="ui-card-head">
         <div>
           <h2 id="maint-h">Maintenance</h2>
-          <p>Keeps memory tidy in the background: fades stale memories, merges duplicates and forms rules from repeated lessons.</p>
+          <p>Keeps memory tidy in the background: weakens and archives what nobody uses, merges duplicates, and, with search by meaning on, forms rules from lessons that repeat. Agents get those rules right away; only rules drafted on the Knowledge page wait for your approval.</p>
         </div>
         <div className="ui-card-actions">
           <Button icon="play" busy={run.busy} onClick={() => void run.run(() => command<{ duplicatesMerged?: number; rulesFormed?: number }>('service-maintenance-run', {}), { success: (r) => `Finished: ${r.duplicatesMerged ?? 0} duplicates merged, ${r.rulesFormed ?? 0} rules formed.` }).then(refresh)}>Run now</Button>

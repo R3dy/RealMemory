@@ -1,11 +1,10 @@
 import type { GraphEdge, Memory } from './data';
-import { NO_DOMAIN } from './field-layout';
 
 /**
  * 3D layout for the memory cortex.
  *
- * Domains become lobes spread over an ellipsoid (the "cortex"); each memory is
- * a neuron inside its lobe. Strong memories sit near the lobe's heart, weak
+ * Groups (projects, or kinds of memory inside one project) become lobes spread
+ * over an ellipsoid (the "cortex"); each memory is a neuron inside its lobe. Strong memories sit near the lobe's heart, weak
  * ones drift to its edge, archived ones sink toward the core. Everything is
  * deterministic: positions come from a hash of the memory id, never from
  * Math.random, so the same memories always draw the same brain.
@@ -14,7 +13,7 @@ import { NO_DOMAIN } from './field-layout';
 export type Vec3 = [number, number, number];
 
 export interface CortexLobe {
-  domain: string;
+  name: string;
   center: Vec3;
   /** unit vector from the cortex centre to the lobe */
   normal: Vec3;
@@ -25,6 +24,8 @@ export interface CortexLobe {
 export interface CortexLayout {
   positions: Map<string, Vec3>;
   lobes: CortexLobe[];
+  /** The grouping the lobes were built from. */
+  groupOf: (m: Memory) => string;
   /** ellipsoid radii of the whole cortex (x = width, y = height, z = front-back) */
   extent: Vec3;
   /** half-width of the gap between the two hemispheres */
@@ -78,26 +79,27 @@ function randomUnit(rand: () => number): Vec3 {
   return [r * Math.cos(th), u, r * Math.sin(th)];
 }
 
-export function layoutCortex(memories: Memory[]): CortexLayout {
+/** `groupOf` names the lobe a memory sits in. */
+export function layoutCortex(memories: Memory[], groupOf: (m: Memory) => string): CortexLayout {
   const groups = new Map<string, Memory[]>();
   for (const m of memories) {
-    const d = m.domain || NO_DOMAIN;
-    const list = groups.get(d) ?? [];
+    const g = groupOf(m);
+    const list = groups.get(g) ?? [];
     list.push(m);
-    groups.set(d, list);
+    groups.set(g, list);
   }
-  const domains = [...groups.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+  const lists = [...groups.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
   const n = Math.max(1, memories.length);
   const R = 14 + 2.1 * Math.sqrt(n);
   const extent: Vec3 = [R * 1.02, R * 0.8, R * 1.3];
-  const fissure = domains.length > 1 ? R * 0.12 : 0;
-  const avg = n / Math.max(1, domains.length);
+  const fissure = lists.length > 1 ? R * 0.12 : 0;
+  const avg = n / Math.max(1, lists.length);
 
-  // Interleave big and small domains around the lattice so the large lobes
+  // Interleave big and small groups around the lattice so the large lobes
   // don't bunch up at one pole.
-  const dirs = fibonacciDirections(domains.length);
+  const dirs = fibonacciDirections(lists.length);
   const order: number[] = [];
-  for (let lo = 0, hi = domains.length - 1; lo <= hi; lo++, hi--) {
+  for (let lo = 0, hi = lists.length - 1; lo <= hi; lo++, hi--) {
     order.push(lo);
     if (hi !== lo) order.push(hi);
   }
@@ -105,15 +107,15 @@ export function layoutCortex(memories: Memory[]): CortexLayout {
   const positions = new Map<string, Vec3>();
   const lobes: CortexLobe[] = [];
 
-  domains.forEach(([domain, list], di) => {
-    const dir = domains.length === 1 ? ([0, 0, 0] as Vec3) : dirs[order.indexOf(di)];
-    const normal: Vec3 = domains.length === 1 ? [0, 0, 1] : dir;
+  lists.forEach(([name, list], di) => {
+    const dir = lists.length === 1 ? ([0, 0, 0] as Vec3) : dirs[order.indexOf(di)];
+    const normal: Vec3 = lists.length === 1 ? [0, 0, 1] : dir;
     const center: Vec3 = [dir[0] * extent[0] * 0.6, dir[1] * extent[1] * 0.6, dir[2] * extent[2] * 0.6];
     // two hemispheres: keep every lobe off the midline
     const side = dir[0] >= 0 ? 1 : -1;
-    if (domains.length > 1) center[0] = side * Math.max(Math.abs(center[0]), fissure + R * 0.2);
-    const radius = Math.min(R * 0.55, Math.max(4.5, R * 0.3 * Math.cbrt(list.length / avg))) * (domains.length === 1 ? 1.8 : 1);
-    lobes.push({ domain, center, normal, radius, count: list.length });
+    if (lists.length > 1) center[0] = side * Math.max(Math.abs(center[0]), fissure + R * 0.2);
+    const radius = Math.min(R * 0.55, Math.max(4.5, R * 0.3 * Math.cbrt(list.length / avg))) * (lists.length === 1 ? 1.8 : 1);
+    lobes.push({ name, center, normal, radius, count: list.filter((m) => m.status === 'active').length });
 
     const sorted = [...list].sort((a, b) => b.weight - a.weight || a.id.localeCompare(b.id));
     const pts: Vec3[] = [];
@@ -155,14 +157,14 @@ export function layoutCortex(memories: Memory[]): CortexLayout {
         }
       }
     }
-    if (domains.length > 1) {
+    if (lists.length > 1) {
       const side = center[0] >= 0 ? 1 : -1;
       for (const p of pts) if (p[0] * side < fissure) p[0] = side * (fissure + Math.abs(p[0] - side * fissure) * 0.35);
     }
     sorted.forEach((m, k) => positions.set(m.id, pts[k]));
   });
 
-  return { positions, lobes, extent, fissure };
+  return { positions, lobes, groupOf, extent, fissure };
 }
 
 /**
@@ -171,16 +173,16 @@ export function layoutCortex(memories: Memory[]): CortexLayout {
  * links, and are drawn much fainter than real links.
  */
 export function nearestThreads(memories: Memory[], layout: CortexLayout, k = 2): [number, number][] {
-  const byDomain = new Map<string, number[]>();
+  const byLobe = new Map<string, number[]>();
   memories.forEach((m, i) => {
-    const d = m.domain || NO_DOMAIN;
-    const list = byDomain.get(d) ?? [];
+    const g = layout.groupOf(m);
+    const list = byLobe.get(g) ?? [];
     list.push(i);
-    byDomain.set(d, list);
+    byLobe.set(g, list);
   });
   const seen = new Set<string>();
   const out: [number, number][] = [];
-  for (const idx of byDomain.values()) {
+  for (const idx of byLobe.values()) {
     if (idx.length > 900) continue;
     for (const i of idx) {
       const p = layout.positions.get(memories[i].id)!;

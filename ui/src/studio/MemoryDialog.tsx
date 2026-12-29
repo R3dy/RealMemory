@@ -1,12 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
+import { whoDid } from '@/lib/activity';
 import { getMemory } from '@/lib/data';
+import { projectLabel, reachOf } from '@/lib/projects';
 import StudioDialog from './Dialog';
 import Icon from './Icon';
 import { canCommand, command, getJSON, isLive, useStudio, type InspectRecord, type PurgeReach } from './api';
 import { codeFor, fmtTime } from './systems';
 
 type Action = 'reinforce' | 'deweight' | 'archive' | 'restore' | 'purge' | 'relate' | null;
+
+const SOURCE_LABEL: Record<string, string> = { session: 'Session', ref: 'Reference', refType: 'Reference type' };
 
 const ACTION_COPY: Record<Exclude<Action, null>, { title: string; verb: string; help: string }> = {
   reinforce: { title: 'Reinforce', verb: 'Reinforce', help: 'Counts as one more confirmation: raises its reinforcement count and recomputes its weight.' },
@@ -44,8 +48,8 @@ function MemoryDialogInner({ id, onClose }: { id: string | null; onClose: () => 
     if (action === 'purge' && id) getJSON<PurgeReach>(`/api/purge-reach/${id}`).then(setReach).catch((e: Error) => setError(e.message));
   }, [action, id]);
 
-  const fallback = id ? getMemory(id) : undefined;
-  const m = rec.data?.memory ?? (fallback ? { ...fallback, source: fallback.source ?? {} } : null);
+  const listed = id ? getMemory(id) : undefined;
+  const m = rec.data?.memory ?? (listed ? { ...listed, source: listed.source ?? {} } : null);
 
   const run = async () => {
     if (!id || !action) return;
@@ -79,8 +83,7 @@ function MemoryDialogInner({ id, onClose }: { id: string | null; onClose: () => 
         <>
           <div className="rm-chips">
             <span className="source-tag">{m.type.replace(/_/g, ' ').toUpperCase()}</span>
-            <span className="source-tag">{m.scope.toUpperCase()}</span>
-            {m.domain && <span className="source-tag">{m.domain.toUpperCase()}</span>}
+            {listed && <span className="source-tag">{projectLabel(listed).toUpperCase()}</span>}
             <span className={`source-tag${m.status === 'archived' ? ' rm-tag-warn' : ''}`}>{m.status.toUpperCase()}</span>
           </div>
           <h2 className="rm-memory-text">{m.content}</h2>
@@ -89,7 +92,7 @@ function MemoryDialogInner({ id, onClose }: { id: string | null; onClose: () => 
             <b>{m.weight.toFixed(3)}</b>
             <span>Confidence</span>
             <b>{m.confidence.toFixed(2)}</b>
-            <span>Used</span>
+            <span>Recalled</span>
             <b>{m.accessCount}×</b>
             <span>Reinforced</span>
             <b>{m.reinforcementCount}×</b>
@@ -98,7 +101,7 @@ function MemoryDialogInner({ id, onClose }: { id: string | null; onClose: () => 
             <span>Updated</span>
             <b>{fmtTime(m.updatedAt)}</b>
           </div>
-          {Object.keys(m.source ?? {}).length > 0 && <p className="rm-muted">Source: {Object.entries(m.source).map(([k, v]) => `${k} ${String(v)}`).join(' · ')}</p>}
+          <p className="rm-muted">{[listed && reachOf(listed), m.domain && `Topic: ${m.domain}`, ...Object.entries(m.source ?? {}).filter(([k]) => k !== 'project').map(([k, v]) => `${SOURCE_LABEL[k] ?? k}: ${String(v)}`)].filter(Boolean).join(' · ')}</p>
           {done && <p className="rm-ok" role="status">{done}</p>}
 
           {allowed && !done?.startsWith('Purged') && (
@@ -235,7 +238,7 @@ function MemoryDialogInner({ id, onClose }: { id: string | null; onClose: () => 
                 <ul className="rm-list">
                   {rec.data.events.map((e) => (
                     <li key={e.seq}>
-                      <b>{e.action}</b> <span className="rm-muted">· {fmtTime(e.recordedAt)} · {e.actor}</span>
+                      <b>{e.action}</b> <span className="rm-muted">· {fmtTime(e.recordedAt)} · {whoDid(e.actor)}</span>
                       {e.reason && <> · {e.reason}</>}
                       {e.detail.before && e.detail.after ? (
                         <span className="rm-muted">
@@ -249,7 +252,7 @@ function MemoryDialogInner({ id, onClose }: { id: string | null; onClose: () => 
               )}
               {rec.data.traces.length > 0 && (
                 <>
-                  <h3>Selected in recent traces</h3>
+                  <h3>Recently recalled for</h3>
                   <ul className="rm-list">
                     {rec.data.traces.map((t) => (
                       <li key={t.id}>
