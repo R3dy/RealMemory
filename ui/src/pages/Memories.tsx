@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { ArrowLeft, BrainCircuit, Search, X } from 'lucide-react';
 import MemoryDossier from '@/components/memory/MemoryDossier';
 import { Hex, WeightBar } from '@/components/memory/parts';
@@ -11,6 +11,29 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/utils';
 
 type SortKey = 'strongest' | 'newest' | 'used' | 'fading';
+
+/** Search and filters survive opening a memory and coming back (and a reload), per tab. */
+function useSessionState<T>(key: string, initial: T, encode: (v: T) => unknown = (v) => v, decode: (raw: unknown) => T = (r) => r as T) {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const raw = sessionStorage.getItem(key);
+      return raw === null ? initial : decode(JSON.parse(raw));
+    } catch {
+      return initial;
+    }
+  });
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(key, JSON.stringify(encode(value)));
+    } catch {
+      // private mode / quota: filters just won't persist
+    }
+  }, [key, value, encode]);
+  return [value, setValue] as const;
+}
+const encodeSet = (v: Set<MemoryType>) => [...v];
+const decodeSet = (r: unknown) => new Set(Array.isArray(r) ? (r as MemoryType[]) : []);
+const SCROLL_KEY = 'rm.memories.scroll';
 const SORTS: { key: SortKey; label: string }[] = [
   { key: 'strongest', label: 'Strongest' },
   { key: 'newest', label: 'Newest' },
@@ -26,12 +49,15 @@ export default function Memories() {
   const { memories } = useMemories();
   const { id } = useParams();
   const navigate = useNavigate();
-  const isMobile = useIsMobile();
-  const [q, setQ] = useState('');
-  const [strength, setStrength] = useState<'all' | Strength>('all');
-  const [types, setTypes] = useState<Set<MemoryType>>(new Set());
-  const [domain, setDomain] = useState<string>('all');
-  const [sort, setSort] = useState<SortKey>('strongest');
+  // The list and the record sit side by side only from 1024px; below that the
+  // record opens as its own screen so neither column is squeezed.
+  const isMobile = useIsMobile(1024);
+  const location = useLocation();
+  const [q, setQ] = useSessionState('rm.memories.q', '');
+  const [strength, setStrength] = useSessionState<'all' | Strength>('rm.memories.strength', 'all');
+  const [types, setTypes] = useSessionState<Set<MemoryType>>('rm.memories.types', new Set(), encodeSet, decodeSet);
+  const [domain, setDomain] = useSessionState<string>('rm.memories.domain', 'all');
+  const [sort, setSort] = useSessionState<SortKey>('rm.memories.sort', 'strongest');
   const listRef = useRef<HTMLDivElement>(null);
 
   const domains = useMemo(() => {
@@ -70,7 +96,7 @@ export default function Memories() {
 
   // desktop: always show something on the right
   useEffect(() => {
-    if (!id && window.matchMedia('(min-width: 768px)').matches && list.length) navigate(`/memories/${list[0].id}`, { replace: true });
+    if (!id && window.matchMedia('(min-width: 1024px)').matches && list.length) navigate(`/memories/${list[0].id}`, { replace: true });
   }, [id, list, navigate]);
 
   const selected = id ? getMemory(id) : undefined;
@@ -83,37 +109,64 @@ export default function Memories() {
     setDomain('all');
   };
 
+  // Phone: the list scrolls with the page. Remember where it was before opening a
+  // memory, and put it back on return, so the reader keeps their place.
+  const showDetail = isMobile && !!selected;
+  const openMemory = (mid: string) => {
+    if (isMobile) {
+      try {
+        sessionStorage.setItem(SCROLL_KEY, String(window.scrollY));
+      } catch {
+        // ignore
+      }
+    }
+    navigate(`/memories/${mid}`, { state: { fromList: true } });
+  };
+  const backToList = () => {
+    if ((location.state as { fromList?: boolean } | null)?.fromList) navigate(-1);
+    else navigate('/memories');
+  };
+  useLayoutEffect(() => {
+    if (!isMobile) return;
+    if (showDetail) {
+      window.scrollTo({ top: 0 });
+      return;
+    }
+    const y = Number(sessionStorage.getItem(SCROLL_KEY) ?? 0);
+    if (y > 0) window.scrollTo({ top: y });
+  }, [isMobile, showDetail, id]);
+
   // phone: detail is its own screen
-  if (isMobile && selected) {
+  if (showDetail && selected) {
     return (
-      <div className="safe-bottom min-h-[calc(100dvh-var(--topbar))] bg-bg">
-        <div className="sticky top-[var(--topbar)] z-20 flex items-center gap-2 border-b border-line bg-[rgba(9,11,14,0.92)] px-3 py-2.5 backdrop-blur">
-          <button type="button" onClick={() => navigate('/memories')} className="rm-btn rm-btn-quiet h-9 px-2">
-            <ArrowLeft size={16} /> Library
+      <div className="safe-bottom bg-bg">
+        <div className="sticky top-[var(--topbar)] z-20 flex items-center gap-2 border-b border-line bg-[rgba(9,11,14,0.94)] px-3 py-2 backdrop-blur">
+          <button type="button" onClick={backToList} className="rm-btn rm-btn-quiet h-11 px-2 text-[15px]">
+            <ArrowLeft size={18} /> Back to list
           </button>
-          <Link to={`/atlas?m=${selected.id}`} className="rm-btn rm-btn-quiet ml-auto h-9 px-2 text-[13px]">
-            <BrainCircuit size={14} /> In the cortex
+          <Link to={`/atlas?m=${selected.id}`} className="rm-btn rm-btn-quiet ml-auto h-11 px-2 text-[14px]">
+            <BrainCircuit size={16} /> On the map
           </Link>
         </div>
-        <div className="px-4 py-6">
-          <MemoryDossier memory={selected} onOpenMemory={(mid) => navigate(`/memories/${mid}`)} />
+        <div className="px-4 pb-10 pt-5">
+          <MemoryDossier memory={selected} onOpenMemory={(mid) => navigate(`/memories/${mid}`, { state: location.state })} />
         </div>
       </div>
     );
   }
 
   return (
-    <div className="grid h-[calc(100dvh-var(--topbar))] grid-cols-1 bg-bg md:grid-cols-[minmax(360px,440px)_1fr]">
+    <div className="grid grid-cols-1 bg-bg lg:h-[calc(100dvh-var(--topbar))] lg:grid-cols-[minmax(360px,440px)_1fr]">
       {/* list */}
-      <section className="flex min-h-0 flex-col border-line md:border-r">
-        <div className="shrink-0 px-5 pb-4 pt-6">
+      <section className="flex min-h-0 flex-col border-line lg:border-r">
+        <div className="shrink-0 px-4 pb-4 pt-5 lg:px-5 lg:pt-6">
           <p className="rm-eyebrow">Library</p>
           <h1 className="rm-display mt-3 text-[34px]">
             Everything it remembers<span className="dot">.</span>
           </h1>
           <label className="relative mt-5 flex items-center">
             <Search size={15} className="pointer-events-none absolute left-3 text-faint" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search text, tags, IDs" className="rm-input pl-9" aria-label="Search memories" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search text, tags, IDs" className="rm-input h-11 pl-9 text-[16px] lg:h-auto lg:text-[14px]" aria-label="Search memories" type="search" enterKeyHint="search" />
             {q && (
               <button type="button" onClick={() => setQ('')} className="absolute right-2 text-faint hover:text-hi" aria-label="Clear search">
                 <X size={15} />
@@ -129,7 +182,7 @@ export default function Memories() {
             ))}
           </div>
 
-          <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+          <div className="mt-3 flex flex-wrap gap-1.5 pb-1 lg:flex-nowrap lg:overflow-x-auto lg:no-scrollbar" role="group" aria-label="Kinds">
             {TYPE_ORDER.map((t) => {
               const on = types.has(t);
               return (
@@ -145,7 +198,7 @@ export default function Memories() {
                       return n;
                     })
                   }
-                  className={cn('rm-chip h-[30px] shrink-0 font-sans text-[12px] tracking-normal transition-colors', on ? 'border-[#4a525d] bg-[#1c2129] text-hi' : 'text-dim hover:text-hi')}
+                  className={cn('rm-chip h-[36px] shrink-0 font-sans text-[13px] lg:h-[30px] lg:text-[12px] tracking-normal transition-colors', on ? 'border-[#4a525d] bg-[#1c2129] text-hi' : 'text-dim hover:text-hi')}
                 >
                   <i style={{ background: TYPE_COLOR[t], borderRadius: 2, transform: 'rotate(45deg)' }} />
                   {TYPE_LABEL[t]}
@@ -155,7 +208,7 @@ export default function Memories() {
           </div>
 
           <div className="mt-3 flex items-center gap-2">
-            <select value={domain} onChange={(e) => setDomain(e.target.value)} className="rm-input h-[34px] w-auto flex-1 cursor-pointer text-[13px]" aria-label="Domain">
+            <select value={domain} onChange={(e) => setDomain(e.target.value)} className="rm-input h-[44px] w-auto min-w-0 flex-1 cursor-pointer text-[16px] lg:h-[34px] lg:text-[13px]" aria-label="Domain">
               <option value="all">All domains</option>
               {domains.map(([d, n]) => (
                 <option key={d} value={d}>
@@ -163,7 +216,7 @@ export default function Memories() {
                 </option>
               ))}
             </select>
-            <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} className="rm-input h-[34px] w-auto flex-1 cursor-pointer text-[13px]" aria-label="Sort">
+            <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} className="rm-input h-[44px] w-auto min-w-0 flex-1 cursor-pointer text-[16px] lg:h-[34px] lg:text-[13px]" aria-label="Sort">
               {SORTS.map((s) => (
                 <option key={s.key} value={s.key}>
                   {s.label}
@@ -182,7 +235,7 @@ export default function Memories() {
           </div>
         </div>
 
-        <div ref={listRef} className="safe-bottom min-h-0 flex-1 overflow-y-auto border-t border-line md:pb-0">
+        <div ref={listRef} className="safe-bottom border-t border-line lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pb-0">
           {list.length === 0 ? (
             <div className="px-6 py-16 text-center">
               <Hex size={28} fill="#252a34" className="mx-auto" />
@@ -194,7 +247,7 @@ export default function Memories() {
           ) : (
             <ul>
               {list.map((m) => (
-                <Row key={m.id} m={m} active={m.id === id} onClick={() => navigate(`/memories/${m.id}`)} sort={sort} />
+                <Row key={m.id} m={m} active={m.id === id} onClick={() => openMemory(m.id)} sort={sort} />
               ))}
             </ul>
           )}
@@ -202,7 +255,7 @@ export default function Memories() {
       </section>
 
       {/* reading pane */}
-      <section className="hidden min-h-0 overflow-y-auto md:block">
+      <section className="hidden min-h-0 overflow-y-auto lg:block">
         {selected ? (
           <div className="mx-auto max-w-[780px] px-8 pb-20 pt-10 xl:px-12">
             <div className="mb-8 flex items-center gap-2">

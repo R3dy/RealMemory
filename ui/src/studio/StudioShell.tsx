@@ -17,13 +17,12 @@ import './ui.css';
 /** The older record views keep their own design tokens inside `.rm-records`. */
 const RECORD_ROUTES = new Set(['/memories', '/atlas', '/live', '/memory-health']);
 const GROUP_LABEL: Record<NavItem['group'], string> = { brain: 'Brain', setup: 'Setup', more: 'More views', settings: 'Service' };
-const TABS = ['/', '/projects', '/connect', '/settings'];
 
 /**
  * The app frame. Desktop: a sidebar grouped by task (what the brain knows,
  * setup, more views, settings) with the current brain and where it runs at
- * the top. Phones: a sticky top bar with the brain, and a bottom tab bar for
- * the four everyday jobs plus a "More" sheet.
+ * the top. Narrow screens: a compact top bar (menu, current page, brain and
+ * its state, search) and the same navigation in a drawer.
  */
 export default function StudioShell() {
   return (
@@ -64,10 +63,10 @@ function useBrainIdentity() {
   return { demo, name, tone, sub, svc };
 }
 
-function BrainCard({ compact }: { compact?: boolean }) {
+function BrainCard({ onNavigate }: { onNavigate?: () => void }) {
   const b = useBrainIdentity();
   return (
-    <Link className="ui-brain-card" to="/settings" aria-label={`${b.name}, ${b.sub}. Open settings`} title="Brain and service settings">
+    <Link className="ui-brain-card" to="/settings" aria-label={`${b.name}, ${b.sub}. Open settings`} title="Brain and service settings" onClick={onNavigate}>
       <span className="ui-avatar">{(b.name[0] ?? 'R').toUpperCase()}</span>
       <div>
         <strong>{b.name}</strong>
@@ -76,7 +75,7 @@ function BrainCard({ compact }: { compact?: boolean }) {
           {b.sub}
         </span>
       </div>
-      {!compact && <Icon name="chevron" className="ui-chev" />}
+      <Icon name="chevron" className="ui-chev" />
     </Link>
   );
 }
@@ -96,23 +95,22 @@ function NavEntry({ item, onNavigate }: { item: NavItem; onNavigate?: () => void
 function Frame() {
   const { pathname } = useLocation();
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const current = navFor(pathname);
   const isRecord = RECORD_ROUTES.has('/' + (pathname.split('/')[1] ?? ''));
-  const { demo, svc } = useBrainIdentity();
-  const moreActive = current.group === 'more' || current.to === '/memories' || current.to === '/forge' || current.to === '/lab';
-  const [moreViewsOpen, setMoreViewsOpen] = useState(current.group === 'more');
+  const b = useBrainIdentity();
+  const { demo, svc } = b;
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     document.title = `${current.label} · RealMemory`;
   }, [current.label]);
 
+  // New page: start at the top (desktop scrolls the content column, phones the document).
   useEffect(() => {
-    if (current.group === 'more') setMoreViewsOpen(true);
-    setMoreOpen(false);
     mainRef.current?.scrollTo({ top: 0 });
-  }, [pathname, current.group]);
+    window.scrollTo({ top: 0 });
+  }, [pathname]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -134,59 +132,28 @@ function Frame() {
     };
   }, []);
 
-  const group = (g: NavItem['group']) => NAV.filter((n) => n.group === g);
-
   return (
     <div className="rm-studio">
       <a className="ui-skip" href="#main">Skip to content</a>
       <div className="ui-app">
         <aside className="ui-sidebar" aria-label="Main navigation">
-          <Link className="ui-brand" to="/" aria-label="RealMemory home">
-            <Icon name="brain" />
-            <span>RealMemory</span>
-          </Link>
-          <BrainCard />
-          <nav aria-label="Brain">
-            <div className="ui-nav-group">
-              <div className="ui-nav-label">Brain</div>
-              {group('brain').map((n) => <NavEntry key={n.to} item={n} />)}
-            </div>
-          </nav>
-          <nav aria-label="Setup">
-            <div className="ui-nav-group">
-              <div className="ui-nav-label">Setup</div>
-              {group('setup').map((n) => <NavEntry key={n.to} item={n} />)}
-            </div>
-          </nav>
-          <details className="ui-nav-more ui-nav-group" open={moreViewsOpen} onToggle={(e) => setMoreViewsOpen((e.target as HTMLDetailsElement).open)}>
-            <summary className="ui-nav-item">
-              <Icon name="more" />
-              <span>More views</span>
-              <Icon name="chevron" className="ui-chev" />
-            </summary>
-            <nav aria-label="More views" className="ui-nav-group">
-              {group('more').map((n) => <NavEntry key={n.to} item={n} />)}
-            </nav>
-          </details>
-          <div className="ui-sidebar-foot">
-            <nav aria-label="Service" className="ui-nav-group">
-              {group('settings').map((n) => <NavEntry key={n.to} item={n} />)}
-            </nav>
-            <div className="ui-made-by">
-              <a href="https://github.com/R3dy/RealMemory" target="_blank" rel="noreferrer" aria-label="RealMemory on GitHub, an open-source tool by RealHax">
-                <img src={`${import.meta.env.BASE_URL}brand/realhax-lockup-on-dark.svg`} alt="RealHax" width={78} height={25} />
-              </a>
-              <a href="https://github.com/R3dy/RealMemory" target="_blank" rel="noreferrer">Open source</a>
-            </div>
-          </div>
+          <SidebarBody group={current.group} />
         </aside>
 
         <div className="ui-main-col">
           <header className="ui-topbar">
-            <div className="ui-phone-only" style={{ flex: 1, minWidth: 0, display: 'flex' }}>
-              <BrainCard compact />
+            <button className="ui-icon-btn ui-compact-only" type="button" onClick={() => setDrawerOpen(true)} aria-label="Open navigation" aria-haspopup="dialog" aria-expanded={drawerOpen} aria-controls="ui-drawer">
+              <Icon name="menu" />
+            </button>
+            <div className="ui-compact-title ui-compact-only">
+              <strong aria-current="page">{current.label}</strong>
+              <Link to="/settings" className="ui-compact-brain" aria-label={`${b.name}, ${b.sub}. Open settings`}>
+                <Dot tone={b.tone} />
+                <span>{b.name}</span>
+                <span className="ui-compact-sub">· {b.sub}</span>
+              </Link>
             </div>
-            <div className="ui-crumbs ui-desk-only">
+            <div className="ui-crumbs ui-wide-only">
               <span>{GROUP_LABEL[current.group]}</span>
               <span className="ui-crumb-sep" aria-hidden="true">/</span>
               <strong aria-current="page">{current.label}</strong>
@@ -197,13 +164,13 @@ function Frame() {
                 <span>Search memories and pages</span>
                 <kbd>⌘K</kbd>
               </button>
-              <button className="ui-icon-btn ui-phone-only" type="button" onClick={() => setPaletteOpen(true)} aria-label="Search">
+              <button className="ui-icon-btn ui-phone-only" type="button" onClick={() => setPaletteOpen(true)} aria-label="Search memories and pages">
                 <Icon name="search" />
               </button>
               {demo && isBooting() ? (
                 <span className="ui-status-pill ui-desk-only"><Dot tone="pending" /> Connecting…</span>
               ) : demo ? (
-                <span className="rm-records rm-source">
+                <span className="rm-records rm-source ui-desk-only">
                   <SourceMenu />
                 </span>
               ) : (
@@ -234,23 +201,7 @@ function Frame() {
         </div>
       </div>
 
-      <nav className="ui-tabbar" aria-label="Main">
-        {TABS.map((to) => {
-          const n = NAV.find((x) => x.to === to)!;
-          const active = current.to === to;
-          return (
-            <Link key={to} to={to} className={`ui-tab${active ? ' active' : ''}`} aria-current={active ? 'page' : undefined}>
-              <Icon name={n.icon} />
-              <span>{to === '/connect' ? 'Connect' : n.label}</span>
-            </Link>
-          );
-        })}
-        <button type="button" className={`ui-tab${moreActive ? ' active' : ''}`} onClick={() => setMoreOpen(true)} aria-haspopup="dialog" aria-expanded={moreOpen}>
-          <Icon name="more" />
-          <span>More</span>
-        </button>
-      </nav>
-      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} />
+      <NavDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} group={current.group} demo={demo} />
 
       {paletteOpen && (
         <div className="rm-records">
@@ -261,40 +212,103 @@ function Frame() {
   );
 }
 
-/** Phone "More" sheet: everything not in the tab bar. */
-function MoreSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+/** Brand, brain, grouped navigation and footer: the sidebar on wide screens, the drawer on narrow ones. */
+function SidebarBody({ group: currentGroup, onNavigate, drawer }: { group: NavItem['group']; onNavigate?: () => void; drawer?: boolean }) {
+  const group = (g: NavItem['group']) => NAV.filter((n) => n.group === g);
+  const [moreViewsOpen, setMoreViewsOpen] = useState(drawer || currentGroup === 'more');
+  // Following a link into "More views" opens the group so the active page stays visible.
+  const [seenGroup, setSeenGroup] = useState(currentGroup);
+  if (seenGroup !== currentGroup) {
+    setSeenGroup(currentGroup);
+    if (currentGroup === 'more') setMoreViewsOpen(true);
+  }
+  return (
+    <>
+      {!drawer && (
+        <Link className="ui-brand" to="/" aria-label="RealMemory home" onClick={onNavigate}>
+          <Icon name="brain" />
+          <span>RealMemory</span>
+        </Link>
+      )}
+      <BrainCard onNavigate={onNavigate} />
+      <nav aria-label="Brain">
+        <div className="ui-nav-group">
+          <div className="ui-nav-label">Brain</div>
+          {group('brain').map((n) => <NavEntry key={n.to} item={n} onNavigate={onNavigate} />)}
+        </div>
+      </nav>
+      <nav aria-label="Setup">
+        <div className="ui-nav-group">
+          <div className="ui-nav-label">Setup</div>
+          {group('setup').map((n) => <NavEntry key={n.to} item={n} onNavigate={onNavigate} />)}
+        </div>
+      </nav>
+      <details className="ui-nav-more ui-nav-group" open={moreViewsOpen} onToggle={(e) => setMoreViewsOpen((e.target as HTMLDetailsElement).open)}>
+        <summary className="ui-nav-item">
+          <Icon name="more" />
+          <span>More views</span>
+          <Icon name="chevron" className="ui-chev" />
+        </summary>
+        <nav aria-label="More views" className="ui-nav-group">
+          {group('more').map((n) => <NavEntry key={n.to} item={n} onNavigate={onNavigate} />)}
+        </nav>
+      </details>
+      <div className="ui-sidebar-foot">
+        <nav aria-label="Service" className="ui-nav-group">
+          {group('settings').map((n) => <NavEntry key={n.to} item={n} onNavigate={onNavigate} />)}
+        </nav>
+        <div className="ui-made-by">
+          <a href="https://github.com/R3dy/RealMemory" target="_blank" rel="noreferrer" aria-label="RealMemory on GitHub, an open-source tool by RealHax">
+            <img src={`${import.meta.env.BASE_URL}brand/realhax-lockup-on-dark.svg`} alt="RealHax" width={78} height={25} />
+          </a>
+          <a href="https://github.com/R3dy/RealMemory" target="_blank" rel="noreferrer">Open source</a>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/**
+ * Narrow screens: the sidebar as a modal drawer from the left. Native
+ * <dialog> gives focus trapping, Esc to close and an inert page behind it.
+ */
+function NavDrawer({ open, onClose, group, demo }: { open: boolean; onClose: () => void; group: NavItem['group']; demo: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
-    if (open && !d.open) d.showModal();
-    else if (!open && d.open) d.close();
+    if (open && !d.open) {
+      d.showModal();
+      d.querySelector<HTMLElement>('.ui-drawer-close')?.focus();
+    } else if (!open && d.open) d.close();
   }, [open]);
-  const items = (keys: string[]) => keys.map((k) => NAV.find((n) => n.to === k)!);
   return (
     <dialog
       ref={ref}
-      className="ui-sheet"
-      aria-label="More"
+      id="ui-drawer"
+      className="ui-drawer"
+      aria-label="Navigation"
       onClose={onClose}
       onClick={(e) => {
         if (e.target === ref.current) ref.current.close();
       }}
     >
-      <div className="ui-sheet-grip" aria-hidden="true" />
-      <div className="ui-sheet-head">
-        <h2>More</h2>
-        <button type="button" className="ui-icon-btn" onClick={() => ref.current?.close()} aria-label="Close">
-          <Icon name="close" />
-        </button>
-      </div>
-      <div className="ui-nav-label">Brain</div>
-      <div className="ui-nav-group">{items(['/memories', '/forge', '/lab']).map((n) => <NavEntry key={n.to} item={n} onNavigate={onClose} />)}</div>
-      <div className="ui-nav-label">More views</div>
-      <div className="ui-nav-group">{items(['/atlas', '/live', '/memory-health']).map((n) => <NavEntry key={n.to} item={n} onNavigate={onClose} />)}</div>
-      <div className="ui-made-by" style={{ marginTop: 16 }}>
-        <img src={`${import.meta.env.BASE_URL}brand/realhax-lockup-on-dark.svg`} alt="RealHax" width={78} height={25} />
-        <a href="https://github.com/R3dy/RealMemory" target="_blank" rel="noreferrer">Open source on GitHub</a>
+      <div className="ui-drawer-inner">
+        <div className="ui-drawer-head">
+          <Link className="ui-brand" to="/" aria-label="RealMemory home" onClick={() => ref.current?.close()}>
+            <Icon name="brain" />
+            <span>RealMemory</span>
+          </Link>
+          <button type="button" className="ui-icon-btn ui-drawer-close" onClick={() => ref.current?.close()} aria-label="Close navigation">
+            <Icon name="close" />
+          </button>
+        </div>
+        {demo && (
+          <div className="rm-records rm-source ui-drawer-source">
+            <SourceMenu />
+          </div>
+        )}
+        {open && <SidebarBody group={group} drawer onNavigate={() => ref.current?.close()} />}
       </div>
     </dialog>
   );
