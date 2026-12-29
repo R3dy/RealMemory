@@ -28,6 +28,7 @@ import { runMigrations } from "./db/schema";
 import { generateUlid } from "./db/ulid";
 import { scrubSecrets } from "./scrub";
 import { computeWeight } from "./weighting";
+import { addsNothing, containsStatement } from "./lexical";
 import { loadConfig, validateConfig } from "./config";
 import { createEmbeddingProvider } from "./embeddings";
 import type { EmbeddingProvider } from "./embeddings";
@@ -129,6 +130,8 @@ interface MemoryRow {
   weight: number;
   confidence: number;
   created_at: string;
+  /** Last recall or reinforcement; null when never used since stored. */
+  last_used_at?: string | null;
   updated_at: string;
   access_count: number;
   reinforcement_count: number;
@@ -324,7 +327,8 @@ export class MemoryStore {
    * memory's `metadata.crossProjectReinforcements`; once enough distinct
    * projects have reinforced a `user_preference`/`task_pattern` memory (see
    * `crossProjectPromotionThreshold`, default 2), it is promoted to global
-   * scope so every project can see it. This is a contract change: `store()`
+   * scope so every project can see it. Until then this project gets its own
+   * row, because it cannot see the other project's. This is a contract change: `store()`
    * no longer guarantees a fresh row per call. Otherwise it computes the
    * initial composite weight, inserts the row, computes and persists its
    * embedding (best-effort, never blocks on failure), and creates any supplied
@@ -383,15 +387,19 @@ export class MemoryStore {
         const reinforcingProjects = this.config.projectId
           ? Array.from(new Set([...existing, this.config.projectId]))
           : [...existing];
-        if (this.shouldPromoteToGlobal(duplicate, reinforcingProjects)) {
-          this.promoteToGlobal(duplicate.id);
-        }
-        return this.update(duplicate.id, {
+        const promote = this.shouldPromoteToGlobal(duplicate, reinforcingProjects);
+        if (promote) this.promoteToGlobal(duplicate.id);
+        const reinforced = await this.update(duplicate.id, {
           reinforce: true,
           metadata: { crossProjectReinforcements: reinforcingProjects },
         });
+        // Not promoted: the match still belongs to the other project, where
+        // this project's recall cannot see it. Fall through and store a copy
+        // here, or what this project just learned would be lost.
+        if (promote) return reinforced;
+      } else {
+        return this.update(duplicate.id, { reinforce: true });
       }
-      return this.update(duplicate.id, { reinforce: true });
     }
 
     // 5. Identity + timestamps.
@@ -512,6 +520,10 @@ export class MemoryStore {
    *   (`DUPLICATE_TOKEN_OVERLAP`). This catches exact/near-exact text but not
    *   semantic paraphrases — it guards against accidental re-stores of the
    *   same content when vectors are unavailable.
+   *
+   * In both modes a match must also state everything the new content states
+   * ({@link addsNothing}). Similar vectors are not enough: a corrected port
+   * number is 0.97 similar to the wrong one.
    */
   private async findDuplicate(
     content: string,
@@ -542,19 +554,15 @@ export class MemoryStore {
           .prepare(`SELECT * FROM memories WHERE ${whereSql}`)
           .all(...params) as unknown as MemoryRow[];
         const threshold = this.config.duplicateSimilarityThreshold ?? 0.92;
-        let best: MemoryRow | null = null;
-        let bestSim = -1;
+        const matches: Array<{ row: MemoryRow; sim: number }> = [];
         for (const row of rows) {
           const embedding = embeddingFromBuffer(row.embedding as unknown as Uint8Array);
           if (!embedding) continue;
           const sim = cosineSimilarity(vec, embedding);
-          if (sim > bestSim) {
-            bestSim = sim;
-            best = row;
-          }
+          if (sim >= threshold && addsNothing(content, row.content)) matches.push({ row, sim });
         }
-        if (best && bestSim >= threshold) return best;
-        return null;
+        matches.sort((x, y) => y.sim - x.sim);
+        return this.preferVisible(matches.map((m) => m.row));
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         console.warn(`[realmemory] Duplicate check (embedding) failed: ${msg}`);
@@ -582,13 +590,19 @@ export class MemoryStore {
     // keyword hit never collapses an unrelated memory into a reinforcement.
     const rawScores = candidates.map((r) => -r.fts_score);
     const maxRaw = Math.max(...rawScores, 1e-9);
-    for (let i = 0; i < candidates.length; i++) {
-      const relevance = rawScores[i] / maxRaw;
-      if (relevance < DUPLICATE_KEYWORD_RELEVANCE) continue;
-      if (tokenOverlap(content, candidates[i].content) < DUPLICATE_TOKEN_OVERLAP) continue;
-      return candidates[i];
-    }
-    return null;
+    const matches = candidates.filter(
+      (c, i) =>
+        rawScores[i] / maxRaw >= DUPLICATE_KEYWORD_RELEVANCE &&
+        tokenOverlap(content, c.content) >= DUPLICATE_TOKEN_OVERLAP &&
+        addsNothing(content, c.content),
+    );
+    return this.preferVisible(matches);
+  }
+
+  /** The best match this project can already see, else the best match in another project. */
+  private preferVisible(matches: MemoryRow[]): MemoryRow | null {
+    const visible = matches.find((m) => m.project_id === null || m.project_id === (this.config.projectId ?? null));
+    return visible ?? matches[0] ?? null;
   }
 
   /**
@@ -1079,7 +1093,7 @@ export class MemoryStore {
     const db = this.requireDb();
     const now = new Date().toISOString();
     const bumpStmt = db.prepare(
-      "UPDATE memories SET access_count = access_count + 1, weight = ?, updated_at = ? WHERE id = ?",
+      "UPDATE memories SET access_count = access_count + 1, weight = ?, last_used_at = ?, updated_at = ? WHERE id = ?",
     );
 
     const results: RecallResult[] = [];
@@ -1090,7 +1104,7 @@ export class MemoryStore {
       // to preserve the stored "intrinsic" weight semantics).
       const newWeight = computeWeight(
         {
-          createdAt: row.created_at,
+          createdAt: now, // being recalled is a use: the age restarts
           accessCount: row.access_count + 1,
           reinforcementCount: row.reinforcement_count,
           confidence: row.confidence,
@@ -1098,9 +1112,9 @@ export class MemoryStore {
         1.0,
         { decayHalfLifeDays: this.decayHalfLifeDays },
       );
-      bumpStmt.run(newWeight, now, row.id);
+      bumpStmt.run(newWeight, now, now, row.id);
 
-      const memory = rowToMemory({ ...row, access_count: row.access_count + 1, weight: newWeight });
+      const memory = rowToMemory({ ...row, access_count: row.access_count + 1, weight: newWeight, last_used_at: now });
       resultIds.add(memory.id);
       results.push({
         memory,
@@ -1339,10 +1353,9 @@ export class MemoryStore {
       // reinforcement_count, then recompute its weight.
       const src = db
         .prepare(
-          "SELECT created_at, access_count, reinforcement_count, confidence FROM memories WHERE id = ?",
+          "SELECT access_count, reinforcement_count, confidence FROM memories WHERE id = ?",
         )
         .get(sourceId) as {
-          created_at: string;
           access_count: number;
           reinforcement_count: number;
           confidence: number;
@@ -1352,7 +1365,7 @@ export class MemoryStore {
       const newReinforcementCount = src.reinforcement_count + 1;
       const newWeight = computeWeight(
         {
-          createdAt: src.created_at,
+          createdAt: now,
           accessCount: src.access_count,
           reinforcementCount: newReinforcementCount,
           confidence: clampedConfidence,
@@ -1361,17 +1374,18 @@ export class MemoryStore {
         { decayHalfLifeDays: this.decayHalfLifeDays },
       );
       db.prepare(
-        "UPDATE memories SET reinforcement_count = ?, confidence = ?, weight = ?, updated_at = ? WHERE id = ?",
-      ).run(newReinforcementCount, clampedConfidence, newWeight, now, sourceId);
+        "UPDATE memories SET reinforcement_count = ?, confidence = ?, weight = ?, last_used_at = ?, updated_at = ? WHERE id = ?",
+      ).run(newReinforcementCount, clampedConfidence, newWeight, now, now, sourceId);
     } else if (type === "contradicts") {
       // Decay the TARGET memory's confidence by 10% of its current value, then
       // recompute its weight. The SOURCE is unaffected.
       const tgt = db
         .prepare(
-          "SELECT created_at, access_count, reinforcement_count, confidence FROM memories WHERE id = ?",
+          "SELECT created_at, last_used_at, access_count, reinforcement_count, confidence FROM memories WHERE id = ?",
         )
         .get(targetId) as {
           created_at: string;
+          last_used_at: string | null;
           access_count: number;
           reinforcement_count: number;
           confidence: number;
@@ -1380,7 +1394,7 @@ export class MemoryStore {
       const clampedConfidence = Math.max(0, Math.min(1, newConfidence));
       const newWeight = computeWeight(
         {
-          createdAt: tgt.created_at,
+          createdAt: tgt.last_used_at ?? tgt.created_at,
           accessCount: tgt.access_count,
           reinforcementCount: tgt.reinforcement_count,
           confidence: clampedConfidence,
@@ -1489,12 +1503,13 @@ export class MemoryStore {
           for (let j = i + 1; j < group.length; j++) {
             if (merged.has(group[j].id)) continue;
             // Check if this pair is a near-duplicate (normalized content match).
-            const a = group[i].content.trim().toLowerCase().slice(0, 500);
-            const b = group[j].content.trim().toLowerCase().slice(0, 500);
-            if (a === b || (a.length > 20 && b.length > 20 && (a.includes(b) || b.includes(a)))) {
-              // Merge: reinforce the higher-weight, archive the lower-weight.
-              const higher = group[i].weight >= group[j].weight ? group[i] : group[j];
-              const lower = group[i].weight >= group[j].weight ? group[j] : group[i];
+            const [first, second] = group[i].weight >= group[j].weight ? [group[i], group[j]] : [group[j], group[i]];
+            const firstHasAll = containsStatement(first.content, second.content);
+            if (firstHasAll || containsStatement(second.content, first.content)) {
+              // Merge: keep the one that says everything (the higher-weight
+              // one when they say the same), archive the other.
+              const higher = firstHasAll ? first : second;
+              const lower = firstHasAll ? second : first;
               try {
                 // Reinforce the higher (increment reinforcement_count + recompute weight).
                 this.db
@@ -1509,7 +1524,7 @@ export class MemoryStore {
               } catch {
                 // Skip this pair on error.
               }
-              break; // Move to the next i.
+              if (merged.has(group[i].id)) break; // Move to the next i.
             }
           }
         }
@@ -1696,9 +1711,15 @@ export class MemoryStore {
     }
 
     // 4b. Recompute weight when reinforcing (or when confidence changed).
+    //     A reinforcement is a use, so the memory's age restarts.
+    const now = new Date().toISOString();
+    if (reinforcementIncrement > 0) {
+      sets.push("last_used_at = ?");
+      params.push(now);
+    }
     if (patch.reinforce === true || typeof newConfidence === "number") {
       const projectedMemory = {
-        createdAt: row.created_at,
+        createdAt: reinforcementIncrement > 0 ? now : row.last_used_at ?? row.created_at,
         accessCount: row.access_count,
         reinforcementCount: row.reinforcement_count + reinforcementIncrement,
         confidence: typeof newConfidence === "number" ? newConfidence : row.confidence,
@@ -1711,7 +1732,6 @@ export class MemoryStore {
     }
 
     // 5. Always update updated_at.
-    const now = new Date().toISOString();
     sets.push("updated_at = ?");
     params.push(now);
 
@@ -1755,7 +1775,9 @@ export class MemoryStore {
 
   /**
    * Recompute every active memory's composite weight and archive any whose
-   * weight has dropped below the configured `archiveThreshold`. Call this on a
+   * weight has dropped below the configured `archiveThreshold`. Age counts from
+   * the last use (recall or reinforcement), or from creation when a memory was
+   * never used, so knowledge in regular use does not expire. Call this on a
    * timer in a long-lived app to keep the store from accumulating stale,
    * low-weight memories.
    */
@@ -1764,12 +1786,13 @@ export class MemoryStore {
 
     const rows = db
       .prepare(
-        `SELECT id, created_at, access_count, reinforcement_count, confidence
+        `SELECT id, created_at, last_used_at, access_count, reinforcement_count, confidence
          FROM memories WHERE status = 'active'`,
       )
       .all() as Array<{
         id: string;
         created_at: string;
+        last_used_at: string | null;
         access_count: number;
         reinforcement_count: number;
         confidence: number;
@@ -1785,7 +1808,7 @@ export class MemoryStore {
     for (const row of rows) {
       const weight = computeWeight(
         {
-          createdAt: row.created_at,
+          createdAt: row.last_used_at ?? row.created_at,
           accessCount: row.access_count,
           reinforcementCount: row.reinforcement_count,
           confidence: row.confidence,

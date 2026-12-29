@@ -1,4 +1,4 @@
-import { MemoryStoreConfig, StoreInput, Memory, MemoryWithRelations, ListQuery, ListResult, ForgetResult, MemoryType, RecallQuery, RecallResult, SearchQuery, SearchResult, RelationshipType, Relationship, UpdatePatch } from './types.cjs';
+import { MemoryStoreConfig, StoreInput, Memory, MemoryWithRelations, ListQuery, ListResult, ForgetResult, MemoryType, RecallQuery, RecallResult, SearchQuery, SearchResult, RelationshipType, Relationship, UpdatePatch } from './types.js';
 
 /**
  * Unified database connection interface — the common shape returned by
@@ -91,7 +91,8 @@ declare class MemoryStore {
      * memory's `metadata.crossProjectReinforcements`; once enough distinct
      * projects have reinforced a `user_preference`/`task_pattern` memory (see
      * `crossProjectPromotionThreshold`, default 2), it is promoted to global
-     * scope so every project can see it. This is a contract change: `store()`
+     * scope so every project can see it. Until then this project gets its own
+     * row, because it cannot see the other project's. This is a contract change: `store()`
      * no longer guarantees a fresh row per call. Otherwise it computes the
      * initial composite weight, inserts the row, computes and persists its
      * embedding (best-effort, never blocks on failure), and creates any supplied
@@ -127,8 +128,14 @@ declare class MemoryStore {
      *   (`DUPLICATE_TOKEN_OVERLAP`). This catches exact/near-exact text but not
      *   semantic paraphrases — it guards against accidental re-stores of the
      *   same content when vectors are unavailable.
+     *
+     * In both modes a match must also state everything the new content states
+     * ({@link addsNothing}). Similar vectors are not enough: a corrected port
+     * number is 0.97 similar to the wrong one.
      */
     private findDuplicate;
+    /** The best match this project can already see, else the best match in another project. */
+    private preferVisible;
     /**
      * Whether a near-duplicate memory should be promoted to global scope after a
      * cross-project reinforcement. Requires a promotable type
@@ -277,7 +284,9 @@ declare class MemoryStore {
     setMeta(key: string, value: string): Promise<void>;
     /**
      * Recompute every active memory's composite weight and archive any whose
-     * weight has dropped below the configured `archiveThreshold`. Call this on a
+     * weight has dropped below the configured `archiveThreshold`. Age counts from
+     * the last use (recall or reinforcement), or from creation when a memory was
+     * never used, so knowledge in regular use does not expire. Call this on a
      * timer in a long-lived app to keep the store from accumulating stale,
      * low-weight memories.
      */

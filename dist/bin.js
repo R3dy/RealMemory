@@ -12,13 +12,13 @@ import {
   runRecallTrace,
   startBrowserServer,
   startMcpServer
-} from "./chunk-HUNLQBVZ.js";
+} from "./chunk-XICMXNRO.js";
 import {
   buildReflexCache,
   decideAction,
   matchCall,
   printDoctorTable
-} from "./chunk-7RRT2GCF.js";
+} from "./chunk-3KXUJI5R.js";
 import {
   resetAffect
 } from "./chunk-UJBYGW3C.js";
@@ -28,7 +28,7 @@ import {
   generateUlid,
   loadConfig,
   parseSummarizationResponse
-} from "./chunk-3RFQ63YY.js";
+} from "./chunk-YN6S4675.js";
 import "./chunk-B5S5KXU7.js";
 import "./chunk-KBPDWWWR.js";
 import {
@@ -1006,6 +1006,25 @@ function short(m, extra = "") {
   const text = m.content.length > 500 ? `${m.content.slice(0, 497)}...` : m.content;
   return `- [${m.id}] (${m.type}${m.scope === "global" ? ", global" : ""}${extra}) ${text.replace(/\s+/g, " ")}`;
 }
+function supersededBy(db, ids) {
+  if (!ids.length) return /* @__PURE__ */ new Map();
+  const rows = db.prepare(
+    `SELECT r.target_id AS old, r.source_id AS new FROM relationships r
+       JOIN memories m ON m.id = r.source_id AND m.status = 'active'
+       WHERE r.type = 'contradicts' AND r.target_id IN (${ids.map(() => "?").join(", ")})
+       ORDER BY r.created_at ASC`
+  ).all(...ids);
+  return new Map(rows.map((x) => [x.old, x.new]));
+}
+function recalled(db, entries, showScore = false) {
+  const old = supersededBy(db, entries.map((e) => e.id));
+  return [...entries.filter((e) => !old.has(e.id)), ...entries.filter((e) => old.has(e.id))].map(
+    (e) => short(
+      { id: e.id, type: e.type, content: e.content, weight: e.weight, scope: e.scope },
+      `${showScore && e.score !== void 0 ? `, score ${e.score}` : ""}${old.has(e.id) ? `, OUTDATED: replaced by ${old.get(e.id)}` : ""}`
+    )
+  );
+}
 function profileBlock(profile) {
   if (!profile) return ["No agent profile is set for this project. Work as a careful general-purpose engineer."];
   const lines = [`Profile: ${profile.name} (\`${profile.slug}\`)`];
@@ -1044,13 +1063,16 @@ function createAgentTools(root, opts = {}) {
         out.push("", "## You", ...profileBlock(profile));
         const rules = listKnowledge(db(), { status: "active" }).filter((k) => k.projectId === project.id || k.scope === "global");
         const prefs = await store.search({ types: ["user_preference", "task_pattern"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: 8 });
-        if (rules.length || prefs.memories.length) {
+        const oldPrefs = supersededBy(db(), prefs.memories.map((m) => m.id));
+        const current = prefs.memories.filter((m) => !oldPrefs.has(m.id));
+        if (rules.length || current.length) {
           out.push("", "## Rules and preferences in force");
           for (const k of rules.slice(0, 6)) out.push(`- [${k.code}] ${ruleText(k).replace(/\s+/g, " ")}`);
-          for (const m of prefs.memories) out.push(short(m));
+          for (const m of current) out.push(short(m));
         }
         const recent = await store.search({ types: ["session_summary", "codebase_fact"], scope: "project", sortBy: "created", sortOrder: "desc", limit: 12 });
-        const notable = recent.memories.filter((m) => m.type === "session_summary" || m.category === "decision" || m.category === "correction").slice(0, 5);
+        const oldRecent = supersededBy(db(), recent.memories.map((m) => m.id));
+        const notable = recent.memories.filter((m) => !oldRecent.has(m.id)).filter((m) => m.type === "session_summary" || m.category === "decision" || m.category === "correction").slice(0, 5);
         if (notable.length) {
           out.push("", "## Recent decisions and checkpoints");
           for (const m of notable) out.push(short(m, `, ${m.createdAt.slice(0, 10)}`));
@@ -1059,7 +1081,7 @@ function createAgentTools(root, opts = {}) {
           const trace = await runRecallTrace(store, { query: p.task, scope: "all", limit: p.limit, origin: "agent" });
           out.push("", `## Relevant to: ${p.task.trim()}`);
           if (trace.selected.length === 0) out.push("Nothing stored matches this task yet.");
-          for (const e of trace.selected) out.push(short({ id: e.id, type: e.type, content: e.content, weight: e.weight, scope: e.scope }));
+          out.push(...recalled(db(), trace.selected));
           for (const e of trace.related.slice(0, 4)) out.push(`  - linked (${e.relationship ?? "related"}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
         } else {
           const top = await store.search({ scope: "project", sortBy: "weight", sortOrder: "desc", limit: p.limit });
@@ -1082,7 +1104,7 @@ function createAgentTools(root, opts = {}) {
         const { store } = requireProject(s);
         const trace = await runRecallTrace(store, { query: p.query, scope: p.scope, limit: p.limit, types: p.types, origin: "agent" });
         if (!trace.selected.length) return `No memories match "${p.query}". If you find the answer, report it.`;
-        const out = trace.selected.map((e) => short({ id: e.id, type: e.type, content: e.content, weight: e.weight, scope: e.scope }, e.score !== void 0 ? `, score ${e.score}` : ""));
+        const out = recalled(db(), trace.selected, true);
         for (const e of trace.related.slice(0, 5)) out.push(`  - linked (${e.relationship ?? "related"}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
         return out.join("\n");
       }
@@ -1102,7 +1124,7 @@ function createAgentTools(root, opts = {}) {
         let superseded = null;
         if (p.supersedes) superseded = visible(s, p.supersedes);
         const refType = p.ref ? /^https?:/.test(p.ref) ? "url" : /^#?\d+$/.test(p.ref) ? "pr" : /^[0-9a-f]{7,40}$/.test(p.ref) ? "commit" : "file" : void 0;
-        const before = db().prepare("SELECT 1 FROM memories WHERE content = ? AND status = 'active'").get(p.content.trim());
+        const before = new Set(db().prepare("SELECT id FROM memories").all().map((x) => x.id));
         const m = await storeMemory(
           store,
           {
@@ -1118,7 +1140,7 @@ function createAgentTools(root, opts = {}) {
           `report:${p.kind}`,
           actor(s)
         );
-        const lines = [`${before ? "Reinforced" : "Recorded"} ${p.kind} as [${m.id}] (${m.type}) in ${project.name}.`];
+        const lines = [`${before.has(m.id) ? "Already known, so reinforced instead of adding" : "Recorded"} ${p.kind} as [${m.id}] (${m.type}) in ${project.name}.`];
         if (superseded && superseded.id !== m.id) {
           try {
             await relateMemories(store, m.id, superseded.id, "contradicts", `correction by ${actor(s)}`);
@@ -1126,6 +1148,9 @@ function createAgentTools(root, opts = {}) {
           }
           await deweightMemory(store, superseded.id, `superseded by ${m.id}`);
           lines.push(`Weakened the superseded memory [${superseded.id}] and linked it as contradicted.`);
+        }
+        if (superseded && superseded.id === m.id) {
+          lines.push("Nothing was corrected: the new text states the same thing as the memory it should replace. Report again and say what is different.");
         }
         if (p.command || p.filePath) lines.push("check_action will now surface this when a matching action comes up.");
         return lines.join("\n");
@@ -1139,6 +1164,8 @@ function createAgentTools(root, opts = {}) {
         const p = checkActionSchema.parse(args);
         const { store } = requireProject(s);
         const cache = await buildReflexCache(store);
+        const oldRules = supersededBy(db(), cache.rules.map((x) => x.memoryId));
+        cache.rules = cache.rules.filter((x) => !oldRules.has(x.memoryId));
         const callArgs = {};
         if (p.command) callArgs.command = p.command;
         if (p.filePath) callArgs.filePath = p.filePath;
@@ -1152,7 +1179,8 @@ function createAgentTools(root, opts = {}) {
         }
         const query = [p.action, p.command, p.filePath].filter(Boolean).join(" ");
         const related = await store.recall({ query, scope: "all", limit: 4, types: ["lesson_learned", "user_preference", "task_pattern"], traverse: false });
-        const extra = related.filter((r) => r.memory.id !== rule?.memoryId);
+        const oldRelated = supersededBy(db(), related.map((x) => x.memory.id));
+        const extra = related.filter((r) => r.memory.id !== rule?.memoryId && !oldRelated.has(r.memory.id));
         if (extra.length) {
           out.push(rule ? "Also consider:" : "No hard rule matched. Related lessons and preferences:");
           for (const r of extra) out.push(short(r.memory));
