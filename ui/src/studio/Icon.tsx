@@ -23,6 +23,8 @@ const ICONS: Record<string, string> = {
   flask: '<path d="M9 2h6m-5 0v7L4 19c-1 2 0 3 2 3h12c2 0 3-1 2-3L14 9V2M7 15h10M9 18h1m4 1h1"/>',
   warning: '<path d="m12 3 10 18H2L12 3Z"/><path d="M12 9v5m0 3v1"/>',
   close: '<path d="m5 5 14 14M19 5 5 19"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  back: '<path d="m15 5-7 7 7 7"/>',
   archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',

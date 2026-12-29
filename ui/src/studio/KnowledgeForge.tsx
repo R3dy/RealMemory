@@ -7,6 +7,7 @@ import MemoryDialog from './MemoryDialog';
 import { canCommand, command, useStudio, type ConsolidationRun, type Knowledge, type KnowledgeDetail } from './api';
 import { DEMO_EPISODES, DEMO_KNOWLEDGE_DETAIL } from './demo';
 import { codeFor, fmtTime, splitContent } from './systems';
+import { Segmented } from './kit';
 
 type Tab = 'rule' | 'evidence' | 'exceptions';
 
@@ -42,6 +43,8 @@ export default function KnowledgeForge() {
   const setTab = (t: Tab) => setView((v) => ({ id: selectedId, tab: t, picked: v.id === selectedId ? v.picked : null }));
   const setPickedSource = (p: string | null) => setView((v) => ({ id: selectedId, tab: v.id === selectedId ? v.tab : 'rule', picked: p }));
   const [runOpen, setRunOpen] = useState(!!params.get('ids'));
+  // Phones show one column at a time: the rule first, its experience and understanding a tap away.
+  const [pane, setPane] = useState<'rule' | 'experience' | 'understanding'>('rule');
   const [act, setAct] = useState<'promote' | 'reject' | 'edit' | 'versions' | null>(null);
   const [inspect, setInspect] = useState<string | null>(null);
   const run = list.data?.runs[0] ?? null;
@@ -129,6 +132,18 @@ export default function KnowledgeForge() {
       </div>
 
       {live && items.length > 1 && (
+        <label className="rm-k-select">
+          <span>Rule</span>
+          <select className="ui-input" value={selectedId ?? ''} onChange={(e) => select(e.target.value)}>
+            {items.map((it) => (
+              <option key={it.id} value={it.id}>
+                {it.code} v{it.version} · {it.title}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {live && items.length > 1 && (
         <div className="rm-k-tabs" role="tablist" aria-label="Knowledge items">
           {items.map((it) => (
             <button key={it.id} type="button" role="tab" aria-selected={it.id === selectedId} className={it.id === selectedId ? 'selected' : ''} onClick={() => select(it.id)}>
@@ -152,7 +167,21 @@ export default function KnowledgeForge() {
           </button>
         </div>
       ) : (
-        <div className="forge-flow">
+        <>
+        <div className="rm-forge-panes">
+          <Segmented
+            name="forge-pane"
+            label="Show"
+            value={pane}
+            onChange={setPane}
+            options={[
+              { value: 'rule', label: 'Rule' },
+              { value: 'experience', label: `Experience · ${cards.length}` },
+              { value: 'understanding', label: 'Pattern' },
+            ]}
+          />
+        </div>
+        <div className="forge-flow" data-pane={pane}>
           <div className="episodes-column">
             <div className="column-heading">
               <span className="stage-symbol coral-symbol">
@@ -388,6 +417,7 @@ export default function KnowledgeForge() {
             </button>
           </div>
         </div>
+        </>
       )}
 
       {k && (

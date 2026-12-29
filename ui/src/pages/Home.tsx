@@ -221,7 +221,7 @@ export default function Home() {
           )}
         </p>
 
-        <div className="pointer-events-auto mt-4 flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar sm:flex-wrap sm:overflow-visible">
+        <div className="pointer-events-auto mt-4 flex flex-wrap items-center gap-2 pb-1">
           {gl && (
             <div className="rm-seg shrink-0" role="group" aria-label="View">
               <button type="button" aria-pressed={view === 'cortex'} onClick={() => setView('cortex')}>
@@ -232,14 +232,15 @@ export default function Home() {
               </button>
             </div>
           )}
-          <label className="relative flex h-[36px] min-w-[180px] items-center sm:min-w-[220px]">
+          <label className="relative flex h-[40px] min-w-0 flex-1 basis-[170px] items-center sm:h-[36px] sm:flex-none sm:basis-auto sm:min-w-[220px]">
             <Search size={14} className="pointer-events-none absolute left-3 text-faint" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Highlight memories…"
-              className="rm-input h-[36px] pl-8 text-[13px]"
+              className="rm-input h-[40px] pl-8 text-[16px] sm:h-[36px] sm:text-[13px]"
               aria-label="Highlight memories"
+              type="search"
             />
           </label>
           <div className="rm-seg shrink-0" role="group" aria-label="Color by">

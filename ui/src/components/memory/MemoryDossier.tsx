@@ -70,7 +70,7 @@ export default function MemoryDossier({
             "text-hi",
             dense
               ? "text-[17px] leading-[1.5]"
-              : "text-[20px] leading-[1.5] tracking-[-0.01em]",
+              : "text-[17px] leading-[1.6] tracking-[-0.005em] [overflow-wrap:anywhere] md:text-[20px] md:leading-[1.5]",
           )}
         >
           {m.content}

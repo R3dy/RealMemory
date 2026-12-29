@@ -91,7 +91,7 @@ export default function Health() {
   return (
     <div className="safe-bottom mx-auto w-full max-w-[1320px] px-4 pb-20 pt-8 sm:px-8 sm:pt-12">
       {/* verdict */}
-      <section className="grid items-end gap-10 lg:grid-cols-[1fr_auto]">
+      <section className="grid grid-cols-[minmax(0,1fr)] items-end gap-10 lg:grid-cols-[minmax(0,1fr)_auto]">
         <div>
           <p className="rm-eyebrow">Memory health · last {h.days} days</p>
           <h1 className="rm-display mt-4 text-[clamp(34px,4.6vw,60px)]">
@@ -114,7 +114,7 @@ export default function Health() {
       </section>
 
       {/* the three signals */}
-      <section className="mt-12 grid gap-px overflow-hidden rounded-[18px] border border-line bg-line md:grid-cols-3">
+      <section className="mt-12 grid grid-cols-[minmax(0,1fr)] gap-px overflow-hidden rounded-[18px] border border-line bg-line lg:grid-cols-3">
         <Signal
           label="Finds the right memory"
           value={`${Math.round(h.recall * 100)}%`}
@@ -144,7 +144,7 @@ export default function Health() {
         <h2 className="rm-display mt-4 text-[clamp(26px,3vw,40px)]">
           Mistakes caught before they happened<span className="dot">.</span>
         </h2>
-        <div className="mt-8 grid gap-6 lg:grid-cols-2">
+        <div className="mt-8 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2">
           <div className="rm-card p-6">
             <div className="flex items-baseline justify-between">
               <p className="text-[15px] font-semibold text-hi">Reflexes</p>
@@ -193,10 +193,10 @@ export default function Health() {
         <h2 className="rm-display mt-4 text-[clamp(26px,3vw,40px)]">
           Unused memories fade on their own<span className="dot">.</span>
         </h2>
-        <div className="mt-8 grid gap-6 lg:grid-cols-[1fr_1.1fr]">
+        <div className="mt-8 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
           <div className="rm-card p-6">
             <p className="text-[15px] font-semibold text-hi">Archiving soon, if nobody uses them</p>
-            <div className="mt-5 grid grid-cols-4 gap-px overflow-hidden rounded-[12px] border border-line bg-line">
+            <div className="mt-5 grid grid-cols-2 gap-px overflow-hidden rounded-[12px] border border-line bg-line sm:grid-cols-4">
               {forecast.buckets.map((d, i) => (
                 <div key={d} className="bg-surface px-3 py-3">
                   <p className="rm-label">{d} days</p>
@@ -216,7 +216,7 @@ export default function Health() {
             </ul>
           </div>
           <div className="rm-card p-6">
-            <div className="flex items-baseline justify-between">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
               <p className="text-[15px] font-semibold text-hi">How strong everything is</p>
               <p className="rm-label">{memories.length} memories</p>
             </div>
