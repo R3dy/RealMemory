@@ -1,5 +1,26 @@
 # Does RealMemory make agents better?
 
+**Yes.** Two rounds, two projects, 1,152 agent sessions. Share of held-out
+checks a fresh agent got right on its first try:
+
+| | No retention | Previous release | Current | Current against no retention |
+|---|---|---|---|---|
+| Round 1 (parcels) | 0% | 54% | 59% | +59 points, p = 0.008, 8 of 8 brains |
+| Round 2 (festival) | 0% | 61% | 71% | +71 points, p = 0.008, 8 of 8 brains |
+
+"Current" in round 1 is the code before the `get_context` fix. What this does
+**not** show:
+
+- **That this release beats the previous one overall.** That was a primary
+  hypothesis of round 2 and it missed: 57% against 73%, +16 points,
+  p = 0.14. The one difference that did show is on rules that changed (48%
+  against 79%, p = 0.016), a secondary test that found nothing in round 1.
+- **That it beats other ways to keep notes**, such as a notes file in the
+  repository. Not tested.
+- **Other models, real projects or long time spans.** One small model
+  (`claude-haiku-5-5`), invented rules, brains of about 60 memories, all within
+  hours. Decay over months is covered by unit tests only.
+
 A controlled experiment with real agents. A coding agent joins a project with
 eight house rules that are written down nowhere it can look. It only finds out
 about a rule when a reviewer rejects its work. Every session is a new process
@@ -94,6 +115,24 @@ stand. The change phase and everything after it (68 sessions) was discarded in
 **every** arm and replicate, broken or not, and rerun from the saved trained
 brains. The discarded sessions are in `results/round2-discarded.jsonl`. The
 runner now waits out an outage. The product code did not change.
+
+## Round 2 result
+
+Full numbers: [results/round2.txt](results/round2.txt).
+
+| | Result | |
+|---|---|---|
+| H1 learning (primary) | 0% to 71%, 95% interval +51 to +90 points, p = 0.0078 (Holm 0.023) | held |
+| H2 improving (primary) | 0% the first time a rule comes up, 48% the second; without retention 0% and 0%; p = 0.0078 (Holm 0.023) | held |
+| H5 beats the previous release (primary) | 57% to 73%, interval -6 to +36 points, p = 0.14 | **missed** |
+| H3 changing its mind | 48% to 79%, p = 0.016 | held |
+| H4 not forgetting | 0% to 72%, p = 0.0078 | held |
+
+So the claim that this release teaches agents better than the last one is
+withdrawn as promised, until a larger run shows it. What the `get_context` fix
+did do is visible in the diagnosis: misses where the lesson was stored but never
+shown went from 42 (previous release) to 2. Nearly every remaining miss is a
+lesson the agent was shown and did not apply.
 
 ## Run it
 
