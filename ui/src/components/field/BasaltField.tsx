@@ -21,7 +21,8 @@ export interface FieldInsets {
 
 export interface BasaltFieldHandle {
   flyTo: (island: string) => void;
-  focusMemory: (id: string) => void;
+  /** Centre a memory; `coverBottom` px at the bottom are hidden by a sheet. */
+  focusMemory: (id: string, coverBottom?: number) => void;
   fit: () => void;
   zoomBy: (factor: number) => void;
 }
@@ -206,14 +207,14 @@ const BasaltField = forwardRef<BasaltFieldHandle, Props>(function BasaltField(
           }),
         );
       },
-      focusMemory: (id: string) => {
+      focusMemory: (id: string, coverBottom = 0) => {
         const col = columns.find((c) => c.m.id === id);
         if (!col) return;
         const c = cam.current;
         const { w, h } = sizeRef.current;
         const scale = Math.max(c.scale, 18);
         const tx = insets.left + (w - insets.left - insets.right) / 2;
-        const ty = insets.top + (h - insets.top - insets.bottom) / 2;
+        const ty = insets.top + (h - insets.top - Math.max(insets.bottom, coverBottom)) / 2;
         const sy = col.y * SQUASH - (MIN_H + col.m.weight * MAX_H) / 2;
         animateCam({ scale, ox: tx - col.x * scale, oy: ty - sy * scale });
       },

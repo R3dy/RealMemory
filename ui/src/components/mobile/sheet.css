@@ -1,0 +1,165 @@
+/* Phone bottom sheets: one look for the modal settings sheets (Display,
+   Filters, Help) and the memory reader on the map. */
+
+.rm-sheet {
+  position: fixed;
+  inset: auto 0 0 0;
+  width: 100%;
+  max-width: 100%;
+  max-height: calc(100dvh - var(--topbar, 56px) - 12px);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid rgba(205, 215, 220, 0.1);
+  border-radius: 20px 20px 0 0;
+  background: #131a20;
+  color: var(--steel, #cdd7dc);
+  box-shadow: 0 -24px 60px -20px rgba(0, 0, 0, 0.8);
+  overflow: hidden;
+}
+.rm-sheet[open] { display: flex; flex-direction: column; animation: rm-sheet-in 0.26s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.rm-sheet::backdrop { background: rgba(5, 7, 10, 0.62); animation: rm-fade-in 0.2s ease-out; }
+@keyframes rm-sheet-in { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes rm-fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+.rm-sheet-grab {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 2px;
+  touch-action: none;
+  cursor: grab;
+}
+.rm-sheet-grab::before { content: ''; width: 40px; height: 4px; border-radius: 4px; background: #3a434e; }
+
+.rm-sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 10px 20px;
+  touch-action: none;
+}
+.rm-sheet-head h2 { flex: 1; min-width: 0; font: 600 18px/1.25 'Bricolage Grotesque', sans-serif; color: #f4f2ee; letter-spacing: -0.01em; }
+
+.rm-sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px 20px 20px;
+}
+.rm-sheet-foot {
+  display: flex;
+  gap: 10px;
+  padding: 12px 20px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid rgba(205, 215, 220, 0.08);
+  background: #131a20;
+}
+.rm-sheet-foot > * { flex: 1; }
+.rm-sheet-body:last-child { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+
+/* round icon button used in sheets and the map's touch controls */
+.rm-touch-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 12px;
+  border: 1px solid rgba(205, 215, 220, 0.12);
+  background: rgba(19, 26, 32, 0.86);
+  color: #cdd7dc;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.rm-touch-btn:hover, .rm-touch-btn:active { color: #f4f2ee; border-color: rgba(205, 215, 220, 0.24); background: rgba(37, 42, 52, 0.92); }
+.rm-touch-btn:focus-visible { outline: 2px solid #fa2f4c; outline-offset: 2px; }
+.rm-touch-stack { display: flex; flex-direction: column; overflow: hidden; border-radius: 14px; border: 1px solid rgba(205, 215, 220, 0.12); background: rgba(19, 26, 32, 0.86); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.rm-touch-stack .rm-touch-btn { border: 0; border-radius: 0; background: transparent; }
+.rm-touch-stack .rm-touch-btn + .rm-touch-btn { border-top: 1px solid rgba(205, 215, 220, 0.1); }
+
+/* option rows inside a settings sheet */
+.rm-sheet-section + .rm-sheet-section { margin-top: 22px; }
+.rm-sheet-section > h3 { margin-bottom: 10px; font: 500 11px/1 'JetBrains Mono', monospace; letter-spacing: 0.14em; text-transform: uppercase; color: #9ba5a7; }
+.rm-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 14px;
+  border: 1px solid rgba(205, 215, 220, 0.1);
+  border-radius: 12px;
+  background: #192029;
+  text-align: left;
+  color: #cdd7dc;
+}
+.rm-option + .rm-option { margin-top: 8px; }
+.rm-option b { display: block; font-weight: 500; font-size: 15px; color: #e6ecf0; }
+.rm-option small { display: block; margin-top: 2px; font-size: 13px; color: #9ba5a7; line-height: 1.35; }
+.rm-option[aria-pressed='true'], .rm-option[aria-checked='true'] { border-color: rgba(250, 47, 76, 0.55); background: rgba(250, 47, 76, 0.07); }
+.rm-option .rm-option-mark { margin-left: auto; width: 20px; height: 20px; flex: none; border-radius: 50%; border: 1.5px solid #4a535e; display: grid; place-items: center; }
+.rm-option[aria-pressed='true'] .rm-option-mark, .rm-option[aria-checked='true'] .rm-option-mark { border-color: #fa2f4c; background: #fa2f4c; }
+.rm-option[aria-pressed='true'] .rm-option-mark::after, .rm-option[aria-checked='true'] .rm-option-mark::after { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #131a20; }
+
+/* removable chips that show active choices on the main screen */
+.rm-active-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 6px 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(250, 47, 76, 0.4);
+  background: rgba(250, 47, 76, 0.08);
+  color: #f4f2ee;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.rm-active-chip svg { color: #ff8a9b; }
+
+/* the memory reader on the map: peek, read, close */
+.rm-reader {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 65;
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--topbar, 56px));
+  border-top: 1px solid rgba(205, 215, 220, 0.12);
+  border-radius: 20px 20px 0 0;
+  background: #131a20;
+  box-shadow: 0 -24px 60px -18px rgba(0, 0, 0, 0.85);
+  will-change: transform;
+}
+.rm-reader.is-settling { transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1), border-radius 0.3s; }
+.rm-reader.is-full { border-radius: 0; }
+.rm-reader-head { display: flex; align-items: center; gap: 6px; padding: 0 10px 8px 16px; touch-action: none; }
+.rm-reader-body { flex: 1; min-height: 0; overflow: hidden; padding: 4px 20px 0; overscroll-behavior: contain; }
+.rm-reader.is-full .rm-reader-body { overflow-y: auto; padding-bottom: calc(28px + env(safe-area-inset-bottom)); }
+.rm-reader-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 28px 20px calc(14px + env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, rgba(19, 26, 32, 0), #131a20 38%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rm-sheet[open], .rm-sheet::backdrop { animation: none; }
+  .rm-reader.is-settling { transition: none; }
+}
+
+/* segmented control sized for a thumb */
+.rm-seg.rm-seg-touch { height: 44px; padding: 3px; }
+.rm-seg.rm-seg-touch > button { height: 100%; padding: 0 14px; font-size: 14px; border-radius: 9px; }
+
+/* lobe labels on the cortex read at arm's length on a phone */
+@media (max-width: 767px) {
+  .rm-lobe-label { font-size: 12px; padding: 5px 10px 5px 9px; gap: 9px; }
+}
+.rm-option.is-multi .rm-option-mark { border-radius: 6px; }
+.rm-option.is-multi[aria-checked='true'] .rm-option-mark::after { width: 10px; height: 6px; border-radius: 0; background: none; border: 2px solid #131a20; border-top: 0; border-right: 0; transform: translateY(-1px) rotate(-45deg); }

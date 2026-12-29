@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
-import { ArrowLeft, BrainCircuit, Search, X } from 'lucide-react';
+import { ArrowLeft, BrainCircuit, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ActionSheet, SheetOption, SheetSection } from '@/components/mobile/ActionSheet';
 import MemoryDossier from '@/components/memory/MemoryDossier';
 import { Hex, WeightBar } from '@/components/memory/parts';
 import { getMemory, type Memory, type MemoryType } from '@/lib/data';
@@ -52,6 +53,9 @@ export default function Memories() {
   // The list and the record sit side by side only from 1024px; below that the
   // record opens as its own screen so neither column is squeezed.
   const isMobile = useIsMobile(1024);
+  // Phones keep search and strength in view and move kinds, domain and sort into a sheet.
+  const isPhone = useIsMobile();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const location = useLocation();
   const [q, setQ] = useSessionState('rm.memories.q', '');
   const [strength, setStrength] = useSessionState<'all' | Strength>('rm.memories.strength', 'all');
@@ -149,7 +153,7 @@ export default function Memories() {
           </Link>
         </div>
         <div className="px-4 pb-10 pt-5">
-          <MemoryDossier memory={selected} onOpenMemory={(mid) => navigate(`/memories/${mid}`, { state: location.state })} />
+          <MemoryDossier memory={selected} onOpenMemory={(mid) => navigate(`/memories/${mid}`, { state: location.state })} foldDetails={isPhone} />
         </div>
       </div>
     );
@@ -161,7 +165,7 @@ export default function Memories() {
       <section className="flex min-h-0 flex-col border-line lg:border-r">
         <div className="shrink-0 px-4 pb-4 pt-5 lg:px-5 lg:pt-6">
           <p className="rm-eyebrow">Library</p>
-          <h1 className="rm-display mt-3 text-[34px]">
+          <h1 className="rm-display mt-3 text-[28px] sm:text-[34px]">
             Everything it remembers<span className="dot">.</span>
           </h1>
           <label className="relative mt-5 flex items-center">
@@ -182,48 +186,95 @@ export default function Memories() {
             ))}
           </div>
 
+          {isPhone ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setFiltersOpen(true)}
+                aria-haspopup="dialog"
+                className="mt-2 flex h-11 w-full items-center gap-2 rounded-[12px] border border-[rgba(205,215,220,0.12)] bg-[#161c23] px-3 text-left text-[14px] text-hi"
+              >
+                <SlidersHorizontal size={16} className="shrink-0 text-dim" />
+                <span className="shrink-0">Filters and sort</span>
+                <span className="ml-auto truncate text-[13px] text-dim">
+                  {SORTS.find((x) => x.key === sort)?.label}
+                </span>
+              </button>
+              {(types.size > 0 || domain !== 'all') && (
+                <div className="-mx-4 mt-2 flex gap-2 overflow-x-auto px-4 no-scrollbar" aria-label="Active filters">
+                  {[...types].map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      className="rm-active-chip"
+                      aria-label={`Remove ${TYPE_LABEL[t]}`}
+                      onClick={() =>
+                        setTypes((prev) => {
+                          const n = new Set(prev);
+                          n.delete(t);
+                          return n;
+                        })
+                      }
+                    >
+                      {TYPE_LABEL[t]}
+                      <X size={14} />
+                    </button>
+                  ))}
+                  {domain !== 'all' && (
+                    <button type="button" className="rm-active-chip" aria-label={`Remove ${domain}`} onClick={() => setDomain('all')}>
+                      {domain}
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
+          ) : (
+            <>
           <div className="mt-3 flex flex-wrap gap-1.5 pb-1 lg:flex-nowrap lg:overflow-x-auto lg:no-scrollbar" role="group" aria-label="Kinds">
-            {TYPE_ORDER.map((t) => {
-              const on = types.has(t);
-              return (
-                <button
-                  key={t}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() =>
-                    setTypes((prev) => {
-                      const n = new Set(prev);
-                      if (n.has(t)) n.delete(t);
-                      else n.add(t);
-                      return n;
-                    })
-                  }
-                  className={cn('rm-chip h-[36px] shrink-0 font-sans text-[13px] lg:h-[30px] lg:text-[12px] tracking-normal transition-colors', on ? 'border-[#4a525d] bg-[#1c2129] text-hi' : 'text-dim hover:text-hi')}
-                >
-                  <i style={{ background: TYPE_COLOR[t], borderRadius: 2, transform: 'rotate(45deg)' }} />
-                  {TYPE_LABEL[t]}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="mt-3 flex items-center gap-2">
-            <select value={domain} onChange={(e) => setDomain(e.target.value)} className="rm-input h-[44px] w-auto min-w-0 flex-1 cursor-pointer text-[16px] lg:h-[34px] lg:text-[13px]" aria-label="Domain">
-              <option value="all">All domains</option>
-              {domains.map(([d, n]) => (
-                <option key={d} value={d}>
-                  {d} ({n})
-                </option>
-              ))}
-            </select>
-            <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} className="rm-input h-[44px] w-auto min-w-0 flex-1 cursor-pointer text-[16px] lg:h-[34px] lg:text-[13px]" aria-label="Sort">
-              {SORTS.map((s) => (
-                <option key={s.key} value={s.key}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          </div>
+              {TYPE_ORDER.map((t) => {
+                const on = types.has(t);
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() =>
+                      setTypes((prev) => {
+                        const n = new Set(prev);
+                        if (n.has(t)) n.delete(t);
+                        else n.add(t);
+                        return n;
+                      })
+                    }
+                    className={cn('rm-chip h-[36px] shrink-0 font-sans text-[13px] lg:h-[30px] lg:text-[12px] tracking-normal transition-colors', on ? 'border-[#4a525d] bg-[#1c2129] text-hi' : 'text-dim hover:text-hi')}
+                  >
+                    <i style={{ background: TYPE_COLOR[t], borderRadius: 2, transform: 'rotate(45deg)' }} />
+                    {TYPE_LABEL[t]}
+                  </button>
+                );
+              })}
+            </div>
+  
+            <div className="mt-3 flex items-center gap-2">
+              <select value={domain} onChange={(e) => setDomain(e.target.value)} className="rm-input h-[44px] w-auto min-w-0 flex-1 cursor-pointer text-[16px] lg:h-[34px] lg:text-[13px]" aria-label="Domain">
+                <option value="all">All domains</option>
+                {domains.map(([d, n]) => (
+                  <option key={d} value={d}>
+                    {d} ({n})
+                  </option>
+                ))}
+              </select>
+              <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} className="rm-input h-[44px] w-auto min-w-0 flex-1 cursor-pointer text-[16px] lg:h-[34px] lg:text-[13px]" aria-label="Sort">
+                {SORTS.map((s) => (
+                  <option key={s.key} value={s.key}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            </>
+          )}
 
           <div className="mt-4 flex items-center justify-between">
             <span className="rm-label">{list.length} shown</span>
@@ -253,6 +304,64 @@ export default function Memories() {
           )}
         </div>
       </section>
+
+      {isPhone && (
+        <ActionSheet
+          open={filtersOpen}
+          onClose={() => setFiltersOpen(false)}
+          title="Filters and sort"
+          footer={
+            <>
+              {filtersOn ? (
+                <button type="button" className="rm-btn h-12 justify-center text-[15px]" onClick={reset}>
+                  Clear
+                </button>
+              ) : null}
+              <button type="button" className="rm-btn rm-btn-primary h-12 justify-center text-[15px] text-[#131A20]" onClick={() => setFiltersOpen(false)}>
+                Show {list.length} {list.length === 1 ? 'memory' : 'memories'}
+              </button>
+            </>
+          }
+        >
+          <SheetSection title="Sort by">
+            {SORTS.map((x) => (
+              <SheetOption key={x.key} selected={sort === x.key} onSelect={() => setSort(x.key)} title={x.label} />
+            ))}
+          </SheetSection>
+          <SheetSection title="Kinds" multi>
+            {TYPE_ORDER.map((t) => (
+              <SheetOption
+                key={t}
+                multi
+                selected={types.has(t)}
+                onSelect={() =>
+                  setTypes((prev) => {
+                    const n = new Set(prev);
+                    if (n.has(t)) n.delete(t);
+                    else n.add(t);
+                    return n;
+                  })
+                }
+                title={
+                  <span className="rm-type text-[15px] text-[#e6ecf0]">
+                    <i style={{ background: TYPE_COLOR[t] }} />
+                    {TYPE_LABEL[t]}
+                  </span>
+                }
+                right={<span className="rm-mono text-[12px] text-faint">{memories.filter((m) => m.type === t).length}</span>}
+              />
+            ))}
+          </SheetSection>
+          {domains.length > 1 && (
+            <SheetSection title="Domain">
+              <SheetOption selected={domain === 'all'} onSelect={() => setDomain('all')} title="All domains" />
+              {domains.map(([d, n]) => (
+                <SheetOption key={d} selected={domain === d} onSelect={() => setDomain(d)} title={<span className="rm-mono text-[13px] uppercase tracking-[0.08em]">{d}</span>} right={<span className="rm-mono text-[12px] text-faint">{n}</span>} />
+              ))}
+            </SheetSection>
+          )}
+        </ActionSheet>
+      )}
 
       {/* reading pane */}
       <section className="hidden min-h-0 overflow-y-auto lg:block">

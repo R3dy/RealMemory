@@ -1,6 +1,8 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import { ArrowUpRight } from 'lucide-react';
+import { ArrowUpRight, CircleHelp } from 'lucide-react';
+import { ActionSheet } from '@/components/mobile/ActionSheet';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { Hex } from '@/components/memory/parts';
 import { getMemory, type Memory } from '@/lib/data';
 import { describeEvent, useLiveFeed, useLivePings } from '@/lib/live-events';
@@ -47,6 +49,10 @@ export default function Brain() {
   const { events, badge, isReplay } = useLiveFeed(stream);
   const cfg = BADGE_CONFIG[badge];
   const pings = useLivePings(events);
+  // Phones lead with what is happening now (totals and the event stream);
+  // the explanation of the loop moves behind a help button.
+  const isPhone = useIsMobile();
+  const [help, setHelp] = useState(false);
 
   const described = useMemo(() => events.map((e) => ({ e, ...describeEvent(e, getMemory) })), [events]);
   const latest = described[described.length - 1];
@@ -67,6 +73,141 @@ export default function Brain() {
     [events],
   );
 
+  const loop = (
+    <ol className="relative grid grid-cols-3 gap-y-8 lg:grid-cols-6">
+      <span className="pointer-events-none absolute left-[8%] right-[8%] top-[27px] hidden h-px bg-[linear-gradient(90deg,transparent,#30363f_8%,#30363f_92%,transparent)] lg:block" />
+      {STAGES.map((s, i) => {
+        const active = latest?.stage === s.key;
+        const n = stageCounts.get(s.key) ?? 0;
+        return (
+          <li key={s.key} className="relative flex flex-col items-center text-center">
+            <span className="relative grid h-14 w-14 place-items-center">
+              <svg viewBox="0 0 56 50" className="absolute inset-0 m-auto h-[50px] w-14" aria-hidden>
+                <path
+                  d="M14 1h28l13 24-13 24H14L1 25z"
+                  fill={active ? 'rgba(250,47,76,0.14)' : '#101318'}
+                  stroke={active ? '#fa2f4c' : '#30363f'}
+                  strokeWidth={1.4}
+                  style={{ filter: active ? 'drop-shadow(0 0 10px rgba(250,47,76,0.55))' : undefined, transition: 'all .4s' }}
+                />
+              </svg>
+              <span className={cn('rm-mono relative text-[12px]', active ? 'text-hi' : 'text-dim')}>{String(i + 1).padStart(2, '0')}</span>
+            </span>
+            <span className={cn('mt-3 text-[14.5px] font-semibold', active ? 'text-hi' : 'text-steel')}>{s.key}</span>
+            <span className="mt-1 max-w-[150px] text-[12.5px] leading-snug text-faint">{s.blurb}</span>
+            <span className="rm-mono mt-2 text-[11px] text-dim">{n} event{n === 1 ? '' : 's'}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+
+  const totalsGrid = (
+    <section className={cn('grid grid-cols-2 gap-px overflow-hidden rounded-[18px] border border-line bg-line lg:grid-cols-4', isPhone ? 'mt-6' : 'mt-12')}>
+      <Total label="Memories recalled" value={totals.recalled} />
+      <Total label="New memories" value={totals.learned} />
+      <Total label="Reinforced" value={totals.reinforced} />
+      <Total label="Reflexes fired" value={totals.reflexes} accent />
+    </section>
+  );
+
+  const streamCard = (
+    <section className={cn('rm-card flex flex-col overflow-hidden', isPhone ? 'mt-6' : 'min-h-[420px]')}>
+      <header className="flex items-center justify-between border-b border-line px-5 py-4">
+        <h2 className="text-[15px] font-semibold text-hi">Event stream</h2>
+        <span className="rm-label">{isReplay ? 'demo replay' : `${events.length} buffered`}</span>
+      </header>
+      {described.length === 0 ? (
+        <Empty />
+      ) : (
+        <ol className={cn('flex-1 px-2 py-2', isPhone ? '' : 'max-h-[560px] overflow-y-auto')}>
+          {[...described]
+            .reverse()
+            .slice(0, isPhone ? 40 : undefined)
+            .map(({ e, stage, text }, i) =>
+              isPhone ? (
+                <li key={e.seq} className={cn('flex flex-col gap-1 rounded-[10px] px-3 py-3 text-[14px]', i === 0 && 'bg-[rgba(250,47,76,0.05)]')}>
+                  <span className="flex items-center gap-2">
+                    <span className="rm-mono text-[10.5px] uppercase tracking-[0.12em]" style={{ color: STAGE_COLOR[stage] }}>
+                      {stage}
+                    </span>
+                    <span className="rm-mono ml-auto text-[11px] text-faint">{e.recordedAt.slice(11, 19)}</span>
+                  </span>
+                  <span className={cn('leading-snug', i === 0 ? 'text-hi' : 'text-steel')}>{text}</span>
+                </li>
+              ) : (
+                <li key={e.seq} className={cn('grid grid-cols-[64px_76px_1fr] items-baseline gap-2 rounded-[10px] px-3 py-2.5 text-[13px]', i === 0 && 'bg-[rgba(250,47,76,0.05)]')}>
+                  <span className="rm-mono text-[11px] text-faint">{e.recordedAt.slice(11, 19)}</span>
+                  <span className="rm-mono text-[10.5px] uppercase tracking-[0.12em]" style={{ color: STAGE_COLOR[stage] }}>
+                    {stage}
+                  </span>
+                  <span className={cn('leading-snug', i === 0 ? 'text-hi' : 'text-steel')}>{text}</span>
+                </li>
+              ),
+            )}
+        </ol>
+      )}
+    </section>
+  );
+
+  const cortex = <LiveCortex pings={pings} caption={latest ? { stage: latest.stage, text: latest.text, color: STAGE_COLOR[latest.stage] ?? '#929aa6' } : null} replay={isReplay} />;
+  const signal = (
+    <span className={cn('rm-chip h-9 px-3.5 text-[11.5px] tracking-[0.12em]', cfg.cls)} title={cfg.hint}>
+      <i className={badge === 'live' ? 'animate-pulse' : ''} />
+      {cfg.label}
+    </span>
+  );
+
+  if (isPhone) {
+    return (
+      <div className="safe-bottom w-full px-4 pb-12 pt-5">
+        <header>
+          <div className="flex items-start gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="rm-eyebrow">Live recall</p>
+              <h1 className="rm-display mt-3 text-[28px] leading-[1.05]">
+                What your agent is thinking<span className="dot">.</span>
+              </h1>
+            </div>
+            <button type="button" className="rm-touch-btn mt-1" onClick={() => setHelp(true)} aria-label="How the loop works" aria-haspopup="dialog">
+              <CircleHelp size={19} />
+            </button>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1">
+            {signal}
+            <span className="text-[13px] text-dim">{cfg.hint}</span>
+          </div>
+        </header>
+        {totalsGrid}
+        {streamCard}
+        {cortex}
+        <div className="mt-6">
+          <ContextWindow ev={wm} />
+        </div>
+        <ActionSheet open={help} onClose={() => setHelp(false)} title="How the loop works">
+          <p className="text-[15px] leading-[1.6] text-steel">
+            Every request runs through the same loop. Watch it recall what matters, catch a repeat mistake before it happens, and write down what it learned.
+          </p>
+          <ol className="mt-5 flex flex-col gap-3">
+            {STAGES.map((st, i) => {
+              const n = stageCounts.get(st.key) ?? 0;
+              return (
+                <li key={st.key} className="flex items-start gap-3 rounded-[12px] border border-line bg-[#192029] px-4 py-3">
+                  <span className="rm-mono mt-[3px] text-[12px] text-dim">{String(i + 1).padStart(2, '0')}</span>
+                  <span className="min-w-0 flex-1">
+                    <b className="block text-[15px] font-semibold text-hi">{st.key}</b>
+                    <span className="text-[13.5px] text-dim">{st.blurb}</span>
+                  </span>
+                  <span className="rm-mono mt-[3px] text-[11.5px] text-faint">{n} event{n === 1 ? '' : 's'}</span>
+                </li>
+              );
+            })}
+          </ol>
+        </ActionSheet>
+      </div>
+    );
+  }
+
   return (
     <div className="safe-bottom mx-auto w-full max-w-[1320px] px-4 pb-16 pt-8 sm:px-8 sm:pt-12">
       <header className="flex flex-wrap items-end justify-between gap-6">
@@ -80,78 +221,23 @@ export default function Brain() {
           </p>
         </div>
         <div className="flex flex-col items-start gap-2 sm:items-end">
-          <span className={cn('rm-chip h-9 px-3.5 text-[11.5px] tracking-[0.12em]', cfg.cls)} title={cfg.hint}>
-            <i className={badge === 'live' ? 'animate-pulse' : ''} />
-            {cfg.label}
-          </span>
+          {signal}
           <span className="text-[12.5px] text-faint">{cfg.hint}</span>
         </div>
       </header>
 
       {/* the cortex, firing as events arrive */}
-      <LiveCortex pings={pings} caption={latest ? { stage: latest.stage, text: latest.text, color: STAGE_COLOR[latest.stage] ?? '#929aa6' } : null} replay={isReplay} />
+      {cortex}
 
       {/* the loop */}
-      <section className="mt-10">
-        <ol className="relative grid grid-cols-3 gap-y-8 lg:grid-cols-6">
-          <span className="pointer-events-none absolute left-[8%] right-[8%] top-[27px] hidden h-px bg-[linear-gradient(90deg,transparent,#30363f_8%,#30363f_92%,transparent)] lg:block" />
-          {STAGES.map((s, i) => {
-            const active = latest?.stage === s.key;
-            const n = stageCounts.get(s.key) ?? 0;
-            return (
-              <li key={s.key} className="relative flex flex-col items-center text-center">
-                <span className="relative grid h-14 w-14 place-items-center">
-                  <svg viewBox="0 0 56 50" className="absolute inset-0 m-auto h-[50px] w-14" aria-hidden>
-                    <path
-                      d="M14 1h28l13 24-13 24H14L1 25z"
-                      fill={active ? 'rgba(250,47,76,0.14)' : '#101318'}
-                      stroke={active ? '#fa2f4c' : '#30363f'}
-                      strokeWidth={1.4}
-                      style={{ filter: active ? 'drop-shadow(0 0 10px rgba(250,47,76,0.55))' : undefined, transition: 'all .4s' }}
-                    />
-                  </svg>
-                  <span className={cn('rm-mono relative text-[12px]', active ? 'text-hi' : 'text-dim')}>{String(i + 1).padStart(2, '0')}</span>
-                </span>
-                <span className={cn('mt-3 text-[14.5px] font-semibold', active ? 'text-hi' : 'text-steel')}>{s.key}</span>
-                <span className="mt-1 max-w-[150px] text-[12.5px] leading-snug text-faint">{s.blurb}</span>
-                <span className="rm-mono mt-2 text-[11px] text-dim">{n} event{n === 1 ? '' : 's'}</span>
-              </li>
-            );
-          })}
-        </ol>
-      </section>
+      <section className="mt-10">{loop}</section>
 
       {/* totals */}
-      <section className="mt-12 grid grid-cols-2 gap-px overflow-hidden rounded-[18px] border border-line bg-line lg:grid-cols-4">
-        <Total label="Memories recalled" value={totals.recalled} />
-        <Total label="New memories" value={totals.learned} />
-        <Total label="Reinforced" value={totals.reinforced} />
-        <Total label="Reflexes fired" value={totals.reflexes} accent />
-      </section>
+      {totalsGrid}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1.15fr_1fr]">
         <ContextWindow ev={wm} />
-        <section className="rm-card flex min-h-[420px] flex-col overflow-hidden">
-          <header className="flex items-center justify-between border-b border-line px-5 py-4">
-            <h2 className="text-[15px] font-semibold text-hi">Event stream</h2>
-            <span className="rm-label">{isReplay ? 'demo replay' : `${events.length} buffered`}</span>
-          </header>
-          {described.length === 0 ? (
-            <Empty />
-          ) : (
-            <ol className="max-h-[560px] flex-1 overflow-y-auto px-2 py-2">
-              {[...described].reverse().map(({ e, stage, text }, i) => (
-                <li key={e.seq} className={cn('grid grid-cols-[64px_76px_1fr] items-baseline gap-2 rounded-[10px] px-3 py-2.5 text-[13px]', i === 0 && 'bg-[rgba(250,47,76,0.05)]')}>
-                  <span className="rm-mono text-[11px] text-faint">{e.recordedAt.slice(11, 19)}</span>
-                  <span className="rm-mono text-[10.5px] uppercase tracking-[0.12em]" style={{ color: STAGE_COLOR[stage] }}>
-                    {stage}
-                  </span>
-                  <span className={cn('leading-snug', i === 0 ? 'text-hi' : 'text-steel')}>{text}</span>
-                </li>
-              ))}
-            </ol>
-          )}
-        </section>
+        {streamCard}
       </div>
     </div>
   );

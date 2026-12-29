@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Check,
   ChevronDown,
@@ -29,10 +29,16 @@ export default function MemoryDossier({
   memory: m,
   onOpenMemory,
   dense = false,
+  foldDetails = false,
 }: {
   memory: Memory;
   onOpenMemory?: (id: string) => void;
   dense?: boolean;
+  /**
+   * Phones: fold provenance (project, session, ids, dates) into a closed
+   * section so the reading view leads with what the memory says.
+   */
+  foldDetails?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   const [raw, setRaw] = useState(false);
@@ -148,10 +154,14 @@ export default function MemoryDossier({
         </section>
       )}
 
-      <section>
-        <h3 className="rm-label mb-2.5 flex items-center gap-2">
-          <GitBranch size={12} /> Where it came from
-        </h3>
+      <Fold
+        fold={foldDetails}
+        title={
+          <>
+            <GitBranch size={12} /> Where it came from
+          </>
+        }
+      >
         <dl className="grid grid-cols-[110px_1fr] gap-x-4 gap-y-2 text-[13px]">
           {m.source?.project && (
             <>
@@ -204,7 +214,7 @@ export default function MemoryDossier({
             </button>
           </dd>
         </dl>
-      </section>
+      </Fold>
 
       {m.tags.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
@@ -220,7 +230,8 @@ export default function MemoryDossier({
         <button
           type="button"
           onClick={() => setRaw((r) => !r)}
-          className="rm-label flex items-center gap-1.5 hover:text-steel"
+          aria-expanded={raw}
+          className={cn("rm-label flex items-center gap-1.5 hover:text-steel", foldDetails && "min-h-11 w-full")}
         >
           <ChevronDown
             size={12}
@@ -235,6 +246,34 @@ export default function MemoryDossier({
         )}
       </section>
     </article>
+  );
+}
+
+/** A section that is either always open or, on phones, a closed disclosure. */
+function Fold({
+  fold,
+  title,
+  children,
+}: {
+  fold: boolean;
+  title: ReactNode;
+  children: ReactNode;
+}) {
+  if (!fold)
+    return (
+      <section>
+        <h3 className="rm-label mb-2.5 flex items-center gap-2">{title}</h3>
+        {children}
+      </section>
+    );
+  return (
+    <details className="group rounded-[14px] border border-line">
+      <summary className="rm-label flex min-h-12 cursor-pointer list-none items-center gap-2 px-4 [&::-webkit-details-marker]:hidden">
+        {title}
+        <ChevronDown size={14} className="ml-auto transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="px-4 pb-4">{children}</div>
+    </details>
   );
 }
 

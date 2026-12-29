@@ -5,7 +5,8 @@ import { CortexScene, type CortexInsets, type CortexLens } from './cortex-scene'
 
 export interface CortexHandle {
   flyTo: (domain: string) => void;
-  focusMemory: (id: string) => void;
+  /** Fly to a memory; `coverBottom` px at the bottom are hidden by a sheet. */
+  focusMemory: (id: string, coverBottom?: number) => void;
   fit: () => void;
   zoomBy: (f: number) => void;
 }
@@ -84,7 +85,7 @@ const CortexView = forwardRef<CortexHandle, Props>(function CortexView(
     ref,
     () => ({
       flyTo: (d) => sceneRef.current?.flyTo(d),
-      focusMemory: (id) => sceneRef.current?.focusMemory(id),
+      focusMemory: (id, coverBottom) => sceneRef.current?.focusMemory(id, coverBottom),
       fit: () => sceneRef.current?.fit(),
       zoomBy: (f) => sceneRef.current?.zoomBy(f),
     }),

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pause, Play, RotateCcw } from 'lucide-react';
+import { Pause, Play, RotateCcw, SkipBack } from 'lucide-react';
 import type { Memory } from '@/lib/data';
 import { formatDate } from '@/lib/memory-model';
 
@@ -8,17 +8,29 @@ const DAY = 86_400_000;
 /**
  * Replay how the memory grew: a histogram of memories learned per day with a
  * draggable playhead. The field hides anything learned after the playhead.
+ *
+ * `variant="bar"` is the compact strip used on wider screens. `variant="panel"`
+ * is the phone's replay mode: a large date readout, a tall scrubber with its
+ * date range, big play and restart controls, and Done to return to today.
  */
 export default function FieldTimeline({
   memories,
   playhead,
   onPlayhead,
   className,
+  variant = 'bar',
+  autoPlay = false,
+  onDone,
 }: {
   memories: Memory[];
   playhead: number | null;
   onPlayhead: (t: number | null) => void;
   className?: string;
+  variant?: 'bar' | 'panel';
+  /** Start playing as soon as it mounts (entering replay mode). */
+  autoPlay?: boolean;
+  /** Panel only: leave replay mode. */
+  onDone?: () => void;
 }) {
   const [now] = useState(() => Date.now());
   const { start, bins, max } = useMemo(() => {
@@ -32,7 +44,7 @@ export default function FieldTimeline({
     return { start, bins, max: Math.max(1, ...bins) };
   }, [memories, now]);
   const end = start + bins.length * DAY;
-  const [playing, setPlaying] = useState(false);
+  const [playing, setPlaying] = useState(autoPlay);
   const trackRef = useRef<HTMLDivElement>(null);
   const rafRef = useRef<number | null>(null);
 
@@ -73,6 +85,105 @@ export default function FieldTimeline({
     onPlayhead(v >= now - DAY / 2 ? null : v);
   };
 
+  const track = (tall: boolean) => (
+    <div
+      ref={trackRef}
+      className={`relative cursor-ew-resize touch-none ${tall ? 'h-14' : 'h-8'}`}
+      onPointerDown={(e) => {
+        (e.target as Element).setPointerCapture?.(e.pointerId);
+        setPlaying(false);
+        seek(e.clientX);
+      }}
+      onPointerMove={(e) => e.buttons && seek(e.clientX)}
+      onKeyDown={(e) => {
+        const stepMs = (end - start) / 50;
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          setPlaying(false);
+          const v = Math.min(now, Math.max(start, t + (e.key === 'ArrowRight' ? stepMs : -stepMs)));
+          onPlayhead(v >= now - DAY / 2 ? null : v);
+        }
+      }}
+      tabIndex={0}
+      role="slider"
+      aria-label="Timeline"
+      aria-valuetext={formatDate(t)}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(frac * 100)}
+    >
+      <div className="absolute inset-0 flex items-end gap-px">
+        {bins.map((n, i) => {
+          const past = start + (i + 1) * DAY <= t + DAY;
+          return (
+            <span
+              key={i}
+              className="flex-1 rounded-t-[1px]"
+              style={{
+                height: `${8 + (n / max) * 92}%`,
+                background: n === 0 ? 'rgba(205,215,220,0.08)' : past ? 'rgba(205,215,220,0.55)' : 'rgba(205,215,220,0.14)',
+              }}
+            />
+          );
+        })}
+      </div>
+      <div className="pointer-events-none absolute inset-y-[-4px] w-[2px] bg-red shadow-[0_0_12px_rgba(250,47,76,0.8)]" style={{ left: `calc(${frac * 100}% - 1px)` }}>
+        <span className={`absolute left-1/2 -translate-x-1/2 rotate-45 bg-red ${tall ? '-top-[5px] h-3 w-3' : '-top-[3px] h-2 w-2'}`} />
+      </div>
+    </div>
+  );
+
+  if (variant === 'panel') {
+    return (
+      <section className={`rm-glass flex flex-col gap-3 px-4 pb-[calc(14px+env(safe-area-inset-bottom))] pt-4 ${className ?? ''}`} aria-label="Replay growth">
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1" aria-live="polite">
+            <p className="rm-display text-[24px] leading-none text-hi">{playhead === null && !playing ? 'Today' : formatDate(t)}</p>
+            <p className="mt-1.5 text-[14px] text-dim">
+              <span className="text-steel">{shown}</span> of {memories.length} memories learned
+            </p>
+          </div>
+          <button type="button" onClick={() => { setPlaying(false); onPlayhead(null); onDone?.(); }} className="rm-btn h-11 shrink-0 px-4 text-[15px]">
+            Done
+          </button>
+        </div>
+        <div>
+          {track(true)}
+          <div className="rm-mono mt-1.5 flex justify-between text-[11px] uppercase tracking-[0.1em] text-faint">
+            <span>{formatDate(start)}</span>
+            <span>Today</span>
+          </div>
+        </div>
+        <div className="flex items-center justify-center gap-4">
+          <button
+            type="button"
+            onClick={() => { setPlaying(false); onPlayhead(start); }}
+            className="rm-touch-btn"
+            aria-label="Back to the first day"
+          >
+            <SkipBack size={18} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setPlaying((p) => !p)}
+            className="grid h-14 w-14 place-items-center rounded-full bg-red text-[#131A20] shadow-[0_6px_24px_rgba(216,43,67,0.4)]"
+            aria-label={playing ? 'Pause replay' : 'Play replay'}
+          >
+            {playing ? <Pause size={22} fill="currentColor" /> : <Play size={22} fill="currentColor" className="ml-0.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => { setPlaying(false); onPlayhead(null); }}
+            className="rm-touch-btn"
+            aria-label="Jump to today"
+          >
+            <RotateCcw size={17} />
+          </button>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <div className={`rm-glass flex items-center gap-3 px-3 py-2.5 sm:gap-4 sm:px-4 ${className ?? ''}`}>
       <button
@@ -103,40 +214,7 @@ export default function FieldTimeline({
             </button>
           )}
         </div>
-        <div
-          ref={trackRef}
-          className="relative h-8 cursor-ew-resize touch-none"
-          onPointerDown={(e) => {
-            (e.target as Element).setPointerCapture?.(e.pointerId);
-            setPlaying(false);
-            seek(e.clientX);
-          }}
-          onPointerMove={(e) => e.buttons && seek(e.clientX)}
-          role="slider"
-          aria-label="Timeline"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(frac * 100)}
-        >
-          <div className="absolute inset-0 flex items-end gap-px">
-            {bins.map((n, i) => {
-              const past = start + (i + 1) * DAY <= t + DAY;
-              return (
-                <span
-                  key={i}
-                  className="flex-1 rounded-t-[1px]"
-                  style={{
-                    height: `${8 + (n / max) * 92}%`,
-                    background: n === 0 ? 'rgba(205,215,220,0.08)' : past ? 'rgba(205,215,220,0.55)' : 'rgba(205,215,220,0.14)',
-                  }}
-                />
-              );
-            })}
-          </div>
-          <div className="pointer-events-none absolute inset-y-[-4px] w-[2px] bg-red shadow-[0_0_12px_rgba(250,47,76,0.8)]" style={{ left: `calc(${frac * 100}% - 1px)` }}>
-            <span className="absolute -top-[3px] left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 bg-red" />
-          </div>
-        </div>
+        {track(false)}
       </div>
     </div>
   );
