@@ -41,7 +41,9 @@
 .rm-sheet-head h2 { flex: 1; min-width: 0; font: 600 18px/1.25 'Bricolage Grotesque', sans-serif; color: #f4f2ee; letter-spacing: -0.01em; }
 
 .rm-sheet-body {
-  flex: 1;
+  /* basis auto, not 0: the sheet's height comes from its content, and Safari
+     would otherwise size the sheet as if this part were empty */
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;

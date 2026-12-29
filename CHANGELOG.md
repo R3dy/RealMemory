@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- **A Memories page you can work through.** Pages of 25, 50 or 100 instead of one endless list, sortable columns, and filters for strength, kind and project with live counts. Every row names its kind and project; before, many only said "unsorted". On a phone, search, filters and paging stay in reach, sorting and filtering open in a sheet, and Back returns to the same row. The reader steps to the previous or next memory and shows the whole text; long memories used to stop at 500 characters. `/api/graph` no longer sends embedding vectors, which were over 90% of the download.
+- **Phone sheets open at full height in Safari.** Their options were squeezed into a sliver between the title and the buttons.
 - **Agents keep what they learn.** `get_context` now starts with the corrections in force, whatever the task is; before, a correction only surfaced when it resembled the task. A corrected fact is no longer dropped as a duplicate of the wrong one ("port 4000" against "port 3000"). A lesson another project already knows is stored in this project too. Superseded memories are labelled outdated and no longer enforced. Decay counts from last use, so knowledge in use does not expire (schema v9). Measured with real agents in [`bench/learning`](./bench/learning/README.md).
 - **Open the app under your own host name.** Add names to `allowedHosts` in `~/.config/opencode/realmemory.json` to use the app through a forward such as `tailscale serve`. It still listens on 127.0.0.1 only.
 - **Tests.** The suite runs with a throwaway home, so `npm test` no longer opens your own brain.

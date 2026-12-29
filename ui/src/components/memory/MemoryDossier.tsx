@@ -30,8 +30,11 @@ export default function MemoryDossier({
   onOpenMemory,
   dense = false,
   foldDetails = false,
+  project,
 }: {
   memory: Memory;
+  /** Project name to show instead of the stored id, when the caller knows it. */
+  project?: string;
   onOpenMemory?: (id: string) => void;
   dense?: boolean;
   /**
@@ -52,7 +55,7 @@ export default function MemoryDossier({
           <TypeTag type={m.type} />
           <span className="text-faint">·</span>
           <span className="rm-mono text-[12px] uppercase tracking-[0.1em] text-dim">
-            {m.domain ?? "unsorted"}
+            {project || m.domain || "unsorted"}
           </span>
           <span className="text-faint">·</span>
           <span className="text-[12.5px] capitalize text-dim">{m.scope}</span>
@@ -166,7 +169,7 @@ export default function MemoryDossier({
           {m.source?.project && (
             <>
               <dt className="text-faint">Project</dt>
-              <dd className="rm-mono text-steel">{m.source.project}</dd>
+              <dd className="rm-mono text-steel">{project || m.source.project}</dd>
             </>
           )}
           {m.source?.session && (
