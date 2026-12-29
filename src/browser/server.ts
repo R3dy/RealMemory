@@ -504,7 +504,10 @@ async function handleGraph(
       createdAt: r.createdAt,
     }));
 
-  sendJson(res, 200, { nodes, edges });
+  // The vectors are over 90% of the payload and no reader of this endpoint uses
+  // them: without them a phone loads a brain of 500 memories in 0.3 MB, not 4 MB.
+  const slim = nodes.map((n) => ({ ...n, embedding: undefined }));
+  sendJson(res, 200, { nodes: slim, edges });
 }
 
 interface StructuralFilter {

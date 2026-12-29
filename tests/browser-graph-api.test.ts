@@ -60,6 +60,20 @@ describe("GET /api/graph", () => {
     expect(data.edges[0].type).toBe("extends");
   });
 
+  it("leaves embedding vectors out: they are most of the payload and nobody reads them", async () => {
+    const m = await store.store({ content: "a memory with a vector", type: "codebase_fact" });
+    const db = (store as unknown as { db: { prepare: (s: string) => { run: (...p: unknown[]) => void } } }).db;
+    db.prepare("UPDATE memories SET embedding = ? WHERE id = ?").run(Buffer.from(new Float32Array(384).fill(0.5).buffer), m.id);
+    expect((await store.get(m.id, false)).memory.embedding).toHaveLength(384);
+
+    for (const path of ["/api/graph", "/api/graph?q=vector"]) {
+      const { nodes } = JSON.parse((await request(path)).body);
+      expect(nodes).toHaveLength(1);
+      expect(nodes[0].content).toBe("a memory with a vector");
+      expect(nodes[0]).not.toHaveProperty("embedding");
+    }
+  });
+
   it("filters by type", async () => {
     await store.store({ content: "a lesson", type: "lesson_learned" });
     await store.store({ content: "a fact", type: "codebase_fact" });
