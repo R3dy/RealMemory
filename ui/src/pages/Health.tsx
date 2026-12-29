@@ -1,214 +1,124 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router';
-import { getMetrics, type Metric } from '@/lib/data';
-import { ARCHIVE_THRESHOLD, daysUntilArchive, headlineOf } from '@/lib/memory-model';
+import { getDataSourceInfo, getMetrics, type Metric } from '@/lib/data';
+import { archiveLine, daysUntilArchive, halfLifeDays, headlineOf, strengthOf } from '@/lib/memory-model';
 import { useUiStore } from '@/lib/ui-store';
 import { useMemories } from '@/lib/use-memories';
 import { cn } from '@/lib/utils';
+import { useStudio, type Knowledge } from '@/studio/api';
+import { ago, type ServiceStatus } from '@/studio/service-api';
 
 /**
- * HEALTH: one question, answered like a report. Is the memory making the
- * agent better, and what happens to it next?
+ * MEMORY HEALTH: what gets used, what is weak, what gets archived next and
+ * what waits for a person. Everything is counted from the stored memories.
+ * What an agent measured about itself only shows when an agent reported it;
+ * there is no overall score, because nothing here measures one.
  */
 
 const EMPTY: Metric = { metric_name: '', count: 0, sum: 0, avg: 0, latest: 0, latest_at: '', series: [] };
-
-function metric(name: string): Metric {
-  return getMetrics(name)[0] ?? EMPTY;
-}
-
-const sumRange = (m: Metric, from: number, to: number) => m.series.slice(from, to).reduce((a, p) => a + p.value, 0);
-const avgRange = (m: Metric, from: number, to?: number) => {
-  const s = m.series.slice(from, to);
-  return s.length ? s.reduce((a, p) => a + p.value, 0) / s.length : 0;
-};
+const share = (n: number, of: number) => (of ? `${Math.round((n / of) * 100)}%` : '–');
+const plural = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 export default function Health() {
-  const { aggregateVersion, dataVersion } = useUiStore();
   const { memories } = useMemories();
+  const status = useStudio<ServiceStatus>('/api/service/status');
+  const knowledge = useStudio<{ knowledge: Knowledge[] }>('/api/knowledge');
 
   const h = useMemo(() => {
-    const hit = metric('recall_hit');
-    const miss = metric('recall_miss');
-    const len = Math.max(hit.series.length, miss.series.length, 1);
-    const recallSeries = Array.from({ length: len }, (_, i) => {
-      const a = hit.series[i]?.value ?? 0;
-      const b = miss.series[i]?.value ?? 0;
-      return a + b ? a / (a + b) : 0;
-    });
-    const recall = hit.sum + miss.sum ? hit.sum / (hit.sum + miss.sum) : 0;
-    const acc = (f: number, t: number) => {
-      const a = sumRange(hit, f, t);
-      const b = sumRange(miss, f, t);
-      return a + b ? a / (a + b) : 0;
-    };
-    const compliance = metric('preference_compliance');
-    const bloat = metric('memory_bloat_ratio');
-    const dup = metric('duplicate_rate');
-    const score = Math.min(99, Math.round(recall * 50 + compliance.avg * 35 + (1 - bloat.latest) * 15));
-    return {
-      score,
-      recall,
-      recallSeries,
-      recallDelta: (acc(len - 7, len) - acc(len - 14, len - 7)) * 100,
-      compliance,
-      complianceDelta: (avgRange(compliance, -7) - avgRange(compliance, -14, -7)) * 100,
-      bloat,
-      dup,
-      reflex: {
-        fire: metric('reflex_fire').sum,
-        block: metric('reflex_block').sum,
-        rewrite: metric('reflex_rewrite').sum,
-        override: metric('reflex_override').sum,
-      },
-      surprise: {
-        low: metric('prediction_error:low').sum,
-        med: metric('prediction_error:med').sum,
-        high: metric('prediction_error:high').sum,
-      },
-      corrections: metric('correction_stored').sum,
-      rules: metric('schema_formation').sum,
-      days: len,
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aggregateVersion, dataVersion]);
-
-  const forecast = useMemo(() => {
     const active = memories.filter((m) => m.status === 'active');
-    const buckets = [7, 30, 60, 90];
-    const counts = buckets.map((d) => active.filter((m) => (daysUntilArchive(m) ?? Infinity) <= d).length);
+    const horizons = [7, 30, 60, 90];
     const bins = new Array(20).fill(0) as number[];
-    for (const m of memories) bins[Math.min(19, Math.floor(m.weight * 20))]++;
-    const next = active
-      .map((m) => ({ m, d: daysUntilArchive(m) ?? Infinity }))
-      .sort((a, b) => a.d - b.d)
-      .slice(0, 5);
-    return { buckets, counts, bins, next, active: active.length };
+    for (const m of active) bins[Math.min(19, Math.floor(m.weight * 20))]++;
+    return {
+      active: active.length,
+      archived: memories.length - active.length,
+      recalled: active.filter((m) => m.accessCount > 0).length,
+      strong: active.filter((m) => strengthOf(m) === 'strong').length,
+      medium: active.filter((m) => strengthOf(m) === 'medium').length,
+      weak: active.filter((m) => strengthOf(m) === 'weak').length,
+      noProject: active.filter((m) => !m.project).length,
+      horizons,
+      soon: horizons.map((d) => active.filter((m) => (daysUntilArchive(m) ?? Infinity) <= d).length),
+      bins,
+      next: active
+        .map((m) => ({ m, d: daysUntilArchive(m) ?? Infinity }))
+        .sort((a, b) => a.d - b.d)
+        .slice(0, 5),
+    };
   }, [memories]);
 
-  const verdict = h.score >= 75 ? 'Healthy and improving.' : h.score >= 55 ? 'Working, with room to grow.' : 'Needs attention.';
+  const upkeep = status.data?.maintenance;
+  const last = upkeep?.last;
+  const waiting = (knowledge.data?.knowledge ?? []).filter((k) => k.status === 'candidate' || k.status === 'needs_review').length;
 
   return (
     <div className="safe-bottom mx-auto w-full max-w-[1320px] px-4 pb-20 pt-8 sm:px-8 sm:pt-12">
-      {/* verdict */}
-      <section className="grid grid-cols-[minmax(0,1fr)] items-end gap-10 lg:grid-cols-[minmax(0,1fr)_auto]">
-        <div>
-          <p className="rm-eyebrow">Memory health · last {h.days} days</p>
-          <h1 className="rm-display mt-4 text-[clamp(34px,4.6vw,60px)]">
-            Is it getting smarter<span className="dot">?</span>
-          </h1>
-          <p className="mt-4 max-w-[560px] text-[15px] leading-[1.65] text-dim">
-            Good memory means the agent finds the right thing when it needs it, follows how you like to work, and doesn't fill up with noise.
-          </p>
-        </div>
-        <div className="flex items-end gap-5">
-          <div className="relative">
-            <p className="rm-num text-[clamp(96px,11vw,150px)] leading-[0.8]">{h.score}</p>
-          </div>
-          <div className="pb-2">
-            <p className="rm-label">Health score</p>
-            <p className="mt-2 max-w-[200px] text-[16px] font-semibold leading-snug text-hi">{verdict}</p>
-            <p className="mt-1 text-[12px] text-faint">Recall 50% · following your preferences 35% · low clutter 15%</p>
-          </div>
-        </div>
-      </section>
+      <header>
+        <h1 className="rm-display text-[clamp(34px,4.6vw,60px)]">
+          Memory health<span className="dot">.</span>
+        </h1>
+        <p className="mt-4 max-w-[560px] text-[15px] leading-[1.65] text-dim">
+          What your agents use, what is getting weak, and what needs you. Counted from the {plural(h.active, 'memory', 'memories')} stored now.
+        </p>
+      </header>
 
-      {/* the three signals */}
-      <section className="mt-12 grid grid-cols-[minmax(0,1fr)] gap-px overflow-hidden rounded-[18px] border border-line bg-line lg:grid-cols-3">
-        <Signal
-          label="Finds the right memory"
-          value={`${Math.round(h.recall * 100)}%`}
-          delta={h.recallDelta}
-          series={h.recallSeries}
-          note="Share of recalls the agent actually used"
-        />
-        <Signal
-          label="Follows your preferences"
-          value={`${Math.round(h.compliance.avg * 100)}%`}
-          delta={h.complianceDelta}
-          series={h.compliance.series.map((p) => p.value)}
-          note="Turns where it did things your way"
-        />
-        <Signal
-          label="Clutter"
-          value={`${Math.round(h.bloat.latest * 100)}%`}
-          series={h.bloat.series.map((p) => p.value)}
-          note={`Low-value share of memory · ${Math.round(h.dup.avg * 100)}% duplicates caught`}
-          invert
+      <section className="mt-10 grid grid-cols-[minmax(0,1fr)] gap-px overflow-hidden rounded-[18px] border border-line bg-line sm:grid-cols-2 lg:grid-cols-4">
+        <Fact label="Recalled at least once" value={share(h.recalled, h.active)} note={`${h.recalled.toLocaleString()} of ${h.active.toLocaleString()}. The other ${(h.active - h.recalled).toLocaleString()} have never come up in a recall.`} />
+        <Fact label="Weak" value={share(h.weak, h.active)} note={`${h.weak.toLocaleString()} weak, ${h.medium.toLocaleString()} medium, ${h.strong.toLocaleString()} strong. New memories start in the middle or lower and gain strength when they are used.`} to="/memories?strength=weak" />
+        <Fact label="Archived in 30 days if unused" value={h.soon[1].toLocaleString()} note={h.archived ? `${plural(h.archived, 'memory is', 'memories are')} archived already.` : 'Nothing is archived yet.'} to={h.archived ? '/memories?strength=archived' : undefined} />
+        <Fact
+          label="Last clean-up"
+          value={last ? ago(last.finishedAt) : '–'}
+          note={
+            last
+              ? `${last.errors.length ? `${plural(last.errors.length, 'step', 'steps')} failed. ` : ''}Merged ${plural(last.duplicatesMerged, 'duplicate', 'duplicates')}, formed ${plural(last.rulesFormed, 'rule', 'rules')}.${upkeep?.enabled ? ` Runs every ${upkeep.intervalHours} h.` : ' Switched off in Settings.'}`
+              : getDataSourceInfo().mode === 'live'
+                ? 'The background clean-up has not run yet.'
+                : 'Only a running RealMemory service cleans up.'
+          }
         />
       </section>
 
-      {/* what it did about it */}
-      <section className="mt-16">
-        <p className="rm-eyebrow">What it did about it</p>
-        <h2 className="rm-display mt-4 text-[clamp(26px,3vw,40px)]">
-          Mistakes caught before they happened<span className="dot">.</span>
-        </h2>
-        <div className="mt-8 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2">
-          <div className="rm-card p-6">
-            <div className="flex items-baseline justify-between">
-              <p className="text-[15px] font-semibold text-hi">Reflexes</p>
-              <p className="rm-label">{Math.round(h.reflex.fire + h.reflex.block + h.reflex.rewrite)} times</p>
-            </div>
-            <p className="mt-1 text-[13px] text-dim">Rules learned from past mistakes, checked before every tool call.</p>
-            <Bars
-              rows={[
-                { label: 'Warned', value: h.reflex.fire, color: '#ab2b41' },
-                { label: 'Rewrote the call', value: h.reflex.rewrite, color: '#cdd7dc' },
-                { label: 'Blocked', value: h.reflex.block, color: '#fa2f4c' },
-                { label: 'Overridden by the agent', value: h.reflex.override, color: '#4d5761' },
-              ]}
-            />
-          </div>
-          <div className="rm-card p-6">
-            <div className="flex items-baseline justify-between">
-              <p className="text-[15px] font-semibold text-hi">Surprises</p>
-              <p className="rm-label">{Math.round(h.surprise.low + h.surprise.med + h.surprise.high)} predictions</p>
-            </div>
-            <p className="mt-1 text-[13px] text-dim">It predicts each step. Big surprises become new lessons.</p>
-            <Stack
-              parts={[
-                { label: 'As expected', value: h.surprise.low, color: '#30363f' },
-                { label: 'Somewhat surprised', value: h.surprise.med, color: '#97a3ab' },
-                { label: 'Very surprised', value: h.surprise.high, color: '#fa2f4c' },
-              ]}
-            />
-            <div className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-[12px] border border-line bg-line">
-              <div className="bg-surface px-4 py-3">
-                <p className="rm-label">Corrections stored</p>
-                <p className="rm-num mt-1 text-[26px]">{Math.round(h.corrections)}</p>
-              </div>
-              <div className="bg-surface px-4 py-3">
-                <p className="rm-label">Rules formed in sleep</p>
-                <p className="rm-num mt-1 text-[26px]">{Math.round(h.rules)}</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
+      {(waiting > 0 || h.noProject > 0) && (
+        <section className="mt-12">
+          <h2 className="text-[20px] font-semibold text-hi">Needs you</h2>
+          <ul className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">
+            {waiting > 0 && (
+              <Todo to="/forge" title={`${plural(waiting, 'rule', 'rules')} to review`}>
+                Drafted from what your memories have in common. Agents don't get {waiting === 1 ? 'it' : 'them'} until you approve.
+              </Todo>
+            )}
+            {h.noProject > 0 && (
+              <Todo to="/atlas?project=" title={`${plural(h.noProject, 'memory', 'memories')} without a project`}>
+                Nobody recorded where {h.noProject === 1 ? 'it' : 'they'} came from. Look through {h.noProject === 1 ? 'it' : 'them'} and archive what is no longer true.
+              </Todo>
+            )}
+          </ul>
+        </section>
+      )}
 
-      {/* what happens next */}
-      <section className="mt-16">
-        <p className="rm-eyebrow">What happens next</p>
-        <h2 className="rm-display mt-4 text-[clamp(26px,3vw,40px)]">
-          Unused memories fade on their own<span className="dot">.</span>
-        </h2>
-        <div className="mt-8 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+      <section className="mt-14">
+        <h2 className="text-[20px] font-semibold text-hi">What gets archived next</h2>
+        <p className="mt-2 max-w-[620px] text-[14px] leading-[1.6] text-dim">
+          A memory nobody uses loses half its strength about every {Math.round(halfLifeDays())} days. Below {archiveLine()} it is archived: agents stop getting it, and you can restore it.
+        </p>
+        <div className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
           <div className="rm-card p-6">
-            <p className="text-[15px] font-semibold text-hi">Archiving soon, if nobody uses them</p>
+            <p className="text-[15px] font-semibold text-hi">Archived within, if nobody uses them</p>
             <div className="mt-5 grid grid-cols-2 gap-px overflow-hidden rounded-[12px] border border-line bg-line sm:grid-cols-4">
-              {forecast.buckets.map((d, i) => (
+              {h.horizons.map((d, i) => (
                 <div key={d} className="bg-surface px-3 py-3">
                   <p className="rm-label">{d} days</p>
-                  <p className={cn('rm-num mt-1 text-[26px]', i === 0 && forecast.counts[0] > 0 && 'text-red')}>{forecast.counts[i]}</p>
+                  <p className={cn('rm-num mt-1 text-[26px]', i === 0 && h.soon[0] > 0 && 'text-red')}>{h.soon[i].toLocaleString()}</p>
                 </div>
               ))}
             </div>
-            <ul className="mt-5 flex flex-col">
-              {forecast.next.map(({ m, d }) => (
+            <p className="mt-6 text-[13px] text-dim">The first ones</p>
+            <ul className="mt-1 flex flex-col">
+              {h.next.map(({ m, d }) => (
                 <li key={m.id}>
-                  <Link to={`/memories/${m.id}`} className="group flex items-start gap-3 rounded-[10px] px-2 py-2 hover:bg-surface-2">
-                    <span className="rm-mono w-[38px] shrink-0 pt-[2px] text-[11.5px] text-red-soft">{Math.round(d)}d</span>
+                  <Link to={`/memories/${m.id}`} className="group flex min-h-11 items-center gap-3 rounded-[10px] px-2 py-2 hover:bg-surface-2">
+                    <span className="rm-mono w-[52px] shrink-0 text-[11.5px] text-red-soft">{Math.round(d)} days</span>
                     <span className="line-clamp-1 text-[13.5px] text-steel group-hover:text-hi">{headlineOf(m)}</span>
                   </Link>
                 </li>
@@ -218,41 +128,125 @@ export default function Health() {
           <div className="rm-card p-6">
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
               <p className="text-[15px] font-semibold text-hi">How strong everything is</p>
-              <p className="rm-label">{memories.length} memories</p>
+              <p className="text-[12.5px] text-faint">{plural(h.active, 'memory', 'memories')}</p>
             </div>
-            <Histogram bins={forecast.bins} />
+            <Histogram bins={h.bins} />
             <div className="mt-3 flex justify-between text-[12px] text-faint">
-              <span>Weak · archives below {ARCHIVE_THRESHOLD}</span>
+              <span>Weak</span>
               <span>Strong</span>
             </div>
           </div>
         </div>
       </section>
+
+      <Measured />
     </div>
   );
 }
 
-function Signal({ label, value, delta, series, note, invert }: { label: string; value: string; delta?: number; series: number[]; note: string; invert?: boolean }) {
-  const good = delta === undefined ? null : invert ? delta < 0 : delta >= 0;
+/** What the OpenCode plugin measured while it worked. Nothing at all when no agent reported anything. */
+function Measured() {
+  const { aggregateVersion, dataVersion } = useUiStore();
+  const h = useMemo(() => {
+    if (getMetrics().length === 0) return null;
+    const metric = (name: string) => getMetrics(name)[0] ?? EMPTY;
+    const hit = metric('recall_hit');
+    const miss = metric('recall_miss');
+    const missOn = new Map(miss.series.map((p) => [p.date, p.value]));
+    return {
+      recalls: hit.sum + miss.sum,
+      hits: hit.sum,
+      recallSeries: hit.series.filter((p) => p.value + (missOn.get(p.date) ?? 0) > 0).map((p) => p.value / (p.value + (missOn.get(p.date) ?? 0))),
+      compliance: metric('preference_compliance'),
+      bloat: metric('memory_bloat_ratio'),
+      reflex: { warned: metric('reflex_fire').sum, blocked: metric('reflex_block').sum, rewrote: metric('reflex_rewrite').sum, overridden: metric('reflex_override').sum },
+      surprise: { low: metric('prediction_error:low').sum, med: metric('prediction_error:med').sum, high: metric('prediction_error:high').sum },
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aggregateVersion, dataVersion]);
+  if (!h) return null;
+  const reflexes = h.reflex.warned + h.reflex.blocked + h.reflex.rewrote;
+  const predictions = h.surprise.low + h.surprise.med + h.surprise.high;
+  return (
+    <section className="mt-16">
+      <h2 className="text-[20px] font-semibold text-hi">Measured by the OpenCode plugin</h2>
+      <p className="mt-2 max-w-[620px] text-[14px] leading-[1.6] text-dim">Only sessions with the plugin loaded report these. Other agents don't.</p>
+      <div className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-px overflow-hidden rounded-[18px] border border-line bg-line lg:grid-cols-3">
+        {h.recalls > 0 && <Signal label="Recalled memories it used" value={share(h.hits, h.recalls)} series={h.recallSeries} note={`${Math.round(h.hits).toLocaleString()} of ${Math.round(h.recalls).toLocaleString()} checks`} />}
+        {h.compliance.count > 0 && <Signal label="Turns that followed your preferences" value={`${Math.round(h.compliance.avg * 100)}%`} series={h.compliance.series.map((p) => p.value)} note={`Average of ${h.compliance.count.toLocaleString()} measurements`} />}
+        {h.bloat.count > 0 && <Signal label="Low-value share of memory" value={`${Math.round(h.bloat.latest * 100)}%`} series={h.bloat.series.map((p) => p.value)} note="Latest measurement" />}
+      </div>
+      {(reflexes > 0 || predictions > 0) && (
+        <div className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2">
+          {reflexes > 0 && (
+            <div className="rm-card p-6">
+              <p className="text-[15px] font-semibold text-hi">Tool calls checked against past mistakes</p>
+              <Bars
+                rows={[
+                  { label: 'Warned', value: h.reflex.warned, color: '#ab2b41' },
+                  { label: 'Rewrote the call', value: h.reflex.rewrote, color: '#cdd7dc' },
+                  { label: 'Blocked', value: h.reflex.blocked, color: '#fa2f4c' },
+                  { label: 'Agent went ahead anyway', value: h.reflex.overridden, color: '#4d5761' },
+                ]}
+              />
+            </div>
+          )}
+          {predictions > 0 && (
+            <div className="rm-card p-6">
+              <p className="text-[15px] font-semibold text-hi">How often a step went as it predicted</p>
+              <Stack
+                parts={[
+                  { label: 'As expected', value: h.surprise.low, color: '#30363f' },
+                  { label: 'Somewhat surprised', value: h.surprise.med, color: '#97a3ab' },
+                  { label: 'Very surprised', value: h.surprise.high, color: '#fa2f4c' },
+                ]}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Fact({ label, value, note, to }: { label: string; value: string; note: string; to?: string }) {
+  return (
+    <div className="bg-surface p-5 sm:p-6">
+      <p className="text-[14px] font-semibold text-steel">{label}</p>
+      <p className="rm-num mt-3 text-[clamp(30px,3.4vw,42px)] leading-none">{value}</p>
+      <p className="mt-3 text-[13px] leading-[1.5] text-dim">{note}</p>
+      {to && (
+        <Link to={to} className="-mb-2 mt-1 inline-flex min-h-11 items-center text-[13.5px] text-steel underline underline-offset-4 hover:text-hi sm:min-h-8">
+          See them
+        </Link>
+      )}
+    </div>
+  );
+}
+
+function Todo({ to, title, children }: { to: string; title: string; children: React.ReactNode }) {
+  return (
+    <li>
+      <Link to={to} className="rm-card group flex h-full flex-col p-5 hover:bg-surface-2">
+        <span className="text-[15px] font-semibold text-hi">{title}</span>
+        <span className="mt-1.5 text-[13.5px] leading-[1.55] text-dim group-hover:text-steel">{children}</span>
+      </Link>
+    </li>
+  );
+}
+
+function Signal({ label, value, series, note }: { label: string; value: string; series: number[]; note: string }) {
   return (
     <div className="bg-surface p-6">
       <p className="text-[14px] font-semibold text-steel">{label}</p>
-      <div className="mt-3 flex items-end gap-3">
-        <p className="rm-num text-[52px] leading-none">{value}</p>
-        {delta !== undefined && (
-          <p className={cn('rm-mono pb-1.5 text-[12px]', good ? 'text-green' : 'text-red-soft')}>
-            {delta >= 0 ? '+' : ''}
-            {delta.toFixed(1)} pts / wk
-          </p>
-        )}
-      </div>
-      <Spark series={series} invert={invert} />
+      <p className="rm-num mt-3 text-[44px] leading-none">{value}</p>
+      <Spark series={series} />
       <p className="mt-2 text-[12.5px] text-faint">{note}</p>
     </div>
   );
 }
 
-function Spark({ series, invert }: { series: number[]; invert?: boolean }) {
+function Spark({ series }: { series: number[] }) {
   const W = 300;
   const H = 54;
   if (series.length < 2) return <div className="mt-4 h-[54px]" />;
@@ -262,7 +256,6 @@ function Spark({ series, invert }: { series: number[]; invert?: boolean }) {
   const pts = series.map((v, i) => [(i / (series.length - 1)) * W, H - 4 - ((v - min) / span) * (H - 10)] as const);
   const d = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('');
   const last = pts[pts.length - 1];
-  const color = invert ? '#97a3ab' : '#f4f2ee';
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="mt-4 h-[54px] w-full" preserveAspectRatio="none" aria-hidden>
       <path d={`${d}L${W},${H}L0,${H}Z`} fill="url(#spark-fill)" opacity={0.5} />
@@ -272,7 +265,7 @@ function Spark({ series, invert }: { series: number[]; invert?: boolean }) {
           <stop offset="1" stopColor="#cdd7dc" stopOpacity="0" />
         </linearGradient>
       </defs>
-      <path d={d} fill="none" stroke={color} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+      <path d={d} fill="none" stroke="#f4f2ee" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
       <circle cx={last[0]} cy={last[1]} r={3} fill="#fa2f4c" />
     </svg>
   );

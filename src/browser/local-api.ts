@@ -33,6 +33,7 @@ import {
   restoreMemory,
   storeMemory,
 } from "../lifecycle";
+import { readActivity } from "../activity";
 import { getTrace, listTraces, runRecallTrace } from "../recall-trace";
 import {
   getKnowledge,
@@ -58,6 +59,8 @@ import {
   taskSetDir,
   testProvider,
 } from "../evaluation";
+import { getProject } from "../service/projects";
+import { providerName } from "../summarize";
 import type { MemoryStore } from "../store";
 import type { MemoryType, RelationshipType } from "../types";
 
@@ -84,7 +87,7 @@ export const MEMORY_SYSTEMS: Record<string, { label: string; types: MemoryType[]
   working: {
     label: "Working",
     types: [],
-    description: "What the agent held in its context window at the last assembled turn (from the brain-event tape).",
+    description: "What an agent was last given: its latest assembled turn or recall.",
   },
 };
 
@@ -162,7 +165,7 @@ export async function handleStudioRead(pathname: string, url: URL, res: ServerRe
     send(res, 200, {
       commands: true,
       projectId: store.projectId,
-      summaryProvider: sp?.apiKey ? { provider: sp.provider, model: sp.model } : null,
+      summaryProvider: sp?.apiKey ? { provider: providerName(sp), model: sp.model } : null,
       recallMode: store.settings.embeddingModel === null ? "keyword" : "semantic-if-available",
       taskSetDir: taskSetDir(),
     });
@@ -177,7 +180,7 @@ export async function handleStudioRead(pathname: string, url: URL, res: ServerRe
     const wm = db.prepare("SELECT payload, recorded_at FROM brain_events WHERE kind = 'wm.assembled' ORDER BY seq DESC LIMIT 1").get() as
       | { payload: string; recorded_at: string }
       | undefined;
-    let working: { ids: string[]; at: string | null } = { ids: [], at: null };
+    let working: { ids: string[]; at: string | null; from: "turn" | "recall" | null; query: string | null } = { ids: [], at: null, from: null, query: null };
     if (wm) {
       try {
         const p = JSON.parse(wm.payload) as Record<string, unknown>;
@@ -185,13 +188,24 @@ export async function handleStudioRead(pathname: string, url: URL, res: ServerRe
         for (const k of ["delivered", "taskFrame", "queriedLessons", "freshLessons", "openPredictions", "identity"]) {
           for (const id of (p[k] as string[] | undefined) ?? []) ids.add(id);
         }
-        working = { ids: [...ids], at: wm.recorded_at };
+        working = { ids: [...ids], at: wm.recorded_at, from: "turn", query: null };
       } catch {
         /* unreadable payload: leave working empty */
       }
     }
+    // Agents that connect over MCP assemble no turns: their latest recall says what they were given.
+    const recall = db.prepare("SELECT query, selected, created_at FROM recall_traces WHERE origin <> 'ui' ORDER BY created_at DESC LIMIT 1").get() as
+      | { query: string; selected: string; created_at: string }
+      | undefined;
+    if (recall && (!working.at || recall.created_at > working.at)) {
+      try {
+        working = { ids: (JSON.parse(recall.selected) as Array<{ id: string }>).map((e) => e.id), at: recall.created_at, from: "recall", query: recall.query };
+      } catch {
+        /* unreadable trace: keep what the tape said */
+      }
+    }
     const systems = Object.entries(MEMORY_SYSTEMS).map(([key, s]) => {
-      if (key === "working") return { key, ...s, active: working.ids.length, archived: 0, ids: working.ids, at: working.at, available: !!wm };
+      if (key === "working") return { key, ...s, active: working.ids.length, archived: 0, ids: working.ids, at: working.at, from: working.from, query: working.query, available: working.at !== null };
       const active = rows.filter((r) => s.types.includes(r.type as MemoryType) && r.status === "active").reduce((n, r) => n + r.c, 0);
       const archived = rows.filter((r) => s.types.includes(r.type as MemoryType) && r.status !== "active").reduce((n, r) => n + r.c, 0);
       return { key, ...s, active, archived, available: true };
@@ -280,6 +294,12 @@ export async function handleStudioRead(pathname: string, url: URL, res: ServerRe
 
   if (pathname === "/api/lifecycle") {
     send(res, 200, { events: recentEvents(db, 100) });
+    return true;
+  }
+
+  if (pathname === "/api/activity") {
+    const limit = Number(url.searchParams.get("limit") ?? 60);
+    send(res, 200, readActivity(db, Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.trunc(limit))) : 60));
     return true;
   }
 
@@ -415,10 +435,31 @@ export async function handleCommand(
   }
 }
 
+/**
+ * The store a command should look through. A page that shows every project
+ * sends `projectId`, so the command sees what an agent in that project sees;
+ * `null` means only the memories every project shares.
+ */
+function projectView(store: MemoryStore, projectId: unknown): MemoryStore {
+  if (projectId === undefined) return store;
+  if (projectId === null) return store.forProject(null);
+  const pid = id(projectId);
+  if (!getProject(store.connection(), pid)) throw new Error("Project not found.");
+  return store.forProject(pid);
+}
+
+/** The one project these memories belong to. A rule never mixes two projects. */
+function projectOfMemories(store: MemoryStore, ids: string[]): string | null {
+  const stmt = store.connection().prepare("SELECT project_id FROM memories WHERE id = ?");
+  const found = new Set(ids.map((x) => (stmt.get(x) as { project_id: string | null } | undefined)?.project_id).filter((p): p is string => !!p));
+  if (found.size > 1) throw new Error("These memories belong to different projects. A rule can only be formed from one project and the memories every project shares.");
+  return [...found][0] ?? null;
+}
+
 async function runCommand(name: string, b: Record<string, unknown>, store: MemoryStore): Promise<unknown> {
   switch (name) {
     case "trace":
-      return runRecallTrace(store, {
+      return runRecallTrace(projectView(store, b.projectId), {
         query: str(b.query),
         scope: (["project", "global", "all"].includes(str(b.scope)) ? str(b.scope) : "all") as "project" | "global" | "all",
         limit: Math.min(20, Math.max(1, Number(b.limit ?? 5))),
@@ -458,11 +499,11 @@ async function runCommand(name: string, b: Record<string, unknown>, store: Memor
       return restoreMemory(store, id(b.id), str(b.reason));
     case "purge":
       return purgeMemory(store, id(b.id), str(b.confirm));
-    case "consolidate":
-      return runConsolidation(store, {
-        ids: Array.isArray(b.ids) ? b.ids.map((x) => id(x)).slice(0, 40) : undefined,
-        domain: str(b.domain) || undefined,
-      });
+    case "consolidate": {
+      const ids = Array.isArray(b.ids) ? b.ids.map((x) => id(x)).slice(0, 40) : undefined;
+      const view = ids?.length && store.browsesAllProjects ? store.forProject(projectOfMemories(store, ids)) : projectView(store, b.projectId);
+      return runConsolidation(view, { ids, domain: str(b.domain) || undefined });
+    }
     case "knowledge-revise":
       return reviseKnowledge(store, id(b.id), {
         title: str(b.title) || undefined,

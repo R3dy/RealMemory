@@ -175,6 +175,23 @@ function validateEntry(entry: unknown): ExtractedMemory | null {
 }
 
 /**
+ * The service a provider config really sends text to, for labels and records.
+ * OpenRouter and self-hosted models are configured as `openai` with their own
+ * URL, so the URL decides, not the `provider` field.
+ */
+export function providerName(provider: Pick<SummaryProviderConfig, "provider" | "apiUrl">): string {
+  if (!provider.apiUrl) return provider.provider;
+  let host: string;
+  try {
+    host = new URL(provider.apiUrl).hostname;
+  } catch {
+    return provider.provider;
+  }
+  const known: Record<string, string> = { "openrouter.ai": "openrouter", "api.openai.com": "openai", "api.anthropic.com": "anthropic" };
+  return known[host] ?? host;
+}
+
+/**
  * Call an LLM completion provider and return the generated text.
  *
  * Supports the OpenAI-compatible `/chat/completions` endpoint by default, and

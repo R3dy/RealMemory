@@ -1766,7 +1766,7 @@ var MemoryStore = class _MemoryStore {
    */
   async search(query) {
     const db = this.requireDb();
-    const where = ["status = 'active'"];
+    const where = [query.includeArchived ? "1 = 1" : "status = 'active'"];
     const params = [];
     const scope = query.scope ?? "all";
     if (scope === "project") {
@@ -1822,7 +1822,7 @@ var MemoryStore = class _MemoryStore {
     const countRow = db.prepare(`SELECT COUNT(*) AS c FROM memories WHERE ${whereSql}`).get(...params);
     const total = countRow?.c ?? 0;
     const rows = db.prepare(
-      `SELECT * FROM memories WHERE ${whereSql} ORDER BY ${sortColumn} ${sortDir} LIMIT ? OFFSET ?`
+      `SELECT * FROM memories WHERE ${whereSql} ORDER BY ${query.includeArchived ? "status = 'active' DESC, " : ""}${sortColumn} ${sortDir} LIMIT ? OFFSET ?`
     ).all(...params, limit, offset);
     const memories = rows.map(rowToMemory);
     return { memories, total, offset, limit };

@@ -100,6 +100,7 @@ function Frame() {
   const isRecord = RECORD_ROUTES.has('/' + (pathname.split('/')[1] ?? ''));
   const b = useBrainIdentity();
   const { demo, svc } = b;
+  const countsMemories = isRecord || pathname === '/' || pathname.startsWith('/projects');
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -190,6 +191,7 @@ function Frame() {
                 </Notice>
               </div>
             )}
+            {countsMemories && <LoadLimitNotice />}
             {isRecord ? (
               <div className="rm-records">
                 <Outlet />
@@ -208,6 +210,19 @@ function Frame() {
           <CommandPalette onClose={() => setPaletteOpen(false)} />
         </div>
       )}
+    </div>
+  );
+}
+
+/** A brain bigger than one load: say so, because every count on the page covers only the loaded part. */
+function LoadLimitNotice() {
+  const { total, nodeCount } = getDataSourceInfo();
+  if (!total || total <= nodeCount) return null;
+  return (
+    <div className="ui-restarted">
+      <Notice tone="warn" title={`Showing ${nodeCount.toLocaleString()} of ${total.toLocaleString()} memories`}>
+        These are the strongest ones. Lists, search and counts on this page leave out the rest; agents still recall all of them.
+      </Notice>
     </div>
   );
 }

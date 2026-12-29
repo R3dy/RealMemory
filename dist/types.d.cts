@@ -213,6 +213,8 @@ interface SearchQuery {
     offset?: number;
     sortBy?: "weight" | "created" | "updated" | "confidence";
     sortOrder?: "asc" | "desc";
+    /** Also return archived memories, after all the active ones. Off by default: agents never get them. */
+    includeArchived?: boolean;
 }
 /**
  * A page of search results with total count and pagination info.

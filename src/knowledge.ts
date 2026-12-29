@@ -25,7 +25,7 @@ import type { DbConnection } from "./db/connection";
 import { recordEvent } from "./lifecycle";
 import { MemoryStoreError } from "./errors";
 import type { MemoryStore } from "./store";
-import { callSummaryProvider } from "./summarize";
+import { callSummaryProvider, providerName } from "./summarize";
 import type { MemoryType } from "./types";
 
 /** Experiences a run reads from. Existing task patterns are knowledge, not sources. */
@@ -347,7 +347,7 @@ export async function runConsolidation(store: MemoryStore, req: ConsolidationReq
   const runId = generateUlid();
   const explicit = !!(req.ids && req.ids.length);
   const useModel = !!store.settings.summaryProvider?.apiKey;
-  const method = useModel ? `model:${store.settings.summaryProvider!.provider}/${store.settings.summaryProvider!.model}` : "heuristic";
+  const method = useModel ? `model:${providerName(store.settings.summaryProvider!)}/${store.settings.summaryProvider!.model}` : "heuristic";
   db.prepare("INSERT INTO consolidation_runs (id, scope, status, method, summary, created_at) VALUES (?, ?, 'running', ?, '{}', ?)").run(
     runId,
     JSON.stringify({ ids: req.ids ?? null, domain: req.domain ?? null, projectId: store.projectId }),
@@ -481,10 +481,12 @@ export function ruleText(k: Pick<Knowledge, "title" | "when" | "then" | "steps">
  * remaining source with derived_from, and retire the previous active version
  * of the same lineage.
  */
-export async function promoteKnowledge(store: MemoryStore, id: string, reason: string): Promise<Knowledge> {
-  const db = store.connection();
+export async function promoteKnowledge(root: MemoryStore, id: string, reason: string): Promise<Knowledge> {
+  const db = root.connection();
   const k = getKnowledge(db, id);
   if (!k) throw new MemoryStoreError(`Knowledge ${id} not found.`);
+  // a project's rule is stored in that project, whichever view promotes it
+  const store = k.scope === "project" && k.projectId && k.projectId !== root.projectId ? root.forProject(k.projectId) : root;
   if (k.status !== "candidate" && k.status !== "needs_review") throw new MemoryStoreError(`Knowledge ${k.code} is ${k.status}; only candidates can be promoted.`);
   const live = k.sourceIds.filter((sid) => {
     const r = db.prepare("SELECT status FROM memories WHERE id = ?").get(sid) as { status: string } | undefined;

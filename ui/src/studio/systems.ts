@@ -3,8 +3,8 @@ export type SystemKey = 'episodic' | 'semantic' | 'procedural' | 'working';
 /**
  * How the seven stored memory types group into the four memory systems the
  * Studio shows. Presentation only: it mirrors MEMORY_SYSTEMS on the server.
- * "Working" is not a stored type; it is what the agent held in context at the
- * last assembled turn (brain-event tape).
+ * "Working" is not a stored type; it is what an agent was last given: its
+ * latest recall, or its latest turn when the OpenCode plugin reported one.
  */
 export const SYSTEM_TYPES: Record<Exclude<SystemKey, 'working'>, string[]> = {
   episodic: ['session_summary', 'contextual_note'],
@@ -24,8 +24,8 @@ export const SYSTEM_COPY: Record<SystemKey, { label: string; region: string; sma
   episodic: {
     label: 'EPISODIC MEMORY',
     region: 'Episodic memory',
-    small: 'The lived experience',
-    state: 'Experience with provenance',
+    small: 'What happened',
+    state: 'Session summaries and notes',
     title: ['Every lesson', 'leaves a trace.'],
     description: 'Session summaries and situational notes: what happened, when, and in which project.',
     icon: 'fingerprint',
@@ -33,28 +33,28 @@ export const SYSTEM_COPY: Record<SystemKey, { label: string; region: string; sma
   semantic: {
     label: 'SEMANTIC MEMORY',
     region: 'Semantic memory',
-    small: 'What it understands',
+    small: 'What is true',
     state: 'Facts, preferences and self-model',
-    title: ['A connected model', 'of the world.'],
-    description: 'Codebase facts, user preferences and the agent’s model of itself, each with its scope.',
+    title: ['What your agents', 'know for a fact.'],
+    description: 'Facts about your projects, how you like things done, and what agents noted about themselves.',
     icon: 'globe',
   },
   procedural: {
     label: 'PROCEDURAL MEMORY',
     region: 'Procedural memory',
-    small: 'What it knows how to do',
-    state: 'Experience distilled into a rule',
+    small: 'How to do things',
+    state: 'Lessons, patterns and rules',
     title: ['Knowing how.', 'And knowing why.'],
-    description: 'Lessons learned from mistakes, task patterns, and knowledge promoted from the Forge.',
+    description: 'Lessons from what worked and what failed, ways to do recurring tasks, and the rules you approved.',
     icon: 'layers',
   },
   working: {
-    label: 'WORKING CONTEXT',
-    region: 'Working context',
-    small: 'What matters right now',
-    state: 'Held in context at the last turn',
-    title: ['The right context.', 'For this moment.'],
-    description: 'The memories the agent carried in its context window at the last assembled turn.',
+    label: 'LAST RECALL',
+    region: 'Last recall',
+    small: 'What an agent just got',
+    state: 'Given to an agent',
+    title: ['The right memory.', 'At the right time.'],
+    description: 'The memories an agent got the last time it asked.',
     icon: 'pulse',
   },
 };

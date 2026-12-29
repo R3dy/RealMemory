@@ -25,9 +25,9 @@ function RowText({ text, terms }: { text: string; terms: string[] }) {
 /** Strength as a bar and a word, so it never depends on color alone. */
 function StrengthCell({ row }: { row: LibraryRow }) {
   const days = daysUntilArchive(row.m);
-  const hint = days === null ? 'Archived' : `Weight ${row.m.weight.toFixed(2)}. Archives in about ${Math.round(days)} days if never recalled.`;
+  const hint = days === null ? 'Archived' : `Weight ${row.m.weight.toFixed(2)}. Archives in about ${Math.round(days)} days if nobody uses it again.`;
   return (
-    <span className={cn('rm-lib-strength', row.strength === 'fading' && 'is-fading')} title={hint}>
+    <span className={cn('rm-lib-strength', row.strength === 'weak' && 'is-weak')} title={hint}>
       <WeightBar weight={row.m.weight} archived={row.strength === 'archived'} className="w-11 shrink-0" />
       {STRENGTH_LABEL[row.strength]}
     </span>
@@ -262,7 +262,7 @@ export function PagerBar({ info, total, size, onPage, onSize }: { info: PageInfo
 }
 
 /** Desktop filter: a button that says what is chosen, and a menu to change it. */
-export function FilterMenu({ label, choices, selected, onToggle, onClear, multi = false }: { label: string; choices: FilterChoice[]; selected: string[]; onToggle: (value: string) => void; onClear: () => void; multi?: boolean }) {
+export function FilterMenu({ label, anyLabel = `Any ${label.toLowerCase()}`, choices, selected, onToggle, onClear, multi = false }: { label: string; anyLabel?: string; choices: FilterChoice[]; selected: string[]; onToggle: (value: string) => void; onClear: () => void; multi?: boolean }) {
   const names = selected.map((v) => choices.find((c) => c.value === v)?.label ?? v);
   return (
     <Menu.Root modal={false}>
@@ -274,7 +274,7 @@ export function FilterMenu({ label, choices, selected, onToggle, onClear, multi 
         <Menu.Content className="rm-lib-menu" align="start" sideOffset={6} collisionPadding={12} aria-label={label}>
           <Menu.Item className="rm-lib-menu-item" onSelect={onClear}>
             <span className="rm-lib-menu-check">{selected.length === 0 && <Check size={14} />}</span>
-            <span>Any {label.toLowerCase()}</span>
+            <span>{anyLabel}</span>
           </Menu.Item>
           <Menu.Separator className="rm-lib-menu-line" />
           {choices.map((c) => (

@@ -30,7 +30,7 @@ import { generateUlid } from "./db/ulid";
 import type { DbConnection } from "./db/connection";
 import { formatRecallResults } from "./recall-format";
 import { MemoryStore } from "./store";
-import { callSummaryProvider } from "./summarize";
+import { callSummaryProvider, providerName } from "./summarize";
 
 export interface EvalCaseSpec {
   id: string;
@@ -182,7 +182,7 @@ const SYSTEM = `Answer the task. If you rely on a memory from the context, cite 
 
 export function modelProvider(cfg: { provider: string; model: string; apiUrl?: string; apiKey?: string }): AnswerProvider {
   return {
-    id: cfg.provider,
+    id: providerName(cfg),
     model: cfg.model,
     answer: (prompt, context) =>
       callSummaryProvider(cfg, `${SYSTEM}\n\n${context ? `Context from memory:\n${context}\n\n` : "No memory context is available.\n\n"}Task:\n${prompt}`),

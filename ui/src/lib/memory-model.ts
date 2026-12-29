@@ -2,53 +2,74 @@
  * Shared memory semantics for the UI: strength tiers, decay forecast,
  * plain-language labels. Pure functions, no React.
  *
- * Decay model mirrors the store: exponential decay with a 30-day half-life,
- * and memories below 0.05 are archived by the scrub pass.
+ * Decay mirrors the store (`src/weighting.ts`): unused, a memory keeps
+ * exp(-days / 30) of its weight, so it halves about every 21 days, and below
+ * 0.05 it is archived. `tests/decay-model.test.ts` holds the two together.
  */
 import type { EdgeType, Memory, MemoryType } from './data';
 
-export const HALF_LIFE_DAYS = 30;
-export const ARCHIVE_THRESHOLD = 0.05;
-export const LAMBDA = Math.LN2 / HALF_LIFE_DAYS;
+let decayDays = 30;
+let archiveBelow = 0.05;
 const DAY = 86_400_000;
 
-export type Strength = 'strong' | 'stable' | 'fading' | 'archived';
+/** Take over the store's own settings, sent with the memories. Anything unusable is ignored. */
+export function setDecay(d?: { days?: unknown; archiveBelow?: unknown }): void {
+  if (typeof d?.days === 'number' && d.days > 0) decayDays = d.days;
+  if (typeof d?.archiveBelow === 'number' && d.archiveBelow > 0 && d.archiveBelow < 1) archiveBelow = d.archiveBelow;
+}
+
+/** The weight below which the store archives a memory. */
+export function archiveLine(): number {
+  return archiveBelow;
+}
+
+/** Days without use until a memory has lost half its weight. */
+export function halfLifeDays(): number {
+  return decayDays * Math.LN2;
+}
+
+/**
+ * How strong a memory is today. Every memory weakens when it isn't used, so
+ * the words describe the level, not a direction: a new one can start out weak.
+ */
+export type Strength = 'strong' | 'medium' | 'weak' | 'archived';
 
 export function strengthOf(m: Pick<Memory, 'weight' | 'status'>): Strength {
   if (m.status === 'archived') return 'archived';
   if (m.weight >= 0.66) return 'strong';
-  if (m.weight >= 0.33) return 'stable';
-  return 'fading';
+  if (m.weight >= 0.33) return 'medium';
+  return 'weak';
 }
 
 export const STRENGTH_COLOR: Record<Strength, string> = {
   strong: '#e9eef1',
-  stable: '#97a3ab',
-  fading: '#ff6b80',
+  medium: '#97a3ab',
+  weak: '#ff6b80',
   archived: '#6b7380',
 };
 
 export const STRENGTH_LABEL: Record<Strength, string> = {
   strong: 'Strong',
-  stable: 'Stable',
-  fading: 'Fading',
+  medium: 'Medium',
+  weak: 'Weak',
   archived: 'Archived',
 };
 
-/** Days until the weight crosses the archive line if it is never used again. */
+/** Days until the weight crosses the archive line if nobody uses it again. */
 export function daysUntilArchive(m: Pick<Memory, 'weight' | 'status'>): number | null {
   if (m.status === 'archived') return null;
-  if (m.weight <= ARCHIVE_THRESHOLD) return 0;
-  return Math.log(m.weight / ARCHIVE_THRESHOLD) / LAMBDA;
+  if (m.weight <= archiveBelow) return 0;
+  return Math.log(m.weight / archiveBelow) * decayDays;
 }
 
 /** Projected weight `days` from now with no further recalls. */
 export function projectedWeight(weight: number, days: number): number {
-  return weight * Math.exp(-LAMBDA * days);
+  return weight * Math.exp(-days / decayDays);
 }
 
-/** "In use": touched in the last few hours. */
+/** "Recent": recalled, added or changed within this many hours (all three set `updatedAt`). */
 export const RECENT_HOURS = 6;
+export const RECENT_LABEL = `Recalled, added or changed in the last ${RECENT_HOURS} hours`;
 
 export function isRecent(m: Pick<Memory, 'updatedAt'>, now = Date.now(), hours = RECENT_HOURS): boolean {
   return now - new Date(m.updatedAt).getTime() < hours * 3_600_000;

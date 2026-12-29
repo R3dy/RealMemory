@@ -1,6 +1,7 @@
 /**
- * Basalt field layout. Every memory is one hex column; each domain becomes an
- * island of columns on a shared axial hex grid. Inside an island the
+ * Basalt field layout. Every memory is one hex column; each group (a project,
+ * or a kind of memory inside one project) becomes an island of columns on a
+ * shared axial hex grid. Inside an island the
  * strongest memories sit in the middle, so islands read as peaks.
  *
  * Pure and deterministic (no DOM), so the same dataset always lands in the
@@ -8,8 +9,8 @@
  */
 
 export interface FieldMemory {
+  status?: string;
   id: string;
-  domain?: string;
   weight: number;
 }
 
@@ -32,8 +33,6 @@ export interface FieldLayout {
   cells: FieldCell[];
   islands: FieldIsland[];
 }
-
-export const NO_DOMAIN = 'unsorted';
 
 const DIRS: [number, number][] = [
   [1, 0],
@@ -69,11 +68,14 @@ export function ringsFor(count: number): number {
 
 const key = (q: number, r: number) => `${q},${r}`;
 
-/** `spread` > 1 lays islands out wide (desktop); 1 keeps them round (phones). */
-export function layoutField(memories: FieldMemory[], spread = 3.2): FieldLayout {
-  const groups = new Map<string, FieldMemory[]>();
+/**
+ * `groupOf` names the island a memory stands on.
+ * `spread` > 1 lays islands out wide (desktop); 1 keeps them round (phones).
+ */
+export function layoutField<M extends FieldMemory>(memories: M[], groupOf: (m: M) => string, spread = 3.2): FieldLayout {
+  const groups = new Map<string, M[]>();
   for (const m of memories) {
-    const k = m.domain || NO_DOMAIN;
+    const k = groupOf(m);
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k)!.push(m);
   }
@@ -130,7 +132,7 @@ export function layoutField(memories: FieldMemory[], spread = 3.2): FieldLayout 
       occupied.add(key(q, r));
       cells.push({ id: m.id, q, r, island: g.name });
     });
-    islands.push({ name: g.name, q: center[0], r: center[1], radius, count: g.list.length });
+    islands.push({ name: g.name, q: center[0], r: center[1], radius, count: g.list.filter((m) => m.status !== 'archived').length });
   }
   return { cells, islands };
 }

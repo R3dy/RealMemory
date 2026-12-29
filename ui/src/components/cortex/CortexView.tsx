@@ -1,10 +1,12 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 import type { GraphEdge, Memory } from '@/lib/data';
 import { layoutCortex } from '@/lib/cortex-layout';
+import { byProject, type GroupOf } from '@/lib/map-groups';
 import { CortexScene, type CortexInsets, type CortexLens } from './cortex-scene';
 
 export interface CortexHandle {
-  flyTo: (domain: string) => void;
+  /** Fly to a lobe or island by its label. */
+  flyTo: (group: string) => void;
   /** Fly to a memory; `coverBottom` px at the bottom are hidden by a sheet. */
   focusMemory: (id: string, coverBottom?: number) => void;
   fit: () => void;
@@ -14,6 +16,8 @@ export interface CortexHandle {
 interface Props {
   memories: Memory[];
   edges: GraphEdge[];
+  /** Names the lobe each memory sits in. Pass a stable function. */
+  groupOf?: GroupOf;
   lens: CortexLens;
   selectedId: string | null;
   matches: Set<string> | null;
@@ -32,7 +36,7 @@ interface Props {
  * reticle that the scene positions every frame.
  */
 const CortexView = forwardRef<CortexHandle, Props>(function CortexView(
-  { memories, edges, lens, selectedId, matches, playhead, pings, insets, reducedMotion, onSelect, onHover },
+  { memories, edges, groupOf = byProject, lens, selectedId, matches, playhead, pings, insets, reducedMotion, onSelect, onHover },
   ref,
 ) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -44,7 +48,7 @@ const CortexView = forwardRef<CortexHandle, Props>(function CortexView(
     cb.current = { onSelect, onHover };
   }, [onSelect, onHover]);
 
-  const layout = useMemo(() => layoutCortex(memories), [memories]);
+  const layout = useMemo(() => layoutCortex(memories, groupOf), [memories, groupOf]);
 
   useEffect(() => {
     const scene = new CortexScene(hostRef.current!, {
@@ -100,15 +104,15 @@ const CortexView = forwardRef<CortexHandle, Props>(function CortexView(
       <div className="pointer-events-none absolute inset-0 isolate overflow-hidden">
         {layout.lobes.map((l) => (
           <div
-            key={l.domain}
+            key={l.name}
             ref={(el) => {
-              if (el) labelRefs.current.set(l.domain, el);
-              else labelRefs.current.delete(l.domain);
+              if (el) labelRefs.current.set(l.name, el);
+              else labelRefs.current.delete(l.name);
             }}
             className="rm-lobe-label absolute left-0 top-0 will-change-transform"
             style={{ opacity: 0 }}
           >
-            <span className="rm-lobe-name">{l.domain}</span>
+            <span className="rm-lobe-name">{l.name}</span>
             <span className="rm-lobe-count">{l.count}</span>
           </div>
         ))}

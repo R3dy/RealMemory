@@ -127,6 +127,9 @@ export interface SystemInfo {
   available: boolean;
   ids?: string[];
   at?: string | null;
+  /** Working only: what the ids come from, and the question asked when it was a recall. */
+  from?: 'turn' | 'recall' | null;
+  query?: string | null;
 }
 
 export interface TraceEntry {
@@ -337,15 +340,4 @@ export interface Capabilities {
   summaryProvider: { provider: string; model: string } | null;
   recallMode: string;
   taskSetDir: string;
-}
-
-export interface Timeline {
-  since: string;
-  days: number;
-  recorded: Array<{ d: string; type: string; c: number }>;
-  events: Array<{ d: string; kind: string; c: number }>;
-  lifecycle: Array<{ d: string; action: string; c: number }>;
-  traces: Array<{ d: string; c: number }>;
-  telemetrySince: string | null;
-  note: string;
 }

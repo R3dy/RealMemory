@@ -106,6 +106,12 @@ function recentEvents(db, limit = 200) {
   ).all(limit);
   return rows.map(rowToEvent);
 }
+function trueActor(actor, action, reason) {
+  if (actor !== "ui" || !reason) return actor;
+  const named = reason.match(/^(?:correction|linked|confirmed) by (agent:.+)$/) ?? (action === "archive" ? reason.match(/\((agent:[^()]+)\)$/) : null);
+  if (named) return named[1];
+  return action === "deweight" && /^superseded by [0-9A-Z]{26}$/.test(reason) ? "agent" : actor;
+}
 function rowToEvent(r) {
   let detail = {};
   try {
@@ -113,12 +119,14 @@ function rowToEvent(r) {
   } catch {
     detail = {};
   }
+  const action = String(r.action);
+  const reason = r.reason ?? null;
   return {
     seq: Number(r.seq),
     memoryId: String(r.memory_id),
-    action: String(r.action),
-    reason: r.reason ?? null,
-    actor: String(r.actor ?? "ui"),
+    action,
+    reason,
+    actor: trueActor(String(r.actor ?? "ui"), action, reason),
     detail,
     recordedAt: String(r.recorded_at)
   };
@@ -184,15 +192,15 @@ async function storeMemory(store, input, reason, actor = "ui") {
   }, actor);
   return memory;
 }
-async function relateMemories(store, sourceId, targetId, type, reason) {
+async function relateMemories(store, sourceId, targetId, type, reason, actor = "ui") {
   const db = store.connection();
   const rel = await store.relate(sourceId, targetId, type);
   const detail = { relationshipId: rel.id, type, sourceId, targetId };
-  recordEvent(db, sourceId, "relate", reason?.trim() || null, { ...detail, direction: "outgoing" });
-  recordEvent(db, targetId, "relate", reason?.trim() || null, { ...detail, direction: "incoming" });
+  recordEvent(db, sourceId, "relate", reason?.trim() || null, { ...detail, direction: "outgoing" }, actor);
+  recordEvent(db, targetId, "relate", reason?.trim() || null, { ...detail, direction: "incoming" }, actor);
   return rel;
 }
-async function reinforceMemory(store, id2, reason) {
+async function reinforceMemory(store, id2, reason, actor = "ui") {
   const why = requireReason(reason);
   const prev = readAnyMemory(store, id2);
   if (!prev || prev.status !== "active") throw new MemoryNotFoundError(id2);
@@ -201,10 +209,10 @@ async function reinforceMemory(store, id2, reason) {
     reinforce: true,
     metadata: { reinforced: [...history, { date: nowIso(), context: why }] }
   });
-  recordEvent(store.connection(), id2, "reinforce", why, { before: snapshot(prev), after: snapshot(next) });
+  recordEvent(store.connection(), id2, "reinforce", why, { before: snapshot(prev), after: snapshot(next) }, actor);
   return next;
 }
-async function deweightMemory(store, id2, reason) {
+async function deweightMemory(store, id2, reason, actor = "ui") {
   const why = requireReason(reason);
   const prev = readAnyMemory(store, id2);
   if (!prev || prev.status !== "active") throw new MemoryNotFoundError(id2);
@@ -214,10 +222,10 @@ async function deweightMemory(store, id2, reason) {
     rule: `confidence x ${DEWEIGHT_FACTOR} (min ${MIN_CONFIDENCE}); weight recomputed`,
     before: snapshot(prev),
     after: snapshot(next)
-  });
+  }, actor);
   return next;
 }
-function archiveMemory(store, id2, reason) {
+function archiveMemory(store, id2, reason, actor = "ui") {
   const why = requireReason(reason);
   const db = store.connection();
   const prev = readAnyMemory(store, id2);
@@ -225,7 +233,7 @@ function archiveMemory(store, id2, reason) {
   if (prev.status === "archived") return prev;
   transaction(db, () => {
     db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run(nowIso(), id2);
-    recordEvent(db, id2, "archive", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "archived" } });
+    recordEvent(db, id2, "archive", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "archived" } }, actor);
     flagKnowledge(db, id2, `Source ${id2} was archived: re-check that the rule still holds.`, false);
   });
   return readAnyMemory(store, id2);
@@ -378,13 +386,13 @@ var init_lifecycle = __esm({
 
 // src/project-id.ts
 function deriveProjectId(cwd) {
-  return (0, import_node_crypto5.createHash)("sha256").update(cwd).digest("hex").slice(0, 16);
+  return (0, import_node_crypto2.createHash)("sha256").update(cwd).digest("hex").slice(0, 16);
 }
-var import_node_crypto5;
+var import_node_crypto2;
 var init_project_id = __esm({
   "src/project-id.ts"() {
     "use strict";
-    import_node_crypto5 = require("crypto");
+    import_node_crypto2 = require("crypto");
   }
 });
 
@@ -433,24 +441,24 @@ function normalizeGitRemote(url) {
   }
 }
 function gitDir(dir) {
-  let cur = (0, import_node_path9.resolve)(dir);
+  let cur = (0, import_node_path4.resolve)(dir);
   for (let i = 0; i < 40; i++) {
-    const g = (0, import_node_path9.join)(cur, ".git");
-    if ((0, import_node_fs11.existsSync)(g)) {
+    const g = (0, import_node_path4.join)(cur, ".git");
+    if ((0, import_node_fs4.existsSync)(g)) {
       try {
-        if ((0, import_node_fs11.statSync)(g).isDirectory()) return g;
-        const m = /^gitdir:\s*(.+)$/m.exec((0, import_node_fs11.readFileSync)(g, "utf8"));
+        if ((0, import_node_fs4.statSync)(g).isDirectory()) return g;
+        const m = /^gitdir:\s*(.+)$/m.exec((0, import_node_fs4.readFileSync)(g, "utf8"));
         if (m) {
-          const wt = (0, import_node_path9.resolve)(cur, m[1].trim());
-          const common = (0, import_node_path9.join)(wt, "commondir");
-          if ((0, import_node_fs11.existsSync)(common)) return (0, import_node_path9.resolve)(wt, (0, import_node_fs11.readFileSync)(common, "utf8").trim());
+          const wt = (0, import_node_path4.resolve)(cur, m[1].trim());
+          const common = (0, import_node_path4.join)(wt, "commondir");
+          if ((0, import_node_fs4.existsSync)(common)) return (0, import_node_path4.resolve)(wt, (0, import_node_fs4.readFileSync)(common, "utf8").trim());
           return wt;
         }
       } catch {
         return null;
       }
     }
-    const up = (0, import_node_path9.dirname)(cur);
+    const up = (0, import_node_path4.dirname)(cur);
     if (up === cur) break;
     cur = up;
   }
@@ -460,7 +468,7 @@ function readGitRemote(dir) {
   const g = gitDir(dir);
   if (!g) return null;
   try {
-    const cfg = (0, import_node_fs11.readFileSync)((0, import_node_path9.join)(g, "config"), "utf8");
+    const cfg = (0, import_node_fs4.readFileSync)((0, import_node_path4.join)(g, "config"), "utf8");
     const sections = cfg.split(/^\[/m);
     let first = null;
     for (const sec of sections) {
@@ -478,31 +486,31 @@ function readGitRemote(dir) {
 }
 function legacyPathIds(dir) {
   const out = /* @__PURE__ */ new Set();
-  const abs = (0, import_node_path9.resolve)(dir);
+  const abs = (0, import_node_path4.resolve)(dir);
   out.add(deriveProjectId(abs));
   out.add(deriveProjectId(abs + "/"));
   out.add(deriveProjectId(dir));
   try {
-    const real = (0, import_node_fs11.realpathSync)(abs);
+    const real = (0, import_node_fs4.realpathSync)(abs);
     out.add(deriveProjectId(real));
   } catch {
   }
   return [...out];
 }
 function readMarker(dir) {
-  const p = (0, import_node_path9.join)(dir, MARKER_RELATIVE);
-  if (!(0, import_node_fs11.existsSync)(p)) return null;
+  const p = (0, import_node_path4.join)(dir, MARKER_RELATIVE);
+  if (!(0, import_node_fs4.existsSync)(p)) return null;
   try {
-    const m = JSON.parse((0, import_node_fs11.readFileSync)(p, "utf8"));
+    const m = JSON.parse((0, import_node_fs4.readFileSync)(p, "utf8"));
     return typeof m.projectId === "string" && /^prj_[a-z0-9]+$/.test(m.projectId) ? m : null;
   } catch {
     return null;
   }
 }
 function writeMarker(dir, marker) {
-  const p = (0, import_node_path9.join)(dir, MARKER_RELATIVE);
-  (0, import_node_fs11.mkdirSync)((0, import_node_path9.dirname)(p), { recursive: true });
-  (0, import_node_fs11.writeFileSync)(p, JSON.stringify(marker, null, 2) + "\n");
+  const p = (0, import_node_path4.join)(dir, MARKER_RELATIVE);
+  (0, import_node_fs4.mkdirSync)((0, import_node_path4.dirname)(p), { recursive: true });
+  (0, import_node_fs4.writeFileSync)(p, JSON.stringify(marker, null, 2) + "\n");
   return p;
 }
 function rowToProject(r) {
@@ -562,7 +570,7 @@ function addAlias(db, alias, projectId, kind) {
   db.prepare("INSERT OR IGNORE INTO project_aliases (alias, project_id, kind, created_at) VALUES (?, ?, ?, ?)").run(alias, projectId, kind, now3());
 }
 function createProject(db, input) {
-  const id2 = `prj_${(0, import_node_crypto6.randomBytes)(6).toString("hex")}`;
+  const id2 = `prj_${(0, import_node_crypto3.randomBytes)(6).toString("hex")}`;
   const t = now3();
   const name = input.name.trim().slice(0, 120) || "Untitled project";
   const remote = input.gitRemote ? normalizeGitRemote(input.gitRemote) : null;
@@ -591,9 +599,9 @@ function updateProject(db, id2, patch) {
   return getProject(db, p.id);
 }
 function detectFolder(db, path) {
-  const abs = (0, import_node_path9.resolve)(path);
-  const exists = (0, import_node_fs11.existsSync)(abs);
-  const isDirectory = exists && (0, import_node_fs11.statSync)(abs).isDirectory();
+  const abs = (0, import_node_path4.resolve)(path);
+  const exists = (0, import_node_fs4.existsSync)(abs);
+  const isDirectory = exists && (0, import_node_fs4.statSync)(abs).isDirectory();
   const marker = isDirectory ? readMarker(abs) : null;
   const remoteRaw = isDirectory ? readGitRemote(abs) : null;
   const remote = remoteRaw ? normalizeGitRemote(remoteRaw) : null;
@@ -662,7 +670,7 @@ function upsertProfile(db, projectId, input) {
     db.prepare(
       "INSERT INTO agent_profiles (id, project_id, slug, name, role, principles, preferences, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).run(
-      `apf_${(0, import_node_crypto6.randomBytes)(6).toString("hex")}`,
+      `apf_${(0, import_node_crypto3.randomBytes)(6).toString("hex")}`,
       projectId,
       slug,
       input.name.trim().slice(0, 80) || slug,
@@ -676,26 +684,26 @@ function upsertProfile(db, projectId, input) {
   return getProfile(db, projectId, slug);
 }
 function pathFingerprint(p) {
-  return (0, import_node_crypto6.createHash)("sha256").update((0, import_node_path9.resolve)(p)).digest("hex").slice(0, 8);
+  return (0, import_node_crypto3.createHash)("sha256").update((0, import_node_path4.resolve)(p)).digest("hex").slice(0, 8);
 }
 function defaultProjectName(dir) {
   try {
-    const pkg = JSON.parse((0, import_node_fs11.readFileSync)((0, import_node_path9.join)(dir, "package.json"), "utf8"));
+    const pkg = JSON.parse((0, import_node_fs4.readFileSync)((0, import_node_path4.join)(dir, "package.json"), "utf8"));
     if (pkg.name && typeof pkg.name === "string") return pkg.name.replace(/^@[^/]+\//, "");
   } catch {
   }
-  return (0, import_node_path9.basename)((0, import_node_path9.resolve)(dir));
+  return (0, import_node_path4.basename)((0, import_node_path4.resolve)(dir));
 }
-var import_node_crypto6, import_node_fs11, import_node_path9, MARKER_RELATIVE;
+var import_node_crypto3, import_node_fs4, import_node_path4, MARKER_RELATIVE;
 var init_projects = __esm({
   "src/service/projects.ts"() {
     "use strict";
-    import_node_crypto6 = require("crypto");
-    import_node_fs11 = require("fs");
-    import_node_path9 = require("path");
+    import_node_crypto3 = require("crypto");
+    import_node_fs4 = require("fs");
+    import_node_path4 = require("path");
     init_project_id();
     init_lifecycle();
-    MARKER_RELATIVE = (0, import_node_path9.join)(".realmemory", "project.json");
+    MARKER_RELATIVE = (0, import_node_path4.join)(".realmemory", "project.json");
   }
 });
 
@@ -2287,7 +2295,7 @@ var MemoryStore = class _MemoryStore {
    */
   async search(query) {
     const db = this.requireDb();
-    const where = ["status = 'active'"];
+    const where = [query.includeArchived ? "1 = 1" : "status = 'active'"];
     const params = [];
     const scope = query.scope ?? "all";
     if (scope === "project") {
@@ -2343,7 +2351,7 @@ var MemoryStore = class _MemoryStore {
     const countRow = db.prepare(`SELECT COUNT(*) AS c FROM memories WHERE ${whereSql}`).get(...params);
     const total = countRow?.c ?? 0;
     const rows = db.prepare(
-      `SELECT * FROM memories WHERE ${whereSql} ORDER BY ${sortColumn} ${sortDir} LIMIT ? OFFSET ?`
+      `SELECT * FROM memories WHERE ${whereSql} ORDER BY ${query.includeArchived ? "status = 'active' DESC, " : ""}${sortColumn} ${sortDir} LIMIT ? OFFSET ?`
     ).all(...params, limit, offset);
     const memories = rows.map(rowToMemory);
     return { memories, total, offset, limit };
@@ -3142,12 +3150,61 @@ var VERSION = "0.20.2";
 // src/browser/server.ts
 var import_node_http = require("http");
 var import_node_url = require("url");
-var import_node_path4 = require("path");
-var import_node_fs4 = require("fs");
+var import_node_path5 = require("path");
+var import_node_fs5 = require("fs");
 
 // src/browser/local-api.ts
-var import_node_crypto2 = require("crypto");
+var import_node_crypto4 = require("crypto");
 init_lifecycle();
+
+// src/activity.ts
+init_lifecycle();
+var MAX_IDS = 20;
+var SAME_RUN_MS = 6e4;
+var SAME_SAVE_MS = 5e3;
+var BULK_ACTORS = /* @__PURE__ */ new Set(["onboarding", "system"]);
+function readActivity(db, limit = 60, now4 = Date.now()) {
+  const recalls = db.prepare("SELECT id, query, project_id, origin, selected, created_at FROM recall_traces ORDER BY created_at DESC LIMIT ?").all(limit).map((r) => {
+    const ids = selectedIds(r.selected);
+    const origin = r.origin ?? "ui";
+    return { id: `t:${r.id}`, at: String(r.created_at), kind: "recall", actor: origin, projectId: r.project_id, memoryIds: ids.slice(0, MAX_IDS), count: ids.length, text: r.query };
+  });
+  const rows = db.prepare("SELECT seq, memory_id, action, reason, actor, detail, recorded_at FROM memory_events ORDER BY seq DESC LIMIT ?").all(Math.max(1e3, limit * 10));
+  const changes = [];
+  const savedAt = new Map(rows.filter((r) => r.action === "store").map((r) => [String(r.memory_id), Date.parse(String(r.recorded_at))]));
+  for (const r of rows) {
+    if (r.action === "relate" && (/"direction":"incoming"/.test(String(r.detail)) || Math.abs((savedAt.get(String(r.memory_id)) ?? 0) - Date.parse(String(r.recorded_at))) < SAME_SAVE_MS)) continue;
+    const actor = trueActor(String(r.actor ?? "ui"), String(r.action), r.reason);
+    const at = String(r.recorded_at);
+    const last = changes[changes.length - 1];
+    if (last && BULK_ACTORS.has(actor) && last.actor === actor && last.kind === r.action && Date.parse(last.at) - Date.parse(at) < SAME_RUN_MS) {
+      last.count++;
+      if (last.memoryIds.length < MAX_IDS) last.memoryIds.push(String(r.memory_id));
+      continue;
+    }
+    if (changes.length >= limit) break;
+    changes.push({ id: `e:${r.seq}`, at, kind: String(r.action), actor, projectId: null, memoryIds: [String(r.memory_id)], count: 1, text: r.reason });
+  }
+  const since = new Date(now4 - 7 * 864e5).toISOString();
+  const count = (sql) => Number(db.prepare(sql).get(since).c);
+  return {
+    items: [...recalls, ...changes].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id)).slice(0, limit),
+    week: {
+      recalls: count("SELECT COUNT(*) AS c FROM recall_traces WHERE origin <> 'ui' AND created_at >= ?"),
+      added: count("SELECT COUNT(*) AS c FROM memories WHERE created_at >= ?"),
+      confirmed: count("SELECT COUNT(*) AS c FROM memory_events WHERE action = 'reinforce' AND recorded_at >= ?"),
+      sessions: count("SELECT COUNT(*) AS c FROM agent_sessions WHERE calls > 0 AND last_seen_at >= ?")
+    },
+    activeNow: db.prepare("SELECT client, project_id, last_seen_at FROM agent_sessions WHERE ended_at IS NULL AND calls > 0 AND last_seen_at >= ? ORDER BY last_seen_at DESC").all(new Date(now4 - 15 * 6e4).toISOString()).map((s) => ({ client: s.client, projectId: s.project_id, lastSeenAt: String(s.last_seen_at) }))
+  };
+}
+function selectedIds(json) {
+  try {
+    return JSON.parse(json ?? "[]").flatMap((e) => e.id ? [e.id] : []);
+  } catch {
+    return [];
+  }
+}
 
 // src/recall-format.ts
 function formatRecallResults(results, opts = {}) {
@@ -3386,6 +3443,17 @@ function validateEntry(entry) {
     confidence,
     tags
   };
+}
+function providerName(provider) {
+  if (!provider.apiUrl) return provider.provider;
+  let host;
+  try {
+    host = new URL(provider.apiUrl).hostname;
+  } catch {
+    return provider.provider;
+  }
+  const known = { "openrouter.ai": "openrouter", "api.openai.com": "openai", "api.anthropic.com": "anthropic" };
+  return known[host] ?? host;
 }
 async function callSummaryProvider(provider, prompt) {
   const model = provider.model;
@@ -3654,7 +3722,7 @@ async function runConsolidation(store, req = {}) {
   const runId = generateUlid();
   const explicit = !!(req.ids && req.ids.length);
   const useModel = !!store.settings.summaryProvider?.apiKey;
-  const method = useModel ? `model:${store.settings.summaryProvider.provider}/${store.settings.summaryProvider.model}` : "heuristic";
+  const method = useModel ? `model:${providerName(store.settings.summaryProvider)}/${store.settings.summaryProvider.model}` : "heuristic";
   db.prepare("INSERT INTO consolidation_runs (id, scope, status, method, summary, created_at) VALUES (?, ?, 'running', ?, '{}', ?)").run(
     runId,
     JSON.stringify({ ids: req.ids ?? null, domain: req.domain ?? null, projectId: store.projectId }),
@@ -3791,10 +3859,11 @@ function ruleText(k) {
   const steps = k.steps.length ? ` Steps: ${k.steps.map((s, i) => `${i + 1}) ${s}`).join(" ")}` : "";
   return `${k.title}. WHEN ${k.when} THEN ${k.then}${steps}`;
 }
-async function promoteKnowledge(store, id2, reason) {
-  const db = store.connection();
+async function promoteKnowledge(root, id2, reason) {
+  const db = root.connection();
   const k = getKnowledge(db, id2);
   if (!k) throw new MemoryStoreError(`Knowledge ${id2} not found.`);
+  const store = k.scope === "project" && k.projectId && k.projectId !== root.projectId ? root.forProject(k.projectId) : root;
   if (k.status !== "candidate" && k.status !== "needs_review") throw new MemoryStoreError(`Knowledge ${k.code} is ${k.status}; only candidates can be promoted.`);
   const live = k.sourceIds.filter((sid) => {
     const r = db.prepare("SELECT status FROM memories WHERE id = ?").get(sid);
@@ -3909,7 +3978,7 @@ function loadTaskSet(file, allowedDirs = [taskSetDir()]) {
 var SYSTEM = `Answer the task. If you rely on a memory from the context, cite it as [mem:ID]. Do not cite anything that is not in the context.`;
 function modelProvider(cfg) {
   return {
-    id: cfg.provider,
+    id: providerName(cfg),
     model: cfg.model,
     answer: (prompt, context) => callSummaryProvider(cfg, `${SYSTEM}
 
@@ -4151,7 +4220,8 @@ function recoverInterruptedRuns(db) {
 }
 
 // src/browser/local-api.ts
-var STUDIO_TOKEN = (0, import_node_crypto2.randomBytes)(24).toString("base64url");
+init_projects();
+var STUDIO_TOKEN = (0, import_node_crypto4.randomBytes)(24).toString("base64url");
 var MAX_BODY = 64 * 1024;
 var MEMORY_SYSTEMS = {
   episodic: {
@@ -4172,7 +4242,7 @@ var MEMORY_SYSTEMS = {
   working: {
     label: "Working",
     types: [],
-    description: "What the agent held in its context window at the last assembled turn (from the brain-event tape)."
+    description: "What an agent was last given: its latest assembled turn or recall."
   }
 };
 var RELATIONSHIP_TYPES = /* @__PURE__ */ new Set(["reinforces", "contradicts", "extends", "exception_to", "derived_from"]);
@@ -4221,7 +4291,7 @@ async function handleStudioRead(pathname, url, res, store) {
     send(res, 200, {
       commands: true,
       projectId: store.projectId,
-      summaryProvider: sp?.apiKey ? { provider: sp.provider, model: sp.model } : null,
+      summaryProvider: sp?.apiKey ? { provider: providerName(sp), model: sp.model } : null,
       recallMode: store.settings.embeddingModel === null ? "keyword" : "semantic-if-available",
       taskSetDir: taskSetDir()
     });
@@ -4231,7 +4301,7 @@ async function handleStudioRead(pathname, url, res, store) {
     const pid = store.projectId;
     const rows = db.prepare(`SELECT type, status, COUNT(*) AS c FROM memories WHERE ${store.browsesAllProjects ? "1 = 1 OR ? IS NULL" : "(project_id IS ? OR project_id IS NULL)"} GROUP BY type, status`).all(pid);
     const wm = db.prepare("SELECT payload, recorded_at FROM brain_events WHERE kind = 'wm.assembled' ORDER BY seq DESC LIMIT 1").get();
-    let working = { ids: [], at: null };
+    let working = { ids: [], at: null, from: null, query: null };
     if (wm) {
       try {
         const p = JSON.parse(wm.payload);
@@ -4239,12 +4309,19 @@ async function handleStudioRead(pathname, url, res, store) {
         for (const k of ["delivered", "taskFrame", "queriedLessons", "freshLessons", "openPredictions", "identity"]) {
           for (const id2 of p[k] ?? []) ids.add(id2);
         }
-        working = { ids: [...ids], at: wm.recorded_at };
+        working = { ids: [...ids], at: wm.recorded_at, from: "turn", query: null };
+      } catch {
+      }
+    }
+    const recall = db.prepare("SELECT query, selected, created_at FROM recall_traces WHERE origin <> 'ui' ORDER BY created_at DESC LIMIT 1").get();
+    if (recall && (!working.at || recall.created_at > working.at)) {
+      try {
+        working = { ids: JSON.parse(recall.selected).map((e) => e.id), at: recall.created_at, from: "recall", query: recall.query };
       } catch {
       }
     }
     const systems = Object.entries(MEMORY_SYSTEMS).map(([key, s]) => {
-      if (key === "working") return { key, ...s, active: working.ids.length, archived: 0, ids: working.ids, at: working.at, available: !!wm };
+      if (key === "working") return { key, ...s, active: working.ids.length, archived: 0, ids: working.ids, at: working.at, from: working.from, query: working.query, available: working.at !== null };
       const active = rows.filter((r) => s.types.includes(r.type) && r.status === "active").reduce((n, r) => n + r.c, 0);
       const archived = rows.filter((r) => s.types.includes(r.type) && r.status !== "active").reduce((n, r) => n + r.c, 0);
       return { key, ...s, active, archived, available: true };
@@ -4318,6 +4395,11 @@ async function handleStudioRead(pathname, url, res, store) {
     send(res, 200, { events: recentEvents(db, 100) });
     return true;
   }
+  if (pathname === "/api/activity") {
+    const limit = Number(url.searchParams.get("limit") ?? 60);
+    send(res, 200, readActivity(db, Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.trunc(limit))) : 60));
+    return true;
+  }
   if (pathname === "/api/traces") {
     send(res, 200, { traces: listTraces(db, 30) });
     return true;
@@ -4364,7 +4446,7 @@ function tokenOk(given) {
   if (!given) return false;
   const a = Buffer.from(given);
   const b = Buffer.from(STUDIO_TOKEN);
-  return a.length === b.length && (0, import_node_crypto2.timingSafeEqual)(a, b);
+  return a.length === b.length && (0, import_node_crypto4.timingSafeEqual)(a, b);
 }
 function commandGuard(req, allowedHosts = DEFAULT_ALLOWED_HOSTS) {
   if (req.method !== "POST") return "Commands must be POST.";
@@ -4429,10 +4511,23 @@ async function handleCommand(name, req, res, store, allowedHosts = DEFAULT_ALLOW
     send(res, /not found/i.test(msg) ? 404 : 400, { error: msg });
   }
 }
+function projectView(store, projectId) {
+  if (projectId === void 0) return store;
+  if (projectId === null) return store.forProject(null);
+  const pid = id(projectId);
+  if (!getProject(store.connection(), pid)) throw new Error("Project not found.");
+  return store.forProject(pid);
+}
+function projectOfMemories(store, ids) {
+  const stmt = store.connection().prepare("SELECT project_id FROM memories WHERE id = ?");
+  const found = new Set(ids.map((x) => stmt.get(x)?.project_id).filter((p) => !!p));
+  if (found.size > 1) throw new Error("These memories belong to different projects. A rule can only be formed from one project and the memories every project shares.");
+  return [...found][0] ?? null;
+}
 async function runCommand(name, b, store) {
   switch (name) {
     case "trace":
-      return runRecallTrace(store, {
+      return runRecallTrace(projectView(store, b.projectId), {
         query: str(b.query),
         scope: ["project", "global", "all"].includes(str(b.scope)) ? str(b.scope) : "all",
         limit: Math.min(20, Math.max(1, Number(b.limit ?? 5))),
@@ -4472,11 +4567,11 @@ async function runCommand(name, b, store) {
       return restoreMemory(store, id(b.id), str(b.reason));
     case "purge":
       return purgeMemory(store, id(b.id), str(b.confirm));
-    case "consolidate":
-      return runConsolidation(store, {
-        ids: Array.isArray(b.ids) ? b.ids.map((x) => id(x)).slice(0, 40) : void 0,
-        domain: str(b.domain) || void 0
-      });
+    case "consolidate": {
+      const ids = Array.isArray(b.ids) ? b.ids.map((x) => id(x)).slice(0, 40) : void 0;
+      const view = ids?.length && store.browsesAllProjects ? store.forProject(projectOfMemories(store, ids)) : projectView(store, b.projectId);
+      return runConsolidation(view, { ids, domain: str(b.domain) || void 0 });
+    }
     case "knowledge-revise":
       return reviseKnowledge(store, id(b.id), {
         title: str(b.title) || void 0,
@@ -4524,17 +4619,17 @@ var MEMORY_TYPES2 = /* @__PURE__ */ new Set([
   "self_model"
 ]);
 function getUiDir() {
-  const here = (0, import_node_path4.dirname)((0, import_node_url.fileURLToPath)(import_meta.url));
+  const here = (0, import_node_path5.dirname)((0, import_node_url.fileURLToPath)(import_meta.url));
   const candidates = [
     // Built package: dist/browser/static/ui/ (server bundled into dist/bin.js).
-    (0, import_node_path4.join)(here, "browser", "static", "ui"),
+    (0, import_node_path5.join)(here, "browser", "static", "ui"),
     // Dev: src/browser/server.ts -> src/browser/static/ui/.
-    (0, import_node_path4.join)(here, "static", "ui"),
+    (0, import_node_path5.join)(here, "static", "ui"),
     // Dev fallback: relative to cwd.
-    (0, import_node_path4.join)(process.cwd(), "src", "browser", "static", "ui")
+    (0, import_node_path5.join)(process.cwd(), "src", "browser", "static", "ui")
   ];
   for (const p of candidates) {
-    if ((0, import_node_fs4.existsSync)((0, import_node_path4.join)(p, "index.html"))) return p;
+    if ((0, import_node_fs5.existsSync)((0, import_node_path5.join)(p, "index.html"))) return p;
   }
   throw new Error(
     "realmemory: built UI not found. Run `npm run build:ui` (or `npm run build`) to build the React UI into src/browser/static/ui/."
@@ -4568,7 +4663,7 @@ var MIME_TYPES = {
   ".map": "application/json; charset=utf-8"
 };
 function mimeFor(filename) {
-  return MIME_TYPES[(0, import_node_path4.extname)(filename).toLowerCase()] ?? "application/octet-stream";
+  return MIME_TYPES[(0, import_node_path5.extname)(filename).toLowerCase()] ?? "application/octet-stream";
 }
 function startBrowserServer(store, opts) {
   const uiDir = getUiDir();
@@ -4685,30 +4780,30 @@ async function handleRequest(req, res, store, uiDir, port2, allowedHosts) {
     sendJson(res, 404, { error: "Not Found" });
     return;
   }
-  const normalizedPath = (0, import_node_path4.normalize)(pathname);
+  const normalizedPath = (0, import_node_path5.normalize)(pathname);
   if (normalizedPath.includes("..")) {
     sendJson(res, 403, { error: "Forbidden" });
     return;
   }
   const uiRootFiles = ["/favicon.ico"];
   if (uiRootFiles.includes(normalizedPath)) {
-    const filePath = (0, import_node_path4.join)(
+    const filePath = (0, import_node_path5.join)(
       uiDir,
       normalizedPath === "/favicon.ico" ? "brand/realhax-app-icon.svg" : normalizedPath.slice(1)
     );
-    if ((0, import_node_fs4.existsSync)(filePath)) {
+    if ((0, import_node_fs5.existsSync)(filePath)) {
       serveStaticFile(res, filePath);
       return;
     }
   }
   if (["/assets/", "/fonts/", "/brand/", "/studio/"].some((prefix) => normalizedPath.startsWith(prefix))) {
-    const filePath = (0, import_node_path4.join)(uiDir, normalizedPath.slice(1));
-    if ((0, import_node_fs4.existsSync)(filePath)) {
+    const filePath = (0, import_node_path5.join)(uiDir, normalizedPath.slice(1));
+    if ((0, import_node_fs5.existsSync)(filePath)) {
       serveStaticFile(res, filePath);
       return;
     }
   }
-  serveShell(req, res, (0, import_node_path4.join)(uiDir, "index.html"), port2, allowedHosts);
+  serveShell(req, res, (0, import_node_path5.join)(uiDir, "index.html"), port2, allowedHosts);
 }
 function serveShell(req, res, filePath, port2, allowedHosts) {
   res.removeHeader("Access-Control-Allow-Origin");
@@ -4720,7 +4815,7 @@ function serveShell(req, res, filePath, port2, allowedHosts) {
     return;
   }
   try {
-    const html = injectToken((0, import_node_fs4.readFileSync)(filePath, "utf8"));
+    const html = injectToken((0, import_node_fs5.readFileSync)(filePath, "utf8"));
     res.writeHead(200, {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
@@ -4756,7 +4851,7 @@ async function handleGraph(url, res, store) {
   const typesRaw = params.get("type");
   const types = typesRaw ? typesRaw.split(",").filter((t) => MEMORY_TYPES2.has(t)) : void 0;
   if (typesRaw && types && types.length === 0) {
-    sendJson(res, 200, { nodes: [], edges: [] });
+    sendJson(res, 200, { nodes: [], edges: [], total: 0 });
     return;
   }
   const tagsRaw = params.get("tags");
@@ -4776,10 +4871,12 @@ async function handleGraph(url, res, store) {
   const createdBefore = params.get("createdBefore") ?? void 0;
   const q2 = params.get("q");
   let nodes;
+  let total;
   if (q2 && q2.trim().length > 0) {
     nodes = await store.searchText(q2, limit);
     nodes = applyStructuralFilters(nodes, { scope, types, tags, minWeight, createdAfter, createdBefore, domain, category });
     if (nodes.length > limit) nodes = nodes.slice(0, limit);
+    total = nodes.length;
   } else {
     const result = await store.search({
       scope,
@@ -4793,9 +4890,12 @@ async function handleGraph(url, res, store) {
       limit,
       offset: 0,
       sortBy: "weight",
-      sortOrder: "desc"
+      sortOrder: "desc",
+      // `status=all`: the app shows archived memories too, so they can be found and restored
+      includeArchived: params.get("status") === "all"
     });
     nodes = result.memories;
+    total = result.total;
   }
   const nodeIds = nodes.map((n) => n.id);
   const nodeIdSet = new Set(nodeIds);
@@ -4807,8 +4907,12 @@ async function handleGraph(url, res, store) {
     type: r.type,
     createdAt: r.createdAt
   }));
-  const slim = nodes.map((n) => ({ ...n, embedding: void 0 }));
-  sendJson(res, 200, { nodes: slim, edges });
+  const projectIds = new Map(
+    store.connection().prepare("SELECT id, project_id FROM memories").all().map((r) => [r.id, r.project_id])
+  );
+  const slim = nodes.map((n) => ({ ...n, embedding: void 0, projectId: projectIds.get(n.id) ?? null }));
+  const decay = { days: store.settings.decayHalfLifeDays ?? 30, archiveBelow: store.settings.archiveThreshold ?? 0.05 };
+  sendJson(res, 200, { nodes: slim, edges, total, decay });
 }
 function applyStructuralFilters(nodes, f) {
   return nodes.filter((n) => {
@@ -4906,7 +5010,7 @@ function handleBrainStream(url, req, res, store) {
         if (rows.length === 0) return;
         for (const row of rows) {
           if (closed) return;
-          const data = row.payload || "{}";
+          const data = withRecordedAt(row.payload, row.recorded_at);
           const chunk = `event: ${row.kind}
 data: ${data}
 id: ${row.seq}
@@ -4925,6 +5029,13 @@ id: ${row.seq}
     })();
   }, 250);
 }
+function withRecordedAt(payload, recordedAt) {
+  try {
+    return JSON.stringify({ ...JSON.parse(payload || "{}"), recordedAt });
+  } catch {
+    return payload;
+  }
+}
 function sendJson(res, status, body) {
   const json = JSON.stringify(body);
   res.writeHead(status, {
@@ -4935,7 +5046,7 @@ function sendJson(res, status, body) {
 }
 function serveStaticFile(res, filePath) {
   try {
-    const content = (0, import_node_fs4.readFileSync)(filePath);
+    const content = (0, import_node_fs5.readFileSync)(filePath);
     res.writeHead(200, {
       "Content-Type": mimeFor(filePath),
       "Cache-Control": "public, max-age=86400",
@@ -5586,32 +5697,32 @@ var import_node_fs15 = require("fs");
 
 // src/service/paths.ts
 var import_node_os4 = require("os");
-var import_node_path5 = require("path");
-var import_node_fs5 = require("fs");
+var import_node_path6 = require("path");
+var import_node_fs6 = require("fs");
 function realmemoryHome() {
   if (process.env.REALMEMORY_HOME) return process.env.REALMEMORY_HOME;
-  if (process.platform === "win32" && process.env.APPDATA) return (0, import_node_path5.join)(process.env.APPDATA, "realmemory");
+  if (process.platform === "win32" && process.env.APPDATA) return (0, import_node_path6.join)(process.env.APPDATA, "realmemory");
   const xdg = process.env.XDG_CONFIG_HOME;
-  return (0, import_node_path5.join)(xdg && xdg.length > 0 ? xdg : (0, import_node_path5.join)((0, import_node_os4.homedir)(), ".config"), "realmemory");
+  return (0, import_node_path6.join)(xdg && xdg.length > 0 ? xdg : (0, import_node_path6.join)((0, import_node_os4.homedir)(), ".config"), "realmemory");
 }
 function ensureHome() {
   const dir = realmemoryHome();
-  (0, import_node_fs5.mkdirSync)(dir, { recursive: true, mode: 448 });
-  (0, import_node_fs5.mkdirSync)((0, import_node_path5.join)(dir, "run"), { recursive: true, mode: 448 });
+  (0, import_node_fs6.mkdirSync)(dir, { recursive: true, mode: 448 });
+  (0, import_node_fs6.mkdirSync)((0, import_node_path6.join)(dir, "run"), { recursive: true, mode: 448 });
   return dir;
 }
 var paths = {
-  settings: () => (0, import_node_path5.join)(realmemoryHome(), "settings.json"),
-  localToken: () => (0, import_node_path5.join)(realmemoryHome(), "local-token"),
-  state: () => (0, import_node_path5.join)(realmemoryHome(), "run", "service.json"),
-  log: () => (0, import_node_path5.join)(realmemoryHome(), "run", "service.log")
+  settings: () => (0, import_node_path6.join)(realmemoryHome(), "settings.json"),
+  localToken: () => (0, import_node_path6.join)(realmemoryHome(), "local-token"),
+  state: () => (0, import_node_path6.join)(realmemoryHome(), "run", "service.json"),
+  log: () => (0, import_node_path6.join)(realmemoryHome(), "run", "service.log")
 };
 
 // src/service/settings.ts
-var import_node_fs6 = require("fs");
-var import_node_path6 = require("path");
+var import_node_fs7 = require("fs");
+var import_node_path7 = require("path");
 var import_node_os5 = require("os");
-var import_node_crypto3 = require("crypto");
+var import_node_crypto5 = require("crypto");
 var DEFAULT_PORT = 9333;
 var DEFAULT_REMOTE_PORT = 9334;
 var PROVIDER_URLS = {
@@ -5620,17 +5731,17 @@ var PROVIDER_URLS = {
   openrouter: "https://openrouter.ai/api/v1/chat/completions"
 };
 function legacyGlobalPath() {
-  return (0, import_node_path6.join)((0, import_node_os5.homedir)(), ".config", "opencode", "realmemory.json");
+  return (0, import_node_path7.join)((0, import_node_os5.homedir)(), ".config", "opencode", "realmemory.json");
 }
 function defaultSettings() {
-  const legacy = loadConfig((0, import_node_path6.join)((0, import_node_os5.homedir)(), ".realmemory-none"));
-  const imported = (0, import_node_fs6.existsSync)(legacyGlobalPath());
+  const legacy = loadConfig((0, import_node_path7.join)((0, import_node_os5.homedir)(), ".realmemory-none"));
+  const imported = (0, import_node_fs7.existsSync)(legacyGlobalPath());
   const sp = legacy.summaryProvider;
   const provider = !sp ? "none" : sp.provider === "anthropic" ? "anthropic" : sp.provider === "openrouter" ? "openrouter" : sp.apiUrl ? "openai-compatible" : "openai";
   const embedModel = legacy.embeddingModel;
   return {
     version: 1,
-    brainId: `brn_${(0, import_node_crypto3.randomBytes)(6).toString("hex")}`,
+    brainId: `brn_${(0, import_node_crypto5.randomBytes)(6).toString("hex")}`,
     brainName: `${(0, import_node_os5.hostname)().split(".")[0] || "local"} brain`,
     storagePath: legacy.storagePath ?? "~/.opencode/realmemory/data.db",
     port: DEFAULT_PORT,
@@ -5645,9 +5756,9 @@ function defaultSettings() {
 function loadSettings() {
   const p = paths.settings();
   const base = defaultSettings();
-  if (!(0, import_node_fs6.existsSync)(p)) return base;
+  if (!(0, import_node_fs7.existsSync)(p)) return base;
   try {
-    const raw = JSON.parse((0, import_node_fs6.readFileSync)(p, "utf8"));
+    const raw = JSON.parse((0, import_node_fs7.readFileSync)(p, "utf8"));
     return {
       ...base,
       ...raw,
@@ -5665,10 +5776,10 @@ function saveSettings(s) {
   ensureHome();
   const p = paths.settings();
   const tmp = `${p}.${process.pid}.tmp`;
-  (0, import_node_fs6.writeFileSync)(tmp, JSON.stringify(s, null, 2) + "\n", { mode: 384 });
-  (0, import_node_fs6.renameSync)(tmp, p);
+  (0, import_node_fs7.writeFileSync)(tmp, JSON.stringify(s, null, 2) + "\n", { mode: 384 });
+  (0, import_node_fs7.renameSync)(tmp, p);
   try {
-    (0, import_node_fs6.chmodSync)(p, 384);
+    (0, import_node_fs7.chmodSync)(p, 384);
   } catch {
   }
 }
@@ -5688,7 +5799,7 @@ function processingProvider(s) {
   return { provider: p.provider === "anthropic" ? "anthropic" : "openai", model: p.model, apiUrl: p.apiUrl || PROVIDER_URLS[p.provider], apiKey: p.apiKey };
 }
 function storeConfigFrom(s) {
-  const legacy = loadConfig((0, import_node_path6.join)((0, import_node_os5.homedir)(), ".realmemory-none"));
+  const legacy = loadConfig((0, import_node_path7.join)((0, import_node_os5.homedir)(), ".realmemory-none"));
   const cfg = {
     ...legacy,
     storagePath: s.storagePath,
@@ -5792,20 +5903,20 @@ function applySettingsPatch(cur, patch) {
 
 // src/service/control.ts
 var import_node_child_process2 = require("child_process");
-var import_node_fs9 = require("fs");
+var import_node_fs10 = require("fs");
 var import_node_http2 = require("http");
 
 // src/service/client-config.ts
 var import_node_url2 = require("url");
-var import_node_path7 = require("path");
-var import_node_fs7 = require("fs");
+var import_node_path8 = require("path");
+var import_node_fs8 = require("fs");
 var import_meta2 = {};
 function binPath() {
-  const here = (0, import_node_path7.dirname)((0, import_node_url2.fileURLToPath)(import_meta2.url));
-  for (const p of [(0, import_node_path7.join)(here, "bin.js"), (0, import_node_path7.join)(here, "..", "bin.js"), (0, import_node_path7.join)(here, "..", "..", "dist", "bin.js")]) {
-    if ((0, import_node_fs7.existsSync)(p)) return p;
+  const here = (0, import_node_path8.dirname)((0, import_node_url2.fileURLToPath)(import_meta2.url));
+  for (const p of [(0, import_node_path8.join)(here, "bin.js"), (0, import_node_path8.join)(here, "..", "bin.js"), (0, import_node_path8.join)(here, "..", "..", "dist", "bin.js")]) {
+    if ((0, import_node_fs8.existsSync)(p)) return p;
   }
-  return (0, import_node_path7.join)(here, "bin.js");
+  return (0, import_node_path8.join)(here, "bin.js");
 }
 var INSTRUCTIONS = {
   "claude-code": "Claude Code reads CLAUDE.md, not AGENTS.md. Onboarding adds `@AGENTS.md` and `@SOUL.md` imports to CLAUDE.md. Claude Code also shows the server's workflow instructions to the model.",
@@ -5921,9 +6032,9 @@ Header: Authorization: Bearer <your connection token>`,
 
 // src/service/autostart.ts
 var import_node_child_process = require("child_process");
-var import_node_fs8 = require("fs");
+var import_node_fs9 = require("fs");
 var import_node_os6 = require("os");
-var import_node_path8 = require("path");
+var import_node_path9 = require("path");
 var UNIT = "realmemory.service";
 var LABEL = "io.realhax.realmemory";
 var TASK = "RealMemory";
@@ -5941,13 +6052,13 @@ function hasSystemdUser() {
   return run("systemctl", ["--user", "show-environment"]).ok;
 }
 function systemdUnitPath() {
-  return (0, import_node_path8.join)(process.env.XDG_CONFIG_HOME || (0, import_node_path8.join)((0, import_node_os6.homedir)(), ".config"), "systemd", "user", UNIT);
+  return (0, import_node_path9.join)(process.env.XDG_CONFIG_HOME || (0, import_node_path9.join)((0, import_node_os6.homedir)(), ".config"), "systemd", "user", UNIT);
 }
 function xdgDesktopPath() {
-  return (0, import_node_path8.join)(process.env.XDG_CONFIG_HOME || (0, import_node_path8.join)((0, import_node_os6.homedir)(), ".config"), "autostart", "realmemory.desktop");
+  return (0, import_node_path9.join)(process.env.XDG_CONFIG_HOME || (0, import_node_path9.join)((0, import_node_os6.homedir)(), ".config"), "autostart", "realmemory.desktop");
 }
 function launchdPlistPath() {
-  return (0, import_node_path8.join)((0, import_node_os6.homedir)(), "Library", "LaunchAgents", `${LABEL}.plist`);
+  return (0, import_node_path9.join)((0, import_node_os6.homedir)(), "Library", "LaunchAgents", `${LABEL}.plist`);
 }
 function esc(s) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -5998,11 +6109,11 @@ function autostartStatus() {
       return { platform: platform2, method: "systemd-user", enabled, file: systemdUnitPath(), note: "Starts when you log in. To start at boot without logging in, run: loginctl enable-linger $USER" };
     }
     const f = xdgDesktopPath();
-    return { platform: platform2, method: "xdg-autostart", enabled: (0, import_node_fs8.existsSync)(f), file: f, note: "No systemd user manager here, so RealMemory starts with your desktop session (XDG autostart). Headless machines: use cron @reboot or your init system." };
+    return { platform: platform2, method: "xdg-autostart", enabled: (0, import_node_fs9.existsSync)(f), file: f, note: "No systemd user manager here, so RealMemory starts with your desktop session (XDG autostart). Headless machines: use cron @reboot or your init system." };
   }
   if (platform2 === "darwin") {
     const f = launchdPlistPath();
-    return { platform: platform2, method: "launchd", enabled: (0, import_node_fs8.existsSync)(f), file: f, note: "LaunchAgent: starts when you log in and restarts after a crash." };
+    return { platform: platform2, method: "launchd", enabled: (0, import_node_fs9.existsSync)(f), file: f, note: "LaunchAgent: starts when you log in and restarts after a crash." };
   }
   if (platform2 === "win32") {
     const enabled = run("schtasks", ["/Query", "/TN", TASK]).ok;
@@ -6015,8 +6126,8 @@ function enableAutostart(node, bin) {
   switch (st.method) {
     case "systemd-user": {
       const f = systemdUnitPath();
-      (0, import_node_fs8.mkdirSync)((0, import_node_path8.dirname)(f), { recursive: true });
-      (0, import_node_fs8.writeFileSync)(f, systemdUnit(node, bin));
+      (0, import_node_fs9.mkdirSync)((0, import_node_path9.dirname)(f), { recursive: true });
+      (0, import_node_fs9.writeFileSync)(f, systemdUnit(node, bin));
       const r1 = run("systemctl", ["--user", "daemon-reload"]);
       const r2 = run("systemctl", ["--user", "enable", UNIT]);
       if (!r1.ok || !r2.ok) throw new Error(`systemctl failed: ${r1.out}${r2.out}`.trim());
@@ -6024,8 +6135,8 @@ function enableAutostart(node, bin) {
     }
     case "xdg-autostart": {
       const f = xdgDesktopPath();
-      (0, import_node_fs8.mkdirSync)((0, import_node_path8.dirname)(f), { recursive: true });
-      (0, import_node_fs8.writeFileSync)(f, `[Desktop Entry]
+      (0, import_node_fs9.mkdirSync)((0, import_node_path9.dirname)(f), { recursive: true });
+      (0, import_node_fs9.writeFileSync)(f, `[Desktop Entry]
 Type=Application
 Name=RealMemory
 Comment=RealMemory memory service
@@ -6037,8 +6148,8 @@ X-GNOME-Autostart-enabled=true
     }
     case "launchd": {
       const f = launchdPlistPath();
-      (0, import_node_fs8.mkdirSync)((0, import_node_path8.dirname)(f), { recursive: true });
-      (0, import_node_fs8.writeFileSync)(f, launchdPlist(node, bin));
+      (0, import_node_fs9.mkdirSync)((0, import_node_path9.dirname)(f), { recursive: true });
+      (0, import_node_fs9.writeFileSync)(f, launchdPlist(node, bin));
       const uid = process.getuid?.() ?? 501;
       const r = run("launchctl", ["bootstrap", `gui/${uid}`, f]);
       if (!r.ok && !/already|5: Input\/output error/i.test(r.out)) throw new Error(`launchctl failed: ${r.out}`.trim());
@@ -6059,16 +6170,16 @@ function disableAutostart() {
   switch (st.method) {
     case "systemd-user":
       run("systemctl", ["--user", "disable", UNIT]);
-      (0, import_node_fs8.rmSync)(systemdUnitPath(), { force: true });
+      (0, import_node_fs9.rmSync)(systemdUnitPath(), { force: true });
       run("systemctl", ["--user", "daemon-reload"]);
       break;
     case "xdg-autostart":
-      (0, import_node_fs8.rmSync)(xdgDesktopPath(), { force: true });
+      (0, import_node_fs9.rmSync)(xdgDesktopPath(), { force: true });
       break;
     case "launchd": {
       const uid = process.getuid?.() ?? 501;
       run("launchctl", ["bootout", `gui/${uid}/${LABEL}`]);
-      (0, import_node_fs8.rmSync)(launchdPlistPath(), { force: true });
+      (0, import_node_fs9.rmSync)(launchdPlistPath(), { force: true });
       break;
     }
     case "windows-task":
@@ -6089,18 +6200,18 @@ function managerCommand(action) {
 // src/service/control.ts
 function readState() {
   try {
-    return JSON.parse((0, import_node_fs9.readFileSync)(paths.state(), "utf8"));
+    return JSON.parse((0, import_node_fs10.readFileSync)(paths.state(), "utf8"));
   } catch {
     return null;
   }
 }
 function writeState(s) {
   ensureHome();
-  (0, import_node_fs9.writeFileSync)(paths.state(), JSON.stringify(s, null, 2) + "\n", { mode: 384 });
+  (0, import_node_fs10.writeFileSync)(paths.state(), JSON.stringify(s, null, 2) + "\n", { mode: 384 });
 }
 function clearState(pid) {
   const s = readState();
-  if (s && s.pid === pid) (0, import_node_fs9.rmSync)(paths.state(), { force: true });
+  if (s && s.pid === pid) (0, import_node_fs10.rmSync)(paths.state(), { force: true });
 }
 function pidAlive(pid) {
   try {
@@ -6154,11 +6265,11 @@ async function waitUntilUp(port2, timeoutMs) {
 async function startService(opts = {}) {
   const before = await serviceStatus();
   if (before.running) return { started: false, already: true, status: before, message: `RealMemory is already running at ${before.url} (pid ${before.pid}).` };
-  if (before.stale) (0, import_node_fs9.rmSync)(paths.state(), { force: true });
+  if (before.stale) (0, import_node_fs10.rmSync)(paths.state(), { force: true });
   ensureHome();
   const settings = loadSettings();
   if (!managerCommand("start")) {
-    const log2 = (0, import_node_fs9.openSync)(paths.log(), "a");
+    const log2 = (0, import_node_fs10.openSync)(paths.log(), "a");
     const child = (0, import_node_child_process2.spawn)(process.execPath, [binPath(), "serve", "--detached"], {
       detached: true,
       stdio: ["ignore", log2, log2],
@@ -6166,7 +6277,7 @@ async function startService(opts = {}) {
       env: process.env
     });
     child.unref();
-    (0, import_node_fs9.closeSync)(log2);
+    (0, import_node_fs10.closeSync)(log2);
   }
   const up = await waitUntilUp(settings.port, opts.timeoutMs ?? 9e4);
   const status = await serviceStatus();
@@ -6180,7 +6291,7 @@ async function startService(opts = {}) {
 async function stopService(opts = {}) {
   const st = await serviceStatus();
   if (!st.running || !st.pid) {
-    if (st.stale) (0, import_node_fs9.rmSync)(paths.state(), { force: true });
+    if (st.stale) (0, import_node_fs10.rmSync)(paths.state(), { force: true });
     return { stopped: true, wasRunning: false, message: "RealMemory is not running." };
   }
   const pid = st.pid;
@@ -6199,7 +6310,7 @@ async function stopService(opts = {}) {
     }
     await sleep(300);
   }
-  if ((0, import_node_fs9.existsSync)(paths.state())) clearState(pid);
+  if ((0, import_node_fs10.existsSync)(paths.state())) clearState(pid);
   return { stopped: !pidAlive(pid), wasRunning: true, message: pidAlive(pid) ? `Could not stop pid ${pid}.` : `Stopped RealMemory (pid ${pid}).` };
 }
 async function restartService() {
@@ -6220,22 +6331,22 @@ var import_stdio2 = require("@modelcontextprotocol/sdk/server/stdio.js");
 var import_streamableHttp = require("@modelcontextprotocol/sdk/client/streamableHttp.js");
 
 // src/service/auth.ts
-var import_node_crypto4 = require("crypto");
-var import_node_fs10 = require("fs");
+var import_node_crypto6 = require("crypto");
+var import_node_fs11 = require("fs");
 function sha256(s) {
-  return (0, import_node_crypto4.createHash)("sha256").update(s).digest("hex");
+  return (0, import_node_crypto6.createHash)("sha256").update(s).digest("hex");
 }
 function localToken() {
   const p = paths.localToken();
-  if ((0, import_node_fs10.existsSync)(p)) {
-    const t2 = (0, import_node_fs10.readFileSync)(p, "utf8").trim();
+  if ((0, import_node_fs11.existsSync)(p)) {
+    const t2 = (0, import_node_fs11.readFileSync)(p, "utf8").trim();
     if (t2.length >= 32) return t2;
   }
   ensureHome();
-  const t = `rml_${(0, import_node_crypto4.randomBytes)(32).toString("base64url")}`;
-  (0, import_node_fs10.writeFileSync)(p, t + "\n", { mode: 384 });
+  const t = `rml_${(0, import_node_crypto6.randomBytes)(32).toString("base64url")}`;
+  (0, import_node_fs11.writeFileSync)(p, t + "\n", { mode: 384 });
   try {
-    (0, import_node_fs10.chmodSync)(p, 384);
+    (0, import_node_fs11.chmodSync)(p, 384);
   } catch {
   }
   return t;
@@ -6243,10 +6354,10 @@ function localToken() {
 function safeEqual(a, b) {
   const x = Buffer.from(a);
   const y = Buffer.from(b);
-  return x.length === y.length && (0, import_node_crypto4.timingSafeEqual)(x, y);
+  return x.length === y.length && (0, import_node_crypto6.timingSafeEqual)(x, y);
 }
 function createAccessToken(db, opts) {
-  const token = `rmt_${(0, import_node_crypto4.randomBytes)(32).toString("base64url")}`;
+  const token = `rmt_${(0, import_node_crypto6.randomBytes)(32).toString("base64url")}`;
   const id2 = `tok_${generateUlid().toLowerCase()}`;
   const now4 = (/* @__PURE__ */ new Date()).toISOString();
   const label = opts.label.trim().slice(0, 80) || "Agent connection";
@@ -6755,7 +6866,7 @@ function createAgentTools(root, opts = {}) {
           for (const m of notable) list(m, `, ${m.createdAt.slice(0, 10)}`);
         }
         if (p.task && p.task.trim()) {
-          const trace = await runRecallTrace(store, { query: p.task, scope: "all", limit: p.limit + listed.size, origin: "agent" });
+          const trace = await runRecallTrace(store, { query: p.task, scope: "all", limit: p.limit + listed.size, origin: actor(s) });
           const fresh = trace.selected.filter((e) => !listed.has(e.id)).slice(0, p.limit);
           out.push("", `## Relevant to: ${p.task.trim()}`);
           if (fresh.length === 0) out.push(listed.size ? "Nothing beyond the memories above." : "Nothing stored matches this task yet.");
@@ -6780,7 +6891,7 @@ function createAgentTools(root, opts = {}) {
       handler: async (args, s) => {
         const p = recallSchema2.parse(args);
         const { store } = requireProject(s);
-        const trace = await runRecallTrace(store, { query: p.query, scope: p.scope, limit: p.limit, types: p.types, origin: "agent" });
+        const trace = await runRecallTrace(store, { query: p.query, scope: p.scope, limit: p.limit, types: p.types, origin: actor(s) });
         if (!trace.selected.length) return `No memories match "${p.query}". If you find the answer, report it.`;
         const out = recalled(db(), trace.selected, true);
         for (const e of trace.related.slice(0, 5)) out.push(`  - linked (${e.relationship ?? "related"}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
@@ -6821,10 +6932,10 @@ function createAgentTools(root, opts = {}) {
         const lines = [`${before.has(m.id) ? "Already known, so reinforced instead of adding" : "Recorded"} ${p.kind} as [${m.id}] (${m.type}) in ${project.name}.`];
         if (superseded && superseded.id !== m.id) {
           try {
-            await relateMemories(store, m.id, superseded.id, "contradicts", `correction by ${actor(s)}`);
+            await relateMemories(store, m.id, superseded.id, "contradicts", `correction by ${actor(s)}`, actor(s));
           } catch {
           }
-          await deweightMemory(store, superseded.id, `superseded by ${m.id}`);
+          await deweightMemory(store, superseded.id, `superseded by ${m.id}`, actor(s));
           lines.push(`Weakened the superseded memory [${superseded.id}] and linked it as contradicted.`);
         }
         if (superseded && superseded.id === m.id) {
@@ -6934,7 +7045,7 @@ function createAgentTools(root, opts = {}) {
         const { store } = requireProject(s);
         visible(s, p.sourceId);
         visible(s, p.targetId);
-        await relateMemories(store, p.sourceId, p.targetId, p.type, p.reason ?? `linked by ${actor(s)}`);
+        await relateMemories(store, p.sourceId, p.targetId, p.type, p.reason ?? `linked by ${actor(s)}`, actor(s));
         return `Linked [${p.sourceId}] ${p.type} [${p.targetId}].`;
       }
     },
@@ -6946,7 +7057,7 @@ function createAgentTools(root, opts = {}) {
         const p = reinforceSchema.parse(args);
         const { store } = requireProject(s);
         visible(s, p.id);
-        const m = await reinforceMemory(store, p.id, p.reason ?? `confirmed by ${actor(s)}`);
+        const m = await reinforceMemory(store, p.id, p.reason ?? `confirmed by ${actor(s)}`, actor(s));
         return `Reinforced [${m.id}]; weight is now ${m.weight.toFixed(2)}.`;
       }
     },
@@ -6958,7 +7069,7 @@ function createAgentTools(root, opts = {}) {
         const p = archiveSchema.parse(args);
         const { store } = requireProject(s);
         visible(s, p.id);
-        archiveMemory(store, p.id, `${p.reason} (${actor(s)})`);
+        archiveMemory(store, p.id, p.reason, actor(s));
         return `Archived [${p.id}]. It can be restored in the RealMemory app.`;
       }
     }
@@ -7294,6 +7405,13 @@ async function runMaintenance(root) {
   } catch {
   }
   return report;
+}
+function scheduleFirstMaintenance(root, enabled, delayMs = 3e4) {
+  const timer = setTimeout(() => {
+    if (enabled()) void runMaintenance(root).catch(() => void 0);
+  }, delayMs);
+  timer.unref();
+  return timer;
 }
 async function lastMaintenance(root) {
   const raw = await root.getMeta(MAINTENANCE_META_KEY);
@@ -8267,7 +8385,7 @@ async function runService(opts = {}) {
   if (process.platform !== "win32") process.on("SIGHUP", () => void shutdown(0));
   await startRemote();
   scheduleMaintenance();
-  setTimeout(() => void runMaintenance(root).catch(() => void 0), 3e4).unref();
+  scheduleFirstMaintenance(root, () => settings.maintenance.enabled);
   console.error(`[realmemory] service ${VERSION} ready: app and MCP at http://127.0.0.1:${port2} (brain ${settings.brainName}, store ${settings.storagePath})`);
 }
 

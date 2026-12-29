@@ -1,11 +1,12 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 import type { GraphEdge, Memory } from '@/lib/data';
 import { hexToWorld, type FieldLayout } from '@/lib/field-layout';
+import { chromeBoxes, claim, type LabelBox } from '@/lib/label-boxes';
 import { TYPE_COLOR, isRecent, strengthOf } from '@/lib/memory-model';
 
 /**
  * The Basalt field: every memory is a hex column on an isometric plane.
- * Height is weight. Tops show state (strong / stable / fading, red when the
+ * Height is weight. Tops show state (strong / medium / weak, red when the
  * memory was touched in the last 24 hours) or type. Canvas 2D, no WebGL, so it
  * runs on any laptop or phone.
  */
@@ -67,8 +68,8 @@ const css = (c: RGB | readonly number[], a = 1) =>
 
 const STATE_TOP: Record<string, RGB> = {
   strong: hex2rgb('#e9eef1'),
-  stable: hex2rgb('#97a3ab'),
-  fading: hex2rgb('#4d5761'),
+  medium: hex2rgb('#97a3ab'),
+  weak: hex2rgb('#4d5761'),
 };
 const RED = hex2rgb('#fa2f4c');
 const GHOST = hex2rgb('#1a2027');
@@ -93,6 +94,8 @@ const BasaltField = forwardRef<BasaltFieldHandle, Props>(function BasaltField(
   ref,
 ) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  /** Where the page's own controls sit, so labels stay out from under them. */
+  const chromeRef = useRef<{ at: number; boxes: LabelBox[] }>({ at: -Infinity, boxes: [] });
   const wrapRef = useRef<HTMLDivElement>(null);
   const cam = useRef({ scale: 10, ox: 0, oy: 0 });
   const camAnim = useRef<{ from: typeof cam.current; to: typeof cam.current; t0: number; dur: number } | null>(null);
@@ -316,9 +319,9 @@ const BasaltField = forwardRef<BasaltFieldHandle, Props>(function BasaltField(
         if (!matched) top = GHOST;
         else if (lens === 'type') {
           const base = hex2rgb(TYPE_COLOR[m.type]);
-          top = strength === 'fading' ? mix(base, BG, 0.55) : strength === 'stable' ? mix(base, BG, 0.2) : base;
+          top = strength === 'weak' ? mix(base, BG, 0.55) : strength === 'medium' ? mix(base, BG, 0.2) : base;
         } else if (recent) top = RED;
-        else top = STATE_TOP[strength] ?? STATE_TOP.fading;
+        else top = STATE_TOP[strength] ?? STATE_TOP.weak;
 
         // live ping: flash red and ring
         const pingAt = pings.get(m.id);
@@ -452,6 +455,9 @@ const BasaltField = forwardRef<BasaltFieldHandle, Props>(function BasaltField(
       if (showLabels && introK > 0.6) {
         ctx.font = '600 10.5px "JetBrains Mono", monospace';
         ctx.textBaseline = 'middle';
+        const t = performance.now();
+        if (t - chromeRef.current.at > 500) chromeRef.current = { at: t, boxes: chromeBoxes(canvas) };
+        const taken: LabelBox[] = [...chromeRef.current.boxes];
         for (const is of islandAnchors) {
           const x = ox + is.x * scale;
           const y = oy + is.y * SQUASH * scale + 6;
@@ -462,6 +468,8 @@ const BasaltField = forwardRef<BasaltFieldHandle, Props>(function BasaltField(
           const cw = ctx.measureText(count).width;
           const total = nw + cw + 30;
           const lx = x - total / 2;
+          // biggest project first; a smaller one shows once there is room for it
+          if (!claim(taken, { x: lx, y: y - 11, w: total, h: 22 })) continue;
           ctx.fillStyle = 'rgba(11,15,20,0.82)';
           ctx.strokeStyle = 'rgba(205,215,220,0.16)';
           ctx.beginPath();
@@ -671,7 +679,7 @@ const BasaltField = forwardRef<BasaltFieldHandle, Props>(function BasaltField(
         className="block h-full w-full touch-none"
         style={{ cursor: 'grab' }}
         role="img"
-        aria-label={`Memory field: ${memories.length} memories as hex columns, grouped by domain. Taller columns are stronger memories.`}
+        aria-label={`Memory map: ${memories.length} memories as columns in ${layout.islands.length} labelled groups. Taller columns are stronger memories.`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}

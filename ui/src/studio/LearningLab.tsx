@@ -91,10 +91,10 @@ export default function LearningLab() {
             <>
               <span>
                 <Icon name="flask" />
-                {isTest ? 'Paired evaluation · deterministic test provider' : `Paired evaluation · ${run.config.provider}/${run.config.model}`}
+                {isTest ? 'Paired evaluation · deterministic test provider' : `Paired evaluation · ${run.config.model}`}
               </span>
               <span>
-                {run.taskSet} v{run.taskSetVersion} · {summary?.cases ?? '—'} held-out cases
+                {run.taskSet} v{run.taskSetVersion} · {summary?.cases ?? '—'} cases
               </span>
               <span>Frozen snapshot {run.snapshot.sha256?.slice(0, 8)} · {fmtTime(run.snapshot.takenAt)}</span>
               <span className="eval-state">
@@ -148,7 +148,7 @@ export default function LearningLab() {
           <Icon name="chart" />
           <h2>No evaluation yet.</h2>
           <p>
-            A run answers each held-out task twice, with memory off and on, against a frozen copy of the store, then grades both with the task set’s rubric. Put task sets in{' '}
+            A run answers each task twice, with memory off and on, against a frozen copy of the store, then grades both with the task set’s rubric. Put task sets in{' '}
             <code>{runs.data ? (runs.data.taskSets[0]?.file.replace(/[^/]+$/, '') || '~/.config/realmemory/evals/') : '~/.config/realmemory/evals/'}</code> and choose one here.
           </p>
           <button className="primary-button" type="button" onClick={() => setStartOpen(true)}>
@@ -216,7 +216,7 @@ export default function LearningLab() {
               <section className="family-panel">
                 <div className="panel-heading">
                   <div>
-                    <h2>Transfer across task families</h2>
+                    <h2>Results per kind of task</h2>
                     <p>Same tasks. Same model. Memory is the changed condition.</p>
                   </div>
                   <div className="chart-legend">
@@ -370,10 +370,10 @@ export default function LearningLab() {
         {run ? (
           <>
             <p>
-              {summary?.cases ?? 0} held-out cases from <b>{run.taskSet}</b> v{run.taskSetVersion}, each answered twice and graded with the same rubric.
+              {summary?.cases ?? 0} cases from <b>{run.taskSet}</b> v{run.taskSetVersion}, each answered twice and graded with the same rubric.
             </p>
             <ul>
-              <li>Provider: {run.config.provider} / {run.config.model}</li>
+              <li>{isTest ? 'Built-in test, no model' : `Model: ${run.config.model}`}</li>
               <li>Harness: {run.config.harness}</li>
               <li>Recall with memory on: scope {run.config.recall.scope}, limit {run.config.recall.limit}, follows links</li>
               <li>Budget: {run.config.budget.maxOutputChars} output characters, {run.config.budget.contextChars} context characters</li>
@@ -525,7 +525,7 @@ function StartDialog({ open, onClose, taskSets, onStarted }: { open: boolean; on
           {caps.data?.summaryProvider ? `${caps.data.summaryProvider.provider} / ${caps.data.summaryProvider.model}` : 'Configured model (none configured)'}
         </label>
       </div>
-      <p className="rm-muted">The test provider answers only from the memory context it gets. Use it to check the harness and retrieval; use a real model for product results.</p>
+      <p className="rm-muted">The test provider answers only from the memory context it gets. Use it to check the harness and retrieval; use a real model to see what memory changes for one. A real model gets the task and, with memory on, the text of the memories found for it.</p>
       <div className="rm-form-row">
         <button className="primary-button" type="button" disabled={!allowed || busy || !chosen} onClick={() => void go()}>
           {busy ? 'Starting…' : 'Freeze snapshot and run'}

@@ -4,6 +4,8 @@ import type { Memory } from '@/lib/data';
 import { formatDate } from '@/lib/memory-model';
 
 const DAY = 86_400_000;
+/** The start of that day where the reader is, so the dates on the track are theirs. */
+const midnight = (t: number) => new Date(t).setHours(0, 0, 0, 0);
 
 /**
  * Replay how the memory grew: a histogram of memories learned per day with a
@@ -37,7 +39,7 @@ export default function FieldTimeline({
     const times = memories.map((m) => new Date(m.createdAt).getTime());
     const first = times.length ? Math.min(...times) : now - 30 * DAY;
     // at least two weeks of track, ending today
-    const start = Math.min(Math.floor(first / DAY) * DAY, Math.floor(now / DAY) * DAY - 13 * DAY);
+    const start = Math.min(midnight(first), midnight(now) - 13 * DAY);
     const days = Math.ceil((now - start) / DAY) + 1;
     const bins = new Array(days).fill(0) as number[];
     for (const t of times) bins[Math.min(days - 1, Math.floor((t - start) / DAY))]++;

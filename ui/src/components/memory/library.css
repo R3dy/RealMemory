@@ -20,7 +20,7 @@
 
 .rm-lib-tabs { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line-2); border-radius: 12px; background: #0e1116; overflow-x: auto; scrollbar-width: none; }
 .rm-lib-tabs::-webkit-scrollbar { display: none; }
-.rm-lib-tabs button { flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 40px; padding: 0 10px; border-radius: 9px; color: var(--muted); font-size: 14px; font-weight: 500; white-space: nowrap; transition: background 0.15s, color 0.15s; }
+.rm-lib-tabs button { flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 40px; min-width: 46px; padding: 0 10px; border-radius: 9px; color: var(--muted); font-size: 14px; font-weight: 500; white-space: nowrap; transition: background 0.15s, color 0.15s; }
 .rm-lib-tabs button small { font: 500 12px/1 'JetBrains Mono', monospace; color: inherit; opacity: 0.8; }
 .rm-lib-tabs button[aria-pressed='true'] { background: #222831; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05); }
 @media (max-width: 350px), (min-width: 901px) and (max-width: 960px) { .rm-lib-tabs button small { display: none; } }
@@ -71,7 +71,7 @@
 .is-archived .rm-lib-card-text, tr.is-archived .c-text a { color: var(--muted); }
 
 .rm-lib-strength { display: flex; align-items: center; gap: 8px; white-space: nowrap; color: var(--steel); }
-.rm-lib-strength.is-fading { color: var(--red-soft); }
+.rm-lib-strength.is-weak { color: var(--red-soft); }
 
 /* memory text: search words and inline code */
 .rm-lib mark { background: rgba(245, 179, 66, 0.24); color: inherit; border-radius: 3px; box-shadow: 0 0 0 1px rgba(245, 179, 66, 0.24); }

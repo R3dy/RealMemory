@@ -2,6 +2,17 @@
 
 ### Unreleased
 
+- **What the app says is now what it does.** Every label, option and number was checked against the code and a real brain with many projects, and the false ones are gone:
+  - The map had "This project only", though the page belongs to no project. It now lists your projects by name. Memories are grouped by project, where the map called nearly all of them "unsorted", and by kind once you pick one.
+  - Memory health showed the demo's numbers on real brains. It now counts your own memories: how many were ever recalled, how many are weak, what gets archived next, and what needs you.
+  - Activity only knew the OpenCode plugin. It now lists what any connected agent recalled, saved, confirmed and corrected.
+  - "Trace a recall" is now "Test a recall": pick a project and get what an agent there would get. "Project only" used to search only memories without a project.
+  - Drafting rules works per project; it failed on every memory that belonged to one. The dialog names the service that receives the text, by its real name.
+  - History credits an agent's changes to that agent, not to "you, in this app", older entries included.
+  - Archive dates were 44% too late: an unused memory halves in about 21 days, not 30. What the store does has not changed.
+  - Archived memories can be found and restored again; the app never loaded them. Project counts agree between pages, and dates use your time zone.
+- **Switching the background clean-up off switches it off.** It still ran 30 seconds after every start.
+- **For API readers.** `/api/graph` gains `total`, `decay`, `projectId` on each memory and `status=all`. New `/api/activity`. `trace` and `consolidate` accept `projectId`. Events on `/api/stream` carry `recordedAt`.
 - **A Memories page you can work through.** Pages of 25, 50 or 100 instead of one endless list, sortable columns, and filters for strength, kind and project with live counts. Every row names its kind and project; before, many only said "unsorted". On a phone, search, filters and paging stay in reach, sorting and filtering open in a sheet, and Back returns to the same row. The reader steps to the previous or next memory and shows the whole text; long memories used to stop at 500 characters. `/api/graph` no longer sends embedding vectors, which were over 90% of the download.
 - **Phone sheets open at full height in Safari.** Their options were squeezed into a sliver between the title and the buttons.
 - **Agents keep what they learn.** `get_context` now starts with the corrections in force, whatever the task is; before, a correction only surfaced when it resembled the task. A corrected fact is no longer dropped as a duplicate of the wrong one ("port 4000" against "port 3000"). A lesson another project already knows is stored in this project too. Superseded memories are labelled outdated and no longer enforced. Decay counts from last use, so knowledge in use does not expire (schema v9). Measured with real agents in [`bench/learning`](./bench/learning/README.md).

@@ -1,0 +1,201 @@
+/**
+ * What the app says must be what the store does. Each test takes a messy brain
+ * (projects written three ways, memories with no project, archived ones, a
+ * store that reports no metrics) and checks the words and numbers a person
+ * would read. See "Words on screen must be true" in AGENTS.md.
+ */
+import { describe, it, expect, afterEach, vi } from "vitest";
+import type { GraphEdge, Memory } from "../ui/src/lib/data";
+import { MEMORIES, getDataSourceInfo, getMetrics, getProjectName, initDataSource, normalizeMemory, resetToDemo } from "../ui/src/lib/data";
+import { NO_PROJECT, ProjectNames, countProjects, projectLabel, projectOf, reachOf } from "../ui/src/lib/projects";
+import { mapScope } from "../ui/src/lib/map-groups";
+import { layoutCortex } from "../ui/src/lib/cortex-layout";
+import { layoutField } from "../ui/src/lib/field-layout";
+import { claim, slideClear, type LabelBox } from "../ui/src/lib/label-boxes";
+import { clientName, describeActivity, whoDid, type ActivityItem } from "../ui/src/lib/activity";
+import { archiveLine, daysUntilArchive, halfLifeDays, projectedWeight, setDecay, strengthOf } from "../ui/src/lib/memory-model";
+import { computeRecencyFactor } from "../src/weighting";
+
+const SHOP = "prj_0123456789ab";
+const names = new ProjectNames([{ id: SHOP, name: "storefront" }]);
+
+function memory(id: string, over: Partial<Memory> = {}): Memory {
+  return {
+    id,
+    content: `memory ${id}`,
+    type: "codebase_fact",
+    scope: "project",
+    tags: [],
+    weight: 0.5,
+    confidence: 0.8,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    accessCount: 0,
+    reinforcementCount: 0,
+    metadata: {},
+    status: "active",
+    ...over,
+  };
+}
+
+/** One project written as an id, in lower case and in mixed case, plus memories nobody gave a project. */
+const messy = [
+  memory("by-id", { projectId: SHOP, source: { project: SHOP } }),
+  memory("lower", { projectId: null, source: { project: "storefront" }, type: "lesson_learned" }),
+  memory("mixed", { projectId: null, source: { project: "StoreFront" } }),
+  memory("topic-only", { projectId: null, domain: "aws" }),
+  memory("unknown-id", { projectId: null, source: { project: "prj_ffffffffffff" }, domain: "aws" }),
+  memory("other", { projectId: null, source: { project: "billing" } }),
+  memory("gone", { projectId: null, source: { project: "billing" }, status: "archived" }),
+].map((m) => ({ ...m, project: projectOf(m, names) }));
+
+describe("projects are named, once each", () => {
+  it("reads every spelling of a project as the same one", () => {
+    expect(messy.slice(0, 3).map((m) => m.project)).toEqual(["storefront", "storefront", "storefront"]);
+  });
+
+  it("says a memory has no project instead of showing its topic or a raw id", () => {
+    expect(messy.slice(3, 5).map((m) => projectLabel(m))).toEqual([NO_PROJECT, NO_PROJECT]);
+    expect(JSON.stringify(messy.map((m) => projectLabel(m)))).not.toContain("prj_");
+  });
+
+  it("counts active memories, biggest first, no project last", () => {
+    expect(countProjects(messy)).toEqual([
+      { name: "storefront", count: 3 },
+      { name: "billing", count: 1 },
+      { name: "", count: 2 },
+    ]);
+  });
+
+  it("says who gets a memory by its project id, which is what recall goes by", () => {
+    expect(reachOf(messy[0])).toBe("Used only in storefront");
+    // recorded in the project, but every agent gets it
+    expect(reachOf(messy[1])).toBe("Used in every project");
+  });
+});
+
+describe("the map", () => {
+  const edges: GraphEdge[] = [
+    { id: "e1", source: "by-id", target: "lower", type: "reinforces", createdAt: "2026-01-01T00:00:00.000Z" },
+    { id: "e2", source: "by-id", target: "other", type: "reinforces", createdAt: "2026-01-01T00:00:00.000Z" },
+  ];
+
+  it("shows all projects as one group each", () => {
+    const all = mapScope({ memories: messy, edges }, null);
+    expect(all.groupedBy).toBe("project");
+    expect([...new Set(all.memories.map(all.groupOf))].sort()).toEqual([NO_PROJECT, "billing", "storefront"]);
+  });
+
+  it("narrows to a project you can name, and keeps the others in the picker", () => {
+    const one = mapScope({ memories: messy, edges }, "storefront");
+    expect(one.memories.map((m) => m.id)).toEqual(["by-id", "lower", "mixed"]);
+    expect(one.edges.map((e) => e.id)).toEqual(["e1"]);
+    expect(one.groupedBy).toBe("kind");
+    expect(one.projects.map((p) => p.name)).toEqual(["storefront", "billing", ""]);
+    expect(mapScope({ memories: messy, edges }, "").memories.map((m) => m.id)).toEqual(["topic-only", "unknown-id"]);
+  });
+
+  it("puts the number of active memories on a label, as the picker does", () => {
+    const { groupOf } = mapScope({ memories: messy, edges }, null);
+    const count = (groups: { name: string; count: number }[]) => groups.find((g) => g.name === "billing")?.count;
+    expect(count(layoutCortex(messy, groupOf).lobes)).toBe(1);
+    expect(count(layoutField(messy, groupOf).islands)).toBe(1);
+  });
+
+  it("draws a label only where no other one sits", () => {
+    const taken: LabelBox[] = [];
+    expect(claim(taken, { x: 0, y: 0, w: 100, h: 20 })).toBe(true);
+    expect(claim(taken, { x: 90, y: 10, w: 100, h: 20 })).toBe(false);
+    expect(claim(taken, { x: 0, y: 40, w: 100, h: 20 })).toBe(true);
+    expect(taken).toHaveLength(2);
+  });
+
+  it("slides a label out from under the controls, but never far from its group", () => {
+    const controls = [{ x: 0, y: 100, w: 200, h: 30 }, { x: 0, y: 135, w: 80, h: 30 }];
+    expect(slideClear(controls, { x: 300, y: 100, w: 50, h: 20 })).toBe(0);
+    expect(slideClear(controls, { x: 100, y: 110, w: 50, h: 20 })).toBe(23);
+    expect(slideClear(controls, { x: 10, y: 110, w: 50, h: 20 })).toBe(58);
+    expect(slideClear(controls, { x: 10, y: 110, w: 50, h: 20 }, 40)).toBeNull();
+  });
+});
+
+describe("forecasts", () => {
+  afterEach(() => setDecay({ days: 30, archiveBelow: 0.05 }));
+
+  it("fade a memory the way the store does", () => {
+    for (const setting of [30, 60]) {
+      setDecay({ days: setting, archiveBelow: 0.05 });
+      for (const days of [1, 21, 30, 90]) {
+        const now = new Date("2026-06-01T00:00:00.000Z");
+        const saved = new Date(now.getTime() - days * 86_400_000).toISOString();
+        expect(projectedWeight(1, days)).toBeCloseTo(computeRecencyFactor(saved, setting, now), 10);
+      }
+      expect(projectedWeight(1, halfLifeDays())).toBeCloseTo(0.5, 10);
+    }
+  });
+
+  it("name the day a memory reaches the archive line", () => {
+    const left = daysUntilArchive({ weight: 0.6, status: "active" })!;
+    expect(projectedWeight(0.6, left)).toBeCloseTo(archiveLine(), 10);
+    expect(daysUntilArchive({ weight: 0.6, status: "archived" })).toBeNull();
+  });
+
+  it("call a new, unused memory medium or weak, never fading", () => {
+    expect([0.9, 0.4, 0.1].map((weight) => strengthOf({ weight, status: "active" }))).toEqual(["strong", "medium", "weak"]);
+  });
+});
+
+describe("activity", () => {
+  const item = (over: Partial<ActivityItem>): ActivityItem => ({ id: "e:1", at: "2026-01-01T00:00:00.000Z", kind: "store", actor: "ui", projectId: null, memoryIds: [], count: 1, text: null, ...over });
+
+  it("names who did it", () => {
+    expect(whoDid("ui")).toBe("You, in this app");
+    expect(whoDid("agent:maintainer@claude-code 2.1.4")).toBe("claude-code");
+    expect(whoDid("agent")).toBe("An agent");
+    expect(clientName(null)).toBe("An agent");
+  });
+
+  it("says when a recall found nothing", () => {
+    expect(describeActivity(item({ kind: "recall", count: 0, text: "how do we deploy" }), () => undefined)).toEqual({ verb: "Recalled", text: "Found nothing that matched", detail: "how do we deploy" });
+  });
+});
+
+describe("a live store", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetToDemo();
+  });
+
+  const serve = (routes: Record<string, unknown>) => {
+    vi.stubGlobal("window", globalThis);
+    vi.stubGlobal("fetch", async (url: string) => {
+      const hit = Object.entries(routes).find(([path]) => String(url).includes(path));
+      return { ok: !!hit, status: hit ? 200 : 404, json: async () => hit?.[1] };
+    });
+  };
+
+  it("never shows the demo's numbers as its own", async () => {
+    expect(getMetrics().length).toBeGreaterThan(0); // the demo has some
+    serve({ "/api/graph": { nodes: [memory("a", { projectId: SHOP, source: { project: SHOP } })], edges: [], total: 2500, decay: { days: 60, archiveBelow: 0.1 } }, "/api/service/projects": { projects: [{ id: SHOP, name: "storefront" }] }, "/api/metrics": [] });
+    const info = await initDataSource("http://127.0.0.1:9");
+    expect(info.mode).toBe("live");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(getMetrics()).toEqual([]);
+    expect(MEMORIES.map((m) => m.project)).toEqual(["storefront"]);
+    expect(getProjectName(SHOP)).toBe("storefront");
+    // more are stored than were loaded, and the forecast uses the store's own settings
+    expect(getDataSourceInfo().total).toBe(2500);
+    expect(archiveLine()).toBe(0.1);
+    setDecay({ days: 30, archiveBelow: 0.05 });
+  });
+
+  it("stays live when it is empty", async () => {
+    serve({ "/api/graph": { nodes: [], edges: [] }, "/api/service/projects": { projects: [] } });
+    expect((await initDataSource("http://127.0.0.1:9")).mode).toBe("live");
+    expect(MEMORIES).toEqual([]);
+  });
+
+  it("does not invent a recall for a memory that has no count", () => {
+    expect(normalizeMemory({ id: "a", content: "x", type: "codebase_fact" })?.accessCount).toBe(0);
+  });
+});

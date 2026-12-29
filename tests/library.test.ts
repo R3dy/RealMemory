@@ -7,13 +7,10 @@ import {
   kindChoices,
   pageNumbers,
   paginate,
-  projectOf,
   queryLibrary,
   searchTerms,
   type LibraryView,
 } from "../ui/src/lib/library";
-
-const names = new Map([["prj_0123456789ab", "storefront"]]);
 
 function memory(id: string, over: Partial<Memory> = {}): Memory {
   return {
@@ -34,28 +31,17 @@ function memory(id: string, over: Partial<Memory> = {}): Memory {
   };
 }
 
-const run = (memories: Memory[], view: Partial<LibraryView> = {}) => queryLibrary(buildRows(memories, names), { ...DEFAULT_VIEW, ...view });
+const run = (memories: Memory[], view: Partial<LibraryView> = {}) => queryLibrary(buildRows(memories), { ...DEFAULT_VIEW, ...view });
 const ids = (r: ReturnType<typeof run>) => r.list.map((x) => x.m.id);
 
-describe("Memories page: project names", () => {
-  it("shows the name behind a project id, and older plain names as they are", () => {
-    expect(projectOf({ source: { project: "prj_0123456789ab" } }, names)).toBe("storefront");
-    expect(projectOf({ source: { project: "billing" }, domain: "aws" }, names)).toBe("billing");
-  });
-
-  it("never shows a raw project id", () => {
-    expect(projectOf({ source: { project: "prj_ffffffffffff" }, domain: "aws" }, names)).toBe("aws");
-    expect(projectOf({ source: { project: "prj_ffffffffffff" } }, names)).toBe("");
-    expect(projectOf({}, names)).toBe("");
-  });
-
-  it("groups old and new memories of one project under one filter", () => {
-    const r = run([memory("a", { source: { project: "prj_0123456789ab" } }), memory("b", { source: { project: "storefront" } }), memory("c")]);
-    expect(r.projects).toEqual([
+describe("Memories page: projects", () => {
+  it("filters by project, and by having none", () => {
+    const all = [memory("a", { project: "storefront" }), memory("b", { project: "storefront" }), memory("c", { project: "" })];
+    expect(run(all).projects).toEqual([
       { name: "storefront", count: 2 },
       { name: "", count: 1 },
     ]);
-    expect(ids(run([memory("a"), memory("b", { source: { project: "storefront" } })], { project: "" }))).toEqual(["a"]);
+    expect(ids(run(all, { project: "" }))).toEqual(["c"]);
   });
 });
 
@@ -76,7 +62,7 @@ describe("Memories page: search and filters", () => {
     const r = run(all, { q: "port", strength: "strong" });
     expect(ids(r)).toEqual(["a"]);
     // the strength counts ignore the chosen strength but respect the search
-    expect(r.strengths).toEqual({ all: 2, strong: 1, stable: 0, fading: 1, archived: 0 });
+    expect(r.strengths).toEqual({ all: 2, strong: 1, medium: 0, weak: 1, archived: 0 });
     expect([...r.kinds]).toEqual([["lesson_learned", 1]]);
   });
 
@@ -98,7 +84,7 @@ describe("Memories page: order", () => {
   });
 
   it("sorts memories without a project last in both directions", () => {
-    const all = [memory("none"), memory("z", { source: { project: "zeta" } }), memory("a", { source: { project: "alpha" } })];
+    const all = [memory("none"), memory("z", { project: "zeta" }), memory("a", { project: "alpha" })];
     expect(ids(run(all, { sort: { col: "project", dir: "asc" } }))).toEqual(["a", "z", "none"]);
     expect(ids(run(all, { sort: { col: "project", dir: "desc" } }))).toEqual(["z", "a", "none"]);
   });

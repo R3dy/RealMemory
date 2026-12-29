@@ -3,11 +3,13 @@ import {
   callSummaryProvider,
   formatRecallResults,
   generateUlid,
-  loadConfig
-} from "./chunk-ZNZLWACA.js";
+  loadConfig,
+  providerName
+} from "./chunk-DEBPPPFI.js";
 import {
   archiveMemory,
   deweightMemory,
+  getProject,
   listEvents,
   purgeMemory,
   purgeReach,
@@ -17,11 +19,12 @@ import {
   reinforceMemory,
   relateMemories,
   restoreMemory,
-  storeMemory
-} from "./chunk-S6RQV67O.js";
+  storeMemory,
+  trueActor
+} from "./chunk-JMMSHKMQ.js";
 import {
   MemoryStoreError
-} from "./chunk-I2TEX3FE.js";
+} from "./chunk-X2BYRLBS.js";
 
 // src/mcp-server.ts
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -43,6 +46,54 @@ import { readFileSync as readFileSync2, existsSync as existsSync2 } from "fs";
 
 // src/browser/local-api.ts
 import { randomBytes, timingSafeEqual } from "crypto";
+
+// src/activity.ts
+var MAX_IDS = 20;
+var SAME_RUN_MS = 6e4;
+var SAME_SAVE_MS = 5e3;
+var BULK_ACTORS = /* @__PURE__ */ new Set(["onboarding", "system"]);
+function readActivity(db, limit = 60, now3 = Date.now()) {
+  const recalls = db.prepare("SELECT id, query, project_id, origin, selected, created_at FROM recall_traces ORDER BY created_at DESC LIMIT ?").all(limit).map((r) => {
+    const ids = selectedIds(r.selected);
+    const origin = r.origin ?? "ui";
+    return { id: `t:${r.id}`, at: String(r.created_at), kind: "recall", actor: origin, projectId: r.project_id, memoryIds: ids.slice(0, MAX_IDS), count: ids.length, text: r.query };
+  });
+  const rows = db.prepare("SELECT seq, memory_id, action, reason, actor, detail, recorded_at FROM memory_events ORDER BY seq DESC LIMIT ?").all(Math.max(1e3, limit * 10));
+  const changes = [];
+  const savedAt = new Map(rows.filter((r) => r.action === "store").map((r) => [String(r.memory_id), Date.parse(String(r.recorded_at))]));
+  for (const r of rows) {
+    if (r.action === "relate" && (/"direction":"incoming"/.test(String(r.detail)) || Math.abs((savedAt.get(String(r.memory_id)) ?? 0) - Date.parse(String(r.recorded_at))) < SAME_SAVE_MS)) continue;
+    const actor = trueActor(String(r.actor ?? "ui"), String(r.action), r.reason);
+    const at = String(r.recorded_at);
+    const last = changes[changes.length - 1];
+    if (last && BULK_ACTORS.has(actor) && last.actor === actor && last.kind === r.action && Date.parse(last.at) - Date.parse(at) < SAME_RUN_MS) {
+      last.count++;
+      if (last.memoryIds.length < MAX_IDS) last.memoryIds.push(String(r.memory_id));
+      continue;
+    }
+    if (changes.length >= limit) break;
+    changes.push({ id: `e:${r.seq}`, at, kind: String(r.action), actor, projectId: null, memoryIds: [String(r.memory_id)], count: 1, text: r.reason });
+  }
+  const since = new Date(now3 - 7 * 864e5).toISOString();
+  const count = (sql) => Number(db.prepare(sql).get(since).c);
+  return {
+    items: [...recalls, ...changes].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id)).slice(0, limit),
+    week: {
+      recalls: count("SELECT COUNT(*) AS c FROM recall_traces WHERE origin <> 'ui' AND created_at >= ?"),
+      added: count("SELECT COUNT(*) AS c FROM memories WHERE created_at >= ?"),
+      confirmed: count("SELECT COUNT(*) AS c FROM memory_events WHERE action = 'reinforce' AND recorded_at >= ?"),
+      sessions: count("SELECT COUNT(*) AS c FROM agent_sessions WHERE calls > 0 AND last_seen_at >= ?")
+    },
+    activeNow: db.prepare("SELECT client, project_id, last_seen_at FROM agent_sessions WHERE ended_at IS NULL AND calls > 0 AND last_seen_at >= ? ORDER BY last_seen_at DESC").all(new Date(now3 - 15 * 6e4).toISOString()).map((s) => ({ client: s.client, projectId: s.project_id, lastSeenAt: String(s.last_seen_at) }))
+  };
+}
+function selectedIds(json) {
+  try {
+    return JSON.parse(json ?? "[]").flatMap((e) => e.id ? [e.id] : []);
+  } catch {
+    return [];
+  }
+}
 
 // src/recall-trace.ts
 async function runRecallTrace(store, req) {
@@ -400,7 +451,7 @@ async function runConsolidation(store, req = {}) {
   const runId = generateUlid();
   const explicit = !!(req.ids && req.ids.length);
   const useModel = !!store.settings.summaryProvider?.apiKey;
-  const method = useModel ? `model:${store.settings.summaryProvider.provider}/${store.settings.summaryProvider.model}` : "heuristic";
+  const method = useModel ? `model:${providerName(store.settings.summaryProvider)}/${store.settings.summaryProvider.model}` : "heuristic";
   db.prepare("INSERT INTO consolidation_runs (id, scope, status, method, summary, created_at) VALUES (?, ?, 'running', ?, '{}', ?)").run(
     runId,
     JSON.stringify({ ids: req.ids ?? null, domain: req.domain ?? null, projectId: store.projectId }),
@@ -537,10 +588,11 @@ function ruleText(k) {
   const steps = k.steps.length ? ` Steps: ${k.steps.map((s, i) => `${i + 1}) ${s}`).join(" ")}` : "";
   return `${k.title}. WHEN ${k.when} THEN ${k.then}${steps}`;
 }
-async function promoteKnowledge(store, id2, reason) {
-  const db = store.connection();
+async function promoteKnowledge(root, id2, reason) {
+  const db = root.connection();
   const k = getKnowledge(db, id2);
   if (!k) throw new MemoryStoreError(`Knowledge ${id2} not found.`);
+  const store = k.scope === "project" && k.projectId && k.projectId !== root.projectId ? root.forProject(k.projectId) : root;
   if (k.status !== "candidate" && k.status !== "needs_review") throw new MemoryStoreError(`Knowledge ${k.code} is ${k.status}; only candidates can be promoted.`);
   const live = k.sourceIds.filter((sid) => {
     const r = db.prepare("SELECT status FROM memories WHERE id = ?").get(sid);
@@ -655,7 +707,7 @@ function loadTaskSet(file, allowedDirs = [taskSetDir()]) {
 var SYSTEM = `Answer the task. If you rely on a memory from the context, cite it as [mem:ID]. Do not cite anything that is not in the context.`;
 function modelProvider(cfg) {
   return {
-    id: cfg.provider,
+    id: providerName(cfg),
     model: cfg.model,
     answer: (prompt, context) => callSummaryProvider(cfg, `${SYSTEM}
 
@@ -918,7 +970,7 @@ var MEMORY_SYSTEMS = {
   working: {
     label: "Working",
     types: [],
-    description: "What the agent held in its context window at the last assembled turn (from the brain-event tape)."
+    description: "What an agent was last given: its latest assembled turn or recall."
   }
 };
 var RELATIONSHIP_TYPES = /* @__PURE__ */ new Set(["reinforces", "contradicts", "extends", "exception_to", "derived_from"]);
@@ -967,7 +1019,7 @@ async function handleStudioRead(pathname, url, res, store) {
     send(res, 200, {
       commands: true,
       projectId: store.projectId,
-      summaryProvider: sp?.apiKey ? { provider: sp.provider, model: sp.model } : null,
+      summaryProvider: sp?.apiKey ? { provider: providerName(sp), model: sp.model } : null,
       recallMode: store.settings.embeddingModel === null ? "keyword" : "semantic-if-available",
       taskSetDir: taskSetDir()
     });
@@ -977,7 +1029,7 @@ async function handleStudioRead(pathname, url, res, store) {
     const pid = store.projectId;
     const rows = db.prepare(`SELECT type, status, COUNT(*) AS c FROM memories WHERE ${store.browsesAllProjects ? "1 = 1 OR ? IS NULL" : "(project_id IS ? OR project_id IS NULL)"} GROUP BY type, status`).all(pid);
     const wm = db.prepare("SELECT payload, recorded_at FROM brain_events WHERE kind = 'wm.assembled' ORDER BY seq DESC LIMIT 1").get();
-    let working = { ids: [], at: null };
+    let working = { ids: [], at: null, from: null, query: null };
     if (wm) {
       try {
         const p = JSON.parse(wm.payload);
@@ -985,12 +1037,19 @@ async function handleStudioRead(pathname, url, res, store) {
         for (const k of ["delivered", "taskFrame", "queriedLessons", "freshLessons", "openPredictions", "identity"]) {
           for (const id2 of p[k] ?? []) ids.add(id2);
         }
-        working = { ids: [...ids], at: wm.recorded_at };
+        working = { ids: [...ids], at: wm.recorded_at, from: "turn", query: null };
+      } catch {
+      }
+    }
+    const recall = db.prepare("SELECT query, selected, created_at FROM recall_traces WHERE origin <> 'ui' ORDER BY created_at DESC LIMIT 1").get();
+    if (recall && (!working.at || recall.created_at > working.at)) {
+      try {
+        working = { ids: JSON.parse(recall.selected).map((e) => e.id), at: recall.created_at, from: "recall", query: recall.query };
       } catch {
       }
     }
     const systems = Object.entries(MEMORY_SYSTEMS).map(([key, s]) => {
-      if (key === "working") return { key, ...s, active: working.ids.length, archived: 0, ids: working.ids, at: working.at, available: !!wm };
+      if (key === "working") return { key, ...s, active: working.ids.length, archived: 0, ids: working.ids, at: working.at, from: working.from, query: working.query, available: working.at !== null };
       const active = rows.filter((r) => s.types.includes(r.type) && r.status === "active").reduce((n, r) => n + r.c, 0);
       const archived = rows.filter((r) => s.types.includes(r.type) && r.status !== "active").reduce((n, r) => n + r.c, 0);
       return { key, ...s, active, archived, available: true };
@@ -1062,6 +1121,11 @@ async function handleStudioRead(pathname, url, res, store) {
   }
   if (pathname === "/api/lifecycle") {
     send(res, 200, { events: recentEvents(db, 100) });
+    return true;
+  }
+  if (pathname === "/api/activity") {
+    const limit = Number(url.searchParams.get("limit") ?? 60);
+    send(res, 200, readActivity(db, Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.trunc(limit))) : 60));
     return true;
   }
   if (pathname === "/api/traces") {
@@ -1175,10 +1239,23 @@ async function handleCommand(name, req, res, store, allowedHosts = DEFAULT_ALLOW
     send(res, /not found/i.test(msg) ? 404 : 400, { error: msg });
   }
 }
+function projectView(store, projectId) {
+  if (projectId === void 0) return store;
+  if (projectId === null) return store.forProject(null);
+  const pid = id(projectId);
+  if (!getProject(store.connection(), pid)) throw new Error("Project not found.");
+  return store.forProject(pid);
+}
+function projectOfMemories(store, ids) {
+  const stmt = store.connection().prepare("SELECT project_id FROM memories WHERE id = ?");
+  const found = new Set(ids.map((x) => stmt.get(x)?.project_id).filter((p) => !!p));
+  if (found.size > 1) throw new Error("These memories belong to different projects. A rule can only be formed from one project and the memories every project shares.");
+  return [...found][0] ?? null;
+}
 async function runCommand(name, b, store) {
   switch (name) {
     case "trace":
-      return runRecallTrace(store, {
+      return runRecallTrace(projectView(store, b.projectId), {
         query: str(b.query),
         scope: ["project", "global", "all"].includes(str(b.scope)) ? str(b.scope) : "all",
         limit: Math.min(20, Math.max(1, Number(b.limit ?? 5))),
@@ -1218,11 +1295,11 @@ async function runCommand(name, b, store) {
       return restoreMemory(store, id(b.id), str(b.reason));
     case "purge":
       return purgeMemory(store, id(b.id), str(b.confirm));
-    case "consolidate":
-      return runConsolidation(store, {
-        ids: Array.isArray(b.ids) ? b.ids.map((x) => id(x)).slice(0, 40) : void 0,
-        domain: str(b.domain) || void 0
-      });
+    case "consolidate": {
+      const ids = Array.isArray(b.ids) ? b.ids.map((x) => id(x)).slice(0, 40) : void 0;
+      const view = ids?.length && store.browsesAllProjects ? store.forProject(projectOfMemories(store, ids)) : projectView(store, b.projectId);
+      return runConsolidation(view, { ids, domain: str(b.domain) || void 0 });
+    }
     case "knowledge-revise":
       return reviseKnowledge(store, id(b.id), {
         title: str(b.title) || void 0,
@@ -1501,7 +1578,7 @@ async function handleGraph(url, res, store) {
   const typesRaw = params.get("type");
   const types = typesRaw ? typesRaw.split(",").filter((t) => MEMORY_TYPES2.has(t)) : void 0;
   if (typesRaw && types && types.length === 0) {
-    sendJson(res, 200, { nodes: [], edges: [] });
+    sendJson(res, 200, { nodes: [], edges: [], total: 0 });
     return;
   }
   const tagsRaw = params.get("tags");
@@ -1521,10 +1598,12 @@ async function handleGraph(url, res, store) {
   const createdBefore = params.get("createdBefore") ?? void 0;
   const q = params.get("q");
   let nodes;
+  let total;
   if (q && q.trim().length > 0) {
     nodes = await store.searchText(q, limit);
     nodes = applyStructuralFilters(nodes, { scope, types, tags, minWeight, createdAfter, createdBefore, domain, category });
     if (nodes.length > limit) nodes = nodes.slice(0, limit);
+    total = nodes.length;
   } else {
     const result = await store.search({
       scope,
@@ -1538,9 +1617,12 @@ async function handleGraph(url, res, store) {
       limit,
       offset: 0,
       sortBy: "weight",
-      sortOrder: "desc"
+      sortOrder: "desc",
+      // `status=all`: the app shows archived memories too, so they can be found and restored
+      includeArchived: params.get("status") === "all"
     });
     nodes = result.memories;
+    total = result.total;
   }
   const nodeIds = nodes.map((n) => n.id);
   const nodeIdSet = new Set(nodeIds);
@@ -1552,8 +1634,12 @@ async function handleGraph(url, res, store) {
     type: r.type,
     createdAt: r.createdAt
   }));
-  const slim = nodes.map((n) => ({ ...n, embedding: void 0 }));
-  sendJson(res, 200, { nodes: slim, edges });
+  const projectIds = new Map(
+    store.connection().prepare("SELECT id, project_id FROM memories").all().map((r) => [r.id, r.project_id])
+  );
+  const slim = nodes.map((n) => ({ ...n, embedding: void 0, projectId: projectIds.get(n.id) ?? null }));
+  const decay = { days: store.settings.decayHalfLifeDays ?? 30, archiveBelow: store.settings.archiveThreshold ?? 0.05 };
+  sendJson(res, 200, { nodes: slim, edges, total, decay });
 }
 function applyStructuralFilters(nodes, f) {
   return nodes.filter((n) => {
@@ -1651,7 +1737,7 @@ function handleBrainStream(url, req, res, store) {
         if (rows.length === 0) return;
         for (const row of rows) {
           if (closed) return;
-          const data = row.payload || "{}";
+          const data = withRecordedAt(row.payload, row.recorded_at);
           const chunk = `event: ${row.kind}
 data: ${data}
 id: ${row.seq}
@@ -1669,6 +1755,13 @@ id: ${row.seq}
       }
     })();
   }, 250);
+}
+function withRecordedAt(payload, recordedAt) {
+  try {
+    return JSON.stringify({ ...JSON.parse(payload || "{}"), recordedAt });
+  } catch {
+    return payload;
+  }
 }
 function sendJson(res, status, body) {
   const json = JSON.stringify(body);

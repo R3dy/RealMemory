@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import type { CortexHandle } from '@/components/cortex/CortexView';
 import { webglAvailable } from '@/components/cortex/webgl';
 import { getMemory, type Memory } from '@/lib/data';
+import { countProjects, projectLabel } from '@/lib/projects';
 import { useLiveFeed, useLivePings } from '@/lib/live-events';
 import { useUiStore } from '@/lib/ui-store';
 import { useBrainStream } from '@/lib/use-brain-stream';
@@ -10,19 +11,19 @@ import { useMemories } from '@/lib/use-memories';
 import Icon from './Icon';
 import MemoryDialog from './MemoryDialog';
 import TraceDialog from './TraceDialog';
-import { canCommand, useStudio, type EvalRun, type InspectRecord, type Knowledge, type RecallTrace, type SystemInfo, type Timeline } from './api';
+import { canCommand, useStudio, type EvalRun, type InspectRecord, type Knowledge, type RecallTrace, type SystemInfo } from './api';
 import { SYSTEM_COPY, SYSTEM_ORDER, SYSTEM_TYPES, codeFor, fmtDate, fmtPct, splitContent, systemOf, type SystemKey } from './systems';
+import { ago } from './service-api';
 import { DEMO_EVAL } from './demo';
 
 const CortexView = lazy(() => import('@/components/cortex/CortexView'));
-const DAY = 86_400_000;
 const NO_INSETS = { top: 70, right: 20, bottom: 60, left: 20 };
 
 /**
  * BRAIN STUDIO: the approved anatomy view, bound to the real store. Regions
  * are the four memory systems; the inspector shows real memories in the
- * selected system; "Connectome" is the data-backed 3D cortex; the timeline is
- * built from recorded rows and events, never interpolated.
+ * selected system; "Connectome" is the data-backed 3D cortex; the timeline
+ * counts the stored memories per day, never interpolated.
  */
 export default function BrainStudio() {
   const navigate = useNavigate();
@@ -37,11 +38,13 @@ export default function BrainStudio() {
   const [traceOpen, setTraceOpen] = useState(false);
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [tracing, setTracing] = useState<{ step: number; text: string } | null>(null);
-  const [sceneText, setSceneText] = useState('Experience is becoming structure.');
+  /** What the last test recall found. Cleared by "Reset view". */
+  const [result, setResult] = useState<string | null>(null);
   const traceTimers = useRef<number[]>([]);
 
   const systems = useStudio<{ systems: SystemInfo[] }>('/api/systems');
   const knowledge = useStudio<{ knowledge: Knowledge[] }>('/api/knowledge');
+  const setUp = useStudio<{ projects: unknown[] }>('/api/service/projects').data?.projects.length;
   const evals = useStudio<{ runs: EvalRun[] }>('/api/evals');
   const live = systems.live;
 
@@ -83,10 +86,9 @@ export default function BrainStudio() {
       stopTrace();
       const regions = [...new Set(t.selected.map((s) => systemOf(s.type)))];
       const steps: Array<[SystemKey, string]> = [
-        [regions[0] ?? 'episodic', `Ranked ${t.candidates.length} of ${t.eligibleCount} eligible memories (${t.mode}).`],
-        ...regions.slice(1).map((r) => [r, `Selected ${t.selected.filter((s) => systemOf(s.type) === r).length} from ${SYSTEM_COPY[r].region.toLowerCase()}.`] as [SystemKey, string]),
-        [regions[regions.length - 1] ?? 'episodic', `Followed ${t.related.length} link${t.related.length === 1 ? '' : 's'} to related memories.`],
-        ['working', t.selected.length ? `${t.selected.length} memories delivered to working context.` : 'Nothing passed the threshold; no context delivered.'],
+        [regions[0] ?? 'episodic', `Searched ${plural(t.eligibleCount, 'memory', 'memories')}.`],
+        ...regions.map((r) => [r, `Picked ${t.selected.filter((s) => systemOf(s.type) === r).length} from ${SYSTEM_COPY[r].region.toLowerCase()}.`] as [SystemKey, string]),
+        [regions[regions.length - 1] ?? 'episodic', t.selected.length ? `An agent would get ${plural(t.selected.length, 'memory', 'memories')}.` : 'Nothing matched well enough.'],
       ];
       const gap = reducedMotion ? 0 : 900;
       steps.forEach(([r, text], i) =>
@@ -103,7 +105,7 @@ export default function BrainStudio() {
       traceTimers.current.push(
         window.setTimeout(() => {
           setTracing(null);
-          setSceneText(steps[steps.length - 1][1]);
+          setResult(steps[steps.length - 1][1]);
         }, steps.length * gap + 1200),
       );
     },
@@ -115,9 +117,8 @@ export default function BrainStudio() {
   const feed = useLiveFeed(stream, render === 'connectome');
   const pings = useLivePings(feed.events);
 
-  // ---- timeline: recorded rows per day (still on record) --------------------
-  const tl = useStudio<Timeline>('/api/timeline?days=60');
-  const days = useMemo(() => buildDays(tl.data, memories), [tl.data, memories]);
+  // ---- timeline: stored memories per day, in the reader's own time zone -----
+  const days = useMemo(() => buildDays(memories), [memories]);
   const [dayIdx, setDayIdx] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   useEffect(() => {
@@ -134,22 +135,24 @@ export default function BrainStudio() {
     return () => window.clearInterval(t);
   }, [playing, days.length, reducedMotion]);
   const at = dayIdx === null ? days[days.length - 1] : days[dayIdx];
-  const playhead = dayIdx === null || !at ? null : Date.parse(at.d) + DAY - 1;
+  const playhead = dayIdx === null || !at ? null : endOfDay(at.d);
 
   // ---- stats ------------------------------------------------------------------
   const kList = knowledge.data?.knowledge ?? [];
   const activeK = kList.filter((k) => k.status === 'active').length;
   const candK = kList.filter((k) => k.status === 'candidate' || k.status === 'needs_review').length;
-  const domains = new Set(active.map((m) => m.domain).filter(Boolean)).size;
+  const projects = countProjects(memories).filter((p) => p.name && p.count > 0).length;
+  const archived = memories.length - active.length;
   const lastEval = live ? evals.data?.runs.find((r) => r.status === 'completed' && r.summary) : null;
   const evalSummary = live ? lastEval?.summary ?? null : DEMO_EVAL.summary;
   const spark = sparkPath(days.map((d) => d.cum));
 
   const copy = SYSTEM_COPY[region];
   const { head, rest } = current ? splitContent(current.content) : { head: '', rest: '' };
-  const contributes = detail.data?.knowledge ?? [];
+  const rules = [...(detail.data?.knowledge ?? [])].sort((a, b) => ruleRank(a.status) - ruleRank(b.status));
+  const rule = rules[0];
   const sourceLine = current
-    ? [current.source?.session ? `Session ${String(current.source.session).slice(-6)}` : null, current.source?.ref ?? null, `Recorded ${fmtDate(current.createdAt)}`]
+    ? [current.source?.session ? `Session ${String(current.source.session).slice(-6)}` : null, current.source?.ref ?? null, `Saved ${fmtDate(current.createdAt)}`]
         .filter(Boolean)
         .join(' · ')
     : '';
@@ -163,7 +166,7 @@ export default function BrainStudio() {
           <h1 id="brain-heading">
             Overview<span>.</span>
           </h1>
-          <p className="rm-lede">What this brain remembers, how its memories connect, and how a recall finds them.</p>
+          <p className="rm-lede">What your agents remember, and what they get when they ask.</p>
         </div>
         <div className="heading-actions">
           <button
@@ -174,7 +177,7 @@ export default function BrainStudio() {
               setRegion('episodic');
               setDayIdx(null);
               cortex.current?.fit();
-              setSceneText('Experience is becoming structure.');
+              setResult(null);
             }}
           >
             <Icon name="rotate" />
@@ -182,17 +185,17 @@ export default function BrainStudio() {
           </button>
           <button className="primary-button" type="button" onClick={() => setTraceOpen(true)} disabled={!!tracing}>
             <Icon name="pulse" />
-            {tracing ? 'Tracing recall' : 'Trace a recall'}
+            {tracing ? 'Testing a recall' : 'Test a recall'}
           </button>
         </div>
       </div>
 
       <div className="brain-stats">
         <div>
-          <span>Current memory inventory</span>
+          <span>Active memories</span>
           <strong>
             {active.length.toLocaleString()}
-            <small>{memories.length - active.length > 0 ? `${(memories.length - active.length).toLocaleString()} archived` : 'active memories'}</small>
+            {archived > 0 && <small>{archived.toLocaleString()} archived</small>}
           </strong>
           {spark && (
             <svg viewBox="0 0 110 30" aria-hidden="true">
@@ -201,34 +204,34 @@ export default function BrainStudio() {
           )}
         </div>
         <div>
-          <span>Knowledge schemas</span>
+          <span>Rules in use</span>
           <strong>
             {live ? activeK : 1}
-            <small>{live ? (candK ? `${candK} awaiting review` : activeK ? 'evidence linked' : 'none promoted yet') : 'evidence linked'}</small>
+            <small>{live ? (candK ? `${candK} to review` : activeK ? 'approved by you' : 'none approved yet') : 'example'}</small>
           </strong>
           <Icon name="layers" />
         </div>
         <div>
-          <span>Connected domains</span>
+          <span>Projects</span>
           <strong>
-            {domains}
-            <small>{edges.length.toLocaleString()} links</small>
+            {projects}
+            <small>{setUp === undefined ? 'named on memories' : `${setUp} set up here`}</small>
           </strong>
-          <Icon name="globe" />
+          <Icon name="folder" />
         </div>
         <button className="stat-link" type="button" onClick={() => navigate('/lab')}>
-          <span>Latest transfer evaluation</span>
+          <span>Latest evaluation</span>
           {evalSummary && evalSummary.completedPairs > 0 ? (
             <strong>
               {fmtPct(evalSummary.taskSuccess.on, evalSummary.completedPairs)}
-              <small>% task success</small>
+              <small>% of tasks passed with memory</small>
             </strong>
           ) : (
             <strong className="rm-stat-empty">
               —<small>No evaluation yet</small>
             </strong>
           )}
-          <b>View learning evidence</b>
+          <b>{evalSummary && evalSummary.completedPairs > 0 ? 'Compare with memory off' : 'Set one up'}</b>
         </button>
       </div>
 
@@ -245,13 +248,13 @@ export default function BrainStudio() {
                 type="button"
                 onClick={() => setRender('connectome')}
                 disabled={!gl}
-                title={gl ? 'Every stored memory and link, in 3D' : 'Needs WebGL'}
+                title={gl ? 'Every stored memory and link, in 3D' : 'This browser cannot draw 3D'}
               >
                 Connectome
               </button>
             </div>
             <span className="scene-view-label">
-              {render === 'anatomy' ? 'FUNCTIONAL MAP' : 'STORED MEMORIES'} <span>/</span> {memories.length.toLocaleString()} NODES
+              {render === 'anatomy' ? 'FOUR KINDS OF MEMORY' : `${memories.length.toLocaleString()} MEMORIES, ${edges.length.toLocaleString()} LINKS`}
             </span>
           </div>
           <div className="scene-grid" />
@@ -324,14 +327,19 @@ export default function BrainStudio() {
           ))}
           <div className="scene-state" aria-live="polite">
             <span className="live-pulse" />
-            <span>{tracing?.text ?? sceneText}</span>
+            <span>{tracing?.text ?? result ?? `${copy.region}: ${plural(inSystem.length, 'memory', 'memories')}`}</span>
+            {result && !tracing && (
+              <button type="button" className="rm-linkish" onClick={() => setTraceOpen(true)}>
+                See them
+              </button>
+            )}
           </div>
           <div className="scene-bottom">
             <span>
               <Icon name={render === 'connectome' ? 'rotate' : 'cursor'} />
-              {render === 'connectome' ? 'Drag to orbit · click a memory to inspect it' : 'Select a memory system to inspect'}
+              {render === 'connectome' ? 'Drag to orbit · click a memory to inspect it' : 'Pick a kind of memory'}
             </span>
-            <span>{playhead ? `AS RECORDED BY ${fmtDate(at?.d).toUpperCase()}` : 'FUNCTIONAL MEMORY MAP'}</span>
+            <span>{render === 'anatomy' ? 'ILLUSTRATION' : playhead ? `SAVED UP TO ${fmtDay(at.d).toUpperCase()}` : ''}</span>
           </div>
         </div>
 
@@ -350,10 +358,10 @@ export default function BrainStudio() {
             {copy.title[0]}
             <br /> {copy.title[1]}
           </h2>
-          <p>{copy.description}</p>
+          <p>{region === 'working' && workingInfo?.at ? lastGiven(workingInfo) : copy.description}</p>
           <div className="inspector-divider" />
           <div className="rm-inspector-row">
-            <p className="overline">SELECTED EXPERIENCE</p>
+            <p className="overline">{region === 'working' ? 'WHAT IT GOT' : 'STRONGEST FIRST'}</p>
             {inSystem.length > 1 && (
               <div className="rm-stepper" aria-label="Browse memories in this system">
                 <button type="button" aria-label="Previous memory" onClick={() => setIndex((i) => (i - 1 + inSystem.length) % inSystem.length)}>
@@ -372,7 +380,7 @@ export default function BrainStudio() {
             <div className="selected-memory">
               <div>
                 <span className="episode-code">{codeFor(current)}</span>
-                <span className="source-tag">{(current.domain ?? current.type.replace(/_/g, ' ')).toUpperCase()}</span>
+                <span className="source-tag">{projectLabel(current).toUpperCase()}</span>
               </div>
               <h3>{head}</h3>
               {rest && <p>{rest.length > 220 ? `${rest.slice(0, 219)}…` : rest}</p>}
@@ -383,15 +391,15 @@ export default function BrainStudio() {
             </div>
           ) : (
             <div className="selected-memory rm-empty-card">
-              <h3>{region === 'working' ? (workingInfo?.available ? 'Nothing held right now.' : 'No working-context record yet.') : 'No memories in this system yet.'}</h3>
+              <h3>{region === 'working' ? (workingInfo?.available ? 'Nothing matched.' : 'No recall yet.') : 'None yet.'}</h3>
               <p>
                 {region === 'working'
                   ? workingInfo?.available
-                    ? 'The last assembled turn delivered no memories.'
+                    ? 'The agent asked, and no memory fitted well enough.'
                     : live
-                      ? 'Working context appears after the agent assembles a turn with RealMemory loaded.'
-                      : 'Working context comes from the live brain-event tape; connect a RealMemory server to see it.'
-                  : 'Memories of these types will show here as the agent records them.'}
+                      ? 'The memories show up here once a connected agent recalls something.'
+                      : 'Connect to a running RealMemory to see what your agents get.'
+                  : 'They show up here once your agents save some.'}
               </p>
             </div>
           )}
@@ -400,8 +408,8 @@ export default function BrainStudio() {
               <Icon name="sparkles" />
             </span>
             <div>
-              <span>CONTRIBUTES TO KNOWLEDGE</span>
-              <strong>{contributes.length ? contributes[0].title : live ? 'Not part of any knowledge yet.' : 'Connect a server to see derived knowledge.'}</strong>
+              <span>{rule ? RULE_NOTE[rule.status] ?? 'WAS PART OF AN OLDER RULE' : 'RULES'}</span>
+              <strong>{rule ? rule.title : live ? 'No rule was made from this memory.' : 'Connect to a running RealMemory to see the rules made from your memories.'}</strong>
             </div>
           </div>
           <div className="rm-inspector-actions">
@@ -414,9 +422,9 @@ export default function BrainStudio() {
             <button
               className="inspector-action"
               type="button"
-              onClick={() => navigate(contributes.length ? `/forge?k=${contributes[0].id}` : current ? `/forge?ids=${current.id}` : '/forge')}
+              onClick={() => navigate(rule ? `/forge?k=${rule.id}` : '/forge')}
             >
-              {contributes.length ? 'Explore how this became a rule' : 'Consolidate in the Forge'}
+              {rule ? 'Open the rule' : 'See all rules'}
               <Icon name="layers" />
             </button>
           </div>
@@ -424,16 +432,16 @@ export default function BrainStudio() {
       </div>
 
       <div className="experience-timeline">
-        <button className="timeline-play" type="button" aria-label={playing ? 'Pause experience replay' : 'Replay experience'} onClick={() => {
+        <button className="timeline-play" type="button" aria-label={playing ? 'Pause' : 'Play the last 60 days'} onClick={() => {
             if (!playing) setDayIdx(0);
             setPlaying((p) => !p);
           }} disabled={days.length < 2}>
           <Icon name={playing ? 'pause' : 'play'} />
         </button>
         <div className="timeline-title">
-          <strong>Experience timeline</strong>
-          <span title="Rows still on record that were created by this day">
-            {at ? `${fmtDate(at.d)} · ${at.cum.toLocaleString()} on record` : 'No recorded history'}
+          <strong>Memories over time</strong>
+          <span title="Memories still stored that were saved by the end of this day, archived ones included">
+            {at ? `${fmtDay(at.d)} · ${at.cum.toLocaleString()} saved` : 'Nothing saved yet'}
           </span>
         </div>
         <div className="timeline-track">
@@ -443,7 +451,7 @@ export default function BrainStudio() {
                 key={d.d}
                 style={{ height: `${Math.max(3, Math.round((d.n / Math.max(1, ...days.map((x) => x.n))) * 29))}px`, opacity: dayIdx === null || i <= dayIdx ? 1 : 0.18 }}
                 className={dayIdx !== null && i < dayIdx ? 'past' : ''}
-                title={`${fmtDate(d.d)}: ${d.n} recorded${d.events ? `, ${d.events} telemetry events` : ''}`}
+                title={`${fmtDay(d.d)}: ${d.n} saved`}
               />
             ))}
           </div>
@@ -457,13 +465,13 @@ export default function BrainStudio() {
               const v = Number(e.target.value);
               setDayIdx(v >= days.length - 1 ? null : v);
             }}
-            aria-label="Experience day"
+            aria-label="Day"
             disabled={days.length < 2}
           />
           <div className="timeline-ticks">
-            <span>{days[0] ? fmtDate(days[0].d).toUpperCase() : 'FIRST EXPERIENCE'}</span>
-            <span>{live ? 'RECORDED PER DAY' : 'DEMO DATASET'}</span>
-            <span>NOW</span>
+            <span>{days[0] ? fmtDay(days[0].d).toUpperCase() : ''}</span>
+            <span>{live ? 'SAVED PER DAY' : 'SAMPLE DATA'}</span>
+            <span>TODAY</span>
           </div>
         </div>
         <div className="timeline-end">
@@ -490,29 +498,43 @@ export default function BrainStudio() {
   }
 }
 
-function buildDays(tl: Timeline | null, memories: Memory[]): Array<{ d: string; n: number; events: number; cum: number }> {
+const plural = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+/** What a rule's status means for the memory it was made from. */
+const RULE_NOTE: Record<string, string> = {
+  active: 'PART OF A RULE IN USE',
+  candidate: 'PART OF A RULE TO REVIEW',
+  needs_review: 'PART OF A RULE TO REVIEW',
+};
+const ruleRank = (status: string) => (status === 'active' ? 0 : RULE_NOTE[status] ? 1 : 2);
+
+function lastGiven(w: SystemInfo): string {
+  return w.from === 'recall' && w.query ? `An agent asked “${w.query.length > 160 ? `${w.query.slice(0, 159)}…` : w.query}” ${ago(w.at)}.` : `Loaded for the last OpenCode request, ${ago(w.at)}.`;
+}
+
+/** A local calendar day as `2026-12-28`. Days from an ISO string would be UTC days, one off for most evenings. */
+function dayKey(at: Date): string {
+  return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+}
+/** Local noon, so the date never slips to a neighbour. */
+const fmtDay = (key: string) => fmtDate(`${key}T12:00:00`);
+const endOfDay = (key: string) => new Date(`${key}T23:59:59.999`).getTime();
+
+function buildDays(memories: Memory[]): Array<{ d: string; n: number; cum: number }> {
   const span = 60;
-  const end = new Date();
-  end.setUTCHours(0, 0, 0, 0);
-  const keys: string[] = [];
-  for (let i = span - 1; i >= 0; i--) keys.push(new Date(end.getTime() - i * DAY).toISOString().slice(0, 10));
-  const rec = new Map<string, number>();
-  const ev = new Map<string, number>();
-  if (tl) {
-    for (const r of tl.recorded) rec.set(r.d, (rec.get(r.d) ?? 0) + r.c);
-    for (const r of tl.events) ev.set(r.d, (ev.get(r.d) ?? 0) + r.c);
-  } else {
-    for (const m of memories) {
-      const d = m.createdAt.slice(0, 10);
-      rec.set(d, (rec.get(d) ?? 0) + 1);
-    }
+  const perDay = new Map<string, number>();
+  for (const m of memories) {
+    const d = dayKey(new Date(m.createdAt));
+    perDay.set(d, (perDay.get(d) ?? 0) + 1);
   }
-  const before = memories.filter((m) => m.createdAt.slice(0, 10) < keys[0]).length;
-  let cum = before;
+  const today = new Date();
+  const keys = Array.from({ length: span }, (_, i) => dayKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() - (span - 1 - i))));
+  let cum = 0;
+  for (const [d, n] of perDay) if (d < keys[0]) cum += n;
   return keys.map((d) => {
-    const n = rec.get(d) ?? 0;
+    const n = perDay.get(d) ?? 0;
     cum += n;
-    return { d, n, events: ev.get(d) ?? 0, cum };
+    return { d, n, cum };
   });
 }
 

@@ -1,19 +1,29 @@
 import { useState } from 'react';
+import { whoDid } from '@/lib/activity';
+import { getProjectName } from '@/lib/data';
+import { TYPE_LABEL } from '@/lib/memory-model';
+import { showResult } from '@/lib/utils';
 import StudioDialog from './Dialog';
-import { canCommand, command, useStudio, type RecallTrace } from './api';
-import { codeFor, fmtTime } from './systems';
+import { ProjectChoice } from './ProjectChoice';
+import { useProjectChoice } from './use-project-choice';
+import { canCommand, command, useStudio, type RecallTrace, type TraceEntry } from './api';
+import { fmtTime } from './systems';
+
+/** What agents get by default, so a test here returns the same number. */
+const RECALL_LIMIT = 6;
+/** Linked memories an agent gets along with the picked ones. */
+const LINKED_SHOWN = 5;
 
 /**
- * Run a real recall through MemoryStore and show exactly how it ranked:
- * eligible pool, each candidate's relevance x stored weight, what was
- * selected, which links were followed, and the context text delivered.
+ * Ask the question an agent would ask and see which memories it gets. Runs the
+ * same recall in the project you pick, and shows how each match was ranked.
  */
 export default function TraceDialog({ open, onClose, onTraced }: { open: boolean; onClose: () => void; onTraced?: (t: RecallTrace) => void }) {
   const [query, setQuery] = useState('');
-  const [scope, setScope] = useState<'all' | 'project' | 'global'>('all');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [trace, setTrace] = useState<RecallTrace | null>(null);
+  const project = useProjectChoice(open);
   const history = useStudio<{ traces: RecallTrace[] }>(open ? '/api/traces' : null);
   const allowed = canCommand();
 
@@ -22,7 +32,7 @@ export default function TraceDialog({ open, onClose, onTraced }: { open: boolean
     setBusy(true);
     setError(null);
     try {
-      const t = await command<RecallTrace>('trace', { query, scope, limit: 5 });
+      const t = await command<RecallTrace>('trace', { query, projectId: project.projectId, limit: RECALL_LIMIT });
       setTrace(t);
       onTraced?.(t);
     } catch (e) {
@@ -33,10 +43,10 @@ export default function TraceDialog({ open, onClose, onTraced }: { open: boolean
   };
 
   return (
-    <StudioDialog title="Trace a recall" open={open} onClose={onClose} wide>
-      <h2>See exactly what the agent would remember.</h2>
+    <StudioDialog title="Test a recall" open={open} onClose={onClose} wide>
+      <h2>Ask what an agent would ask.</h2>
       <p className="rm-muted">
-        Runs the same recall the agent uses (relevance × stored weight, then one hop along active links) and keeps the trace. Selected memories get their access count bumped, as in normal recall.
+        Runs the same search your agents use and shows which memories come back, and why. It counts as a use: the memories it picks get stronger, as they do when an agent recalls them.
       </p>
       <form
         className="rm-form-row"
@@ -46,27 +56,20 @@ export default function TraceDialog({ open, onClose, onTraced }: { open: boolean
         }}
       >
         <label className="rm-field rm-grow">
-          <span>Query</span>
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="e.g. how do we deploy database migrations" autoFocus disabled={!allowed} />
+          <span>Question</span>
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="How do we deploy database migrations?" autoFocus disabled={!allowed} />
         </label>
-        <label className="rm-field">
-          <span>Scope</span>
-          <select value={scope} onChange={(e) => setScope(e.target.value as typeof scope)} disabled={!allowed}>
-            <option value="all">Project + global</option>
-            <option value="project">Project only</option>
-            <option value="global">Global only</option>
-          </select>
-        </label>
-        <button className="primary-button" type="submit" disabled={!allowed || busy || !query.trim()}>
-          {busy ? 'Tracing…' : 'Trace'}
+        <ProjectChoice choice={project} label="As an agent in" disabled={!allowed} />
+        <button className="primary-button" type="submit" disabled={!allowed || busy || project.loading || !query.trim()}>
+          {busy ? 'Searching…' : 'Test'}
         </button>
       </form>
-      {!allowed && <p className="rm-note">Tracing runs recall on your store, so it is only available in the app served by RealMemory on this machine (npx realmemory-mcp --ui).</p>}
+      {!allowed && <p className="rm-note">This runs on your own memories, so it only works in the app that your RealMemory serves.</p>}
       {error && <p className="rm-error" role="alert">{error}</p>}
-      {trace && <TraceView trace={trace} />}
-      {!trace && (history.data?.traces.length ?? 0) > 0 && (
+      {trace && <TraceView key={trace.id} trace={trace} />}
+      {(history.data?.traces.length ?? 0) > 0 && (
         <>
-          <h3>Recent traces</h3>
+          <h3>Recent recalls</h3>
           <ul className="rm-list">
             {history.data!.traces.slice(0, 8).map((t) => (
               <li key={t.id}>
@@ -75,7 +78,7 @@ export default function TraceDialog({ open, onClose, onTraced }: { open: boolean
                 </button>
                 <span className="rm-muted">
                   {' '}
-                  · {t.selected.length} selected of {t.eligibleCount} · {fmtTime(t.createdAt)}
+                  · {whoDid(t.origin)} · {placeOf(t)} · {memories(t.selected.length)} · {fmtTime(t.createdAt)}
                 </span>
               </li>
             ))}
@@ -86,34 +89,42 @@ export default function TraceDialog({ open, onClose, onTraced }: { open: boolean
   );
 }
 
+const memories = (n: number) => `${n} ${n === 1 ? 'memory' : 'memories'}`;
+
+function placeOf(t: RecallTrace): string {
+  return t.projectId ? getProjectName(t.projectId) ?? 'an unnamed project' : 'no project';
+}
+
+const kind = (e: TraceEntry) => TYPE_LABEL[e.type as keyof typeof TYPE_LABEL] ?? 'Memory';
+
+function Text({ children }: { children: string }) {
+  if (!children) return <span className="rm-muted">This memory was deleted.</span>;
+  return <>{children.length > 220 ? `${children.slice(0, 219)}…` : children}</>;
+}
+
 export function TraceView({ trace }: { trace: RecallTrace }) {
+  const n = trace.selected.length;
+  const test = trace.origin === 'ui';
+  const got = n ? memories(n) : 'nothing';
   return (
     <div className="rm-trace">
-      <div className="rm-kv">
-        <span>Mode</span>
-        <b>{trace.mode}</b>
-        <span>Eligible</span>
-        <b>{trace.eligibleCount}</b>
-        <span>Threshold</span>
-        <b>{trace.threshold ?? '—'}</b>
-        <span>Limit</span>
-        <b>{trace.limit ?? '—'}</b>
-        <span>Scope</span>
-        <b>{trace.scope}</b>
-      </div>
-      <h3>Candidates ({trace.candidates.length} passed the threshold)</h3>
-      {trace.candidates.length === 0 ? (
-        <p className="rm-muted">No memory scored above the threshold for this query, so nothing would be delivered.</p>
-      ) : (
+      <h3 ref={showResult} className="rm-result">
+        {!test ? `${whoDid(trace.origin)} got ${got}` : trace.projectId ? `An agent in ${placeOf(trace)} would get ${got}` : `Shared by every project: ${got}`}
+      </h3>
+      <p className="rm-muted">
+        “{trace.query}” Searched {memories(trace.eligibleCount)} {trace.mode === 'semantic' ? 'by meaning' : 'by words'}
+        {!test && trace.projectId ? ` in ${placeOf(trace)}` : ''}.{n ? '' : ' None matched well enough.'}
+      </p>
+      {trace.candidates.length > 0 && (
         <div className="rm-table-wrap">
           <table className="rm-table">
             <thead>
               <tr>
                 <th>#</th>
                 <th>Memory</th>
-                <th title="How well it matches the query">Relevance</th>
-                <th title="Stored weight: recency × use × confidence">Weight</th>
-                <th>Score</th>
+                <th title="How well it fits the question, 0 to 1">Match</th>
+                <th title="How strong the memory was before this recall, 0 to 1">Strength</th>
+                <th title="Match and strength together. The highest come first.">Score</th>
                 <th />
               </tr>
             </thead>
@@ -124,12 +135,12 @@ export function TraceView({ trace }: { trace: RecallTrace }) {
                   <tr key={c.id} className={picked ? 'is-picked' : ''}>
                     <td>{c.rank}</td>
                     <td>
-                      <span className="episode-code">{codeFor({ id: c.id, type: c.type })}</span> {c.content.length > 120 ? `${c.content.slice(0, 119)}…` : c.content}
+                      <span className="episode-code">{kind(c)}</span> <Text>{c.content}</Text>
                     </td>
-                    <td>{c.relevance?.toFixed(3)}</td>
-                    <td>{c.weight.toFixed(3)}</td>
-                    <td>{c.score?.toFixed(3)}</td>
-                    <td>{picked ? 'Selected' : ''}</td>
+                    <td>{c.relevance?.toFixed(2)}</td>
+                    <td>{c.weight.toFixed(2)}</td>
+                    <td>{c.score?.toFixed(2)}</td>
+                    <td>{picked ? 'Picked' : ''}</td>
                   </tr>
                 );
               })}
@@ -139,20 +150,16 @@ export function TraceView({ trace }: { trace: RecallTrace }) {
       )}
       {trace.related.length > 0 && (
         <>
-          <h3>Followed links</h3>
+          <h3>Linked memories that come along</h3>
           <ul className="rm-list">
-            {trace.related.map((r) => (
+            {trace.related.slice(0, LINKED_SHOWN).map((r) => (
               <li key={`${r.via}-${r.id}`}>
-                <span className="episode-code">{codeFor({ id: r.via ?? '', type: 'lesson_learned' })}</span> {r.direction === 'incoming' ? '←' : '→'} {r.relationship ?? 'link'} →{' '}
-                {r.content.length > 100 ? `${r.content.slice(0, 99)}…` : r.content}
+                <span className="rm-muted">{(r.relationship ?? 'linked').replace(/_/g, ' ')}:</span> <Text>{r.content}</Text>
               </li>
             ))}
           </ul>
         </>
       )}
-      <h3>Context delivered to the agent</h3>
-      <pre className="rm-pre">{trace.context || '(nothing delivered)'}</pre>
-      {trace.sideEffects.note && <p className="rm-note">{trace.sideEffects.note}</p>}
     </div>
   );
 }

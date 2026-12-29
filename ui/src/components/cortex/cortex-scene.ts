@@ -7,6 +7,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { GraphEdge, Memory } from '@/lib/data';
 import { edgeIndex, hashString, nearestThreads, seeded, type CortexLayout } from '@/lib/cortex-layout';
 import { isRecent, strengthOf, TYPE_COLOR } from '@/lib/memory-model';
+import { chromeBoxes, claim, slideClear, type LabelBox } from '@/lib/label-boxes';
 
 /**
  * The memory cortex: a WebGL scene where every memory is a neuron and every
@@ -48,8 +49,8 @@ export interface CortexCallbacks {
 
 const COLORS = {
   strong: new THREE.Color('#dce8f8'),
-  stable: new THREE.Color('#8fa3b3'),
-  fading: new THREE.Color('#55606c'),
+  medium: new THREE.Color('#8fa3b3'),
+  weak: new THREE.Color('#55606c'),
   archived: new THREE.Color('#2c333c'),
   recent: new THREE.Color('#fa2f4c'),
   red: new THREE.Color('#ff3b57'),
@@ -916,8 +917,8 @@ export class CortexScene {
     this.flyTo3(new THREE.Vector3(0, 0, 0), dir.multiplyScalar(d), animate);
   }
 
-  flyTo(domain: string) {
-    const lobe = this.layout?.lobes.find((l) => l.domain === domain);
+  flyTo(group: string) {
+    const lobe = this.layout?.lobes.find((l) => l.name === group);
     if (!lobe) return;
     const c = new THREE.Vector3(...lobe.center);
     const n = new THREE.Vector3(...lobe.normal);
@@ -973,19 +974,35 @@ export class CortexScene {
     return { x: (p.x * 0.5 + 0.5) * this.width, y: (-p.y * 0.5 + 0.5) * this.height, z: p.z };
   }
 
+  private chrome: LabelBox[] = [];
+  private chromeAt = -Infinity;
+
   private updateLabels() {
     if (!this.layout) return;
     const camDist = this.camera.position.length();
     const camDir = this.camera.position.clone().normalize();
-    for (const lobe of this.layout.lobes) {
-      const el = this.labelEls.get(lobe.domain);
+    // With dozens of projects the names would cover each other: where two meet,
+    // the bigger project keeps its label. Zooming in brings the others back.
+    const front = (l: { normal: [number, number, number] }) => Number(new THREE.Vector3(...l.normal).dot(camDir) > 0.1);
+    // Measuring the page on every frame would be slow, and the controls rarely move.
+    const now = performance.now();
+    if (now - this.chromeAt > 500) {
+      this.chrome = chromeBoxes(this.renderer.domElement);
+      this.chromeAt = now;
+    }
+    const taken: LabelBox[] = [];
+    for (const lobe of [...this.layout.lobes].sort((a, b) => front(b) - front(a) || b.count - a.count)) {
+      const el = this.labelEls.get(lobe.name);
       if (!el) continue;
       const anchor = new THREE.Vector3(...lobe.center).addScaledVector(new THREE.Vector3(...lobe.normal), lobe.radius * 0.6);
       const s = this.project(anchor);
       const facing = new THREE.Vector3(...lobe.normal).dot(camDir);
       const behind = s.z > 1;
-      const op = behind || facing < -0.35 ? 0 : THREE.MathUtils.clamp(0.3 + facing * 0.9, 0.1, 1);
-      el.style.transform = `translate3d(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+      const w = (lobe.name.length + String(lobe.count).length + 1) * 7.8 + 28;
+      const box: LabelBox = { x: s.x - w / 2, y: s.y - 24, w, h: 24 };
+      const dy = slideClear(this.chrome, box);
+      const op = behind || facing < -0.35 || dy === null || !claim(taken, { ...box, y: box.y + dy }) ? 0 : THREE.MathUtils.clamp(0.3 + facing * 0.9, 0.1, 1);
+      el.style.transform = `translate3d(${s.x.toFixed(1)}px, ${(s.y + (dy ?? 0)).toFixed(1)}px, 0) translate(-50%, -100%)`;
       el.style.opacity = String(op);
       el.style.zIndex = String(Math.round(1000 + facing * 100));
       el.style.visibility = camDist > 3 ? 'visible' : 'hidden';

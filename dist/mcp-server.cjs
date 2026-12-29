@@ -784,11 +784,11 @@ var MINILM_DIMENSIONS = 384;
 async function createLocalProvider(config) {
   const { pipeline, env } = await import("@huggingface/transformers");
   if (config.storagePath) {
-    const { dirname: dirname3, join: join5 } = await import("path");
-    const { resolve: resolve3 } = await import("path");
+    const { dirname: dirname4, join: join6 } = await import("path");
+    const { resolve: resolve4 } = await import("path");
     const { homedir: homedir4 } = await import("os");
-    const raw = config.storagePath.startsWith("~") ? join5(homedir4(), config.storagePath.slice(1)) : resolve3(config.storagePath);
-    env.cacheDir = dirname3(raw);
+    const raw = config.storagePath.startsWith("~") ? join6(homedir4(), config.storagePath.slice(1)) : resolve4(config.storagePath);
+    env.cacheDir = dirname4(raw);
   }
   const model = config.embeddingModel || "Xenova/all-MiniLM-L6-v2";
   const extractor = await pipeline("feature-extraction", model);
@@ -1653,7 +1653,7 @@ var MemoryStore = class _MemoryStore {
    */
   async search(query) {
     const db = this.requireDb();
-    const where = ["status = 'active'"];
+    const where = [query.includeArchived ? "1 = 1" : "status = 'active'"];
     const params = [];
     const scope = query.scope ?? "all";
     if (scope === "project") {
@@ -1709,7 +1709,7 @@ var MemoryStore = class _MemoryStore {
     const countRow = db.prepare(`SELECT COUNT(*) AS c FROM memories WHERE ${whereSql}`).get(...params);
     const total = countRow?.c ?? 0;
     const rows = db.prepare(
-      `SELECT * FROM memories WHERE ${whereSql} ORDER BY ${sortColumn} ${sortDir} LIMIT ? OFFSET ?`
+      `SELECT * FROM memories WHERE ${whereSql} ORDER BY ${query.includeArchived ? "status = 'active' DESC, " : ""}${sortColumn} ${sortDir} LIMIT ? OFFSET ?`
     ).all(...params, limit, offset);
     const memories = rows.map(rowToMemory);
     return { memories, total, offset, limit };
@@ -2508,11 +2508,11 @@ var VERSION = "0.20.2";
 // src/browser/server.ts
 var import_node_http = require("http");
 var import_node_url = require("url");
-var import_node_path4 = require("path");
-var import_node_fs4 = require("fs");
+var import_node_path5 = require("path");
+var import_node_fs5 = require("fs");
 
 // src/browser/local-api.ts
-var import_node_crypto2 = require("crypto");
+var import_node_crypto3 = require("crypto");
 
 // src/lifecycle.ts
 var DEWEIGHT_FACTOR = 0.6;
@@ -2545,6 +2545,12 @@ function recentEvents(db, limit = 200) {
   ).all(limit);
   return rows.map(rowToEvent);
 }
+function trueActor(actor, action, reason) {
+  if (actor !== "ui" || !reason) return actor;
+  const named = reason.match(/^(?:correction|linked|confirmed) by (agent:.+)$/) ?? (action === "archive" ? reason.match(/\((agent:[^()]+)\)$/) : null);
+  if (named) return named[1];
+  return action === "deweight" && /^superseded by [0-9A-Z]{26}$/.test(reason) ? "agent" : actor;
+}
 function rowToEvent(r) {
   let detail = {};
   try {
@@ -2552,12 +2558,14 @@ function rowToEvent(r) {
   } catch {
     detail = {};
   }
+  const action = String(r.action);
+  const reason = r.reason ?? null;
   return {
     seq: Number(r.seq),
     memoryId: String(r.memory_id),
-    action: String(r.action),
-    reason: r.reason ?? null,
-    actor: String(r.actor ?? "ui"),
+    action,
+    reason,
+    actor: trueActor(String(r.actor ?? "ui"), action, reason),
     detail,
     recordedAt: String(r.recorded_at)
   };
@@ -2623,15 +2631,15 @@ async function storeMemory(store, input, reason, actor = "ui") {
   }, actor);
   return memory;
 }
-async function relateMemories(store, sourceId, targetId, type, reason) {
+async function relateMemories(store, sourceId, targetId, type, reason, actor = "ui") {
   const db = store.connection();
   const rel = await store.relate(sourceId, targetId, type);
   const detail = { relationshipId: rel.id, type, sourceId, targetId };
-  recordEvent(db, sourceId, "relate", reason?.trim() || null, { ...detail, direction: "outgoing" });
-  recordEvent(db, targetId, "relate", reason?.trim() || null, { ...detail, direction: "incoming" });
+  recordEvent(db, sourceId, "relate", reason?.trim() || null, { ...detail, direction: "outgoing" }, actor);
+  recordEvent(db, targetId, "relate", reason?.trim() || null, { ...detail, direction: "incoming" }, actor);
   return rel;
 }
-async function reinforceMemory(store, id2, reason) {
+async function reinforceMemory(store, id2, reason, actor = "ui") {
   const why = requireReason(reason);
   const prev = readAnyMemory(store, id2);
   if (!prev || prev.status !== "active") throw new MemoryNotFoundError(id2);
@@ -2640,10 +2648,10 @@ async function reinforceMemory(store, id2, reason) {
     reinforce: true,
     metadata: { reinforced: [...history, { date: nowIso(), context: why }] }
   });
-  recordEvent(store.connection(), id2, "reinforce", why, { before: snapshot(prev), after: snapshot(next) });
+  recordEvent(store.connection(), id2, "reinforce", why, { before: snapshot(prev), after: snapshot(next) }, actor);
   return next;
 }
-async function deweightMemory(store, id2, reason) {
+async function deweightMemory(store, id2, reason, actor = "ui") {
   const why = requireReason(reason);
   const prev = readAnyMemory(store, id2);
   if (!prev || prev.status !== "active") throw new MemoryNotFoundError(id2);
@@ -2653,10 +2661,10 @@ async function deweightMemory(store, id2, reason) {
     rule: `confidence x ${DEWEIGHT_FACTOR} (min ${MIN_CONFIDENCE}); weight recomputed`,
     before: snapshot(prev),
     after: snapshot(next)
-  });
+  }, actor);
   return next;
 }
-function archiveMemory(store, id2, reason) {
+function archiveMemory(store, id2, reason, actor = "ui") {
   const why = requireReason(reason);
   const db = store.connection();
   const prev = readAnyMemory(store, id2);
@@ -2664,7 +2672,7 @@ function archiveMemory(store, id2, reason) {
   if (prev.status === "archived") return prev;
   transaction(db, () => {
     db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run(nowIso(), id2);
-    recordEvent(db, id2, "archive", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "archived" } });
+    recordEvent(db, id2, "archive", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "archived" } }, actor);
     flagKnowledge(db, id2, `Source ${id2} was archived: re-check that the rule still holds.`, false);
   });
   return readAnyMemory(store, id2);
@@ -2803,6 +2811,54 @@ function redactTraces(db, id2, purged) {
       scrubText(r.context ?? "", purged),
       r.id
     );
+  }
+}
+
+// src/activity.ts
+var MAX_IDS = 20;
+var SAME_RUN_MS = 6e4;
+var SAME_SAVE_MS = 5e3;
+var BULK_ACTORS = /* @__PURE__ */ new Set(["onboarding", "system"]);
+function readActivity(db, limit = 60, now3 = Date.now()) {
+  const recalls = db.prepare("SELECT id, query, project_id, origin, selected, created_at FROM recall_traces ORDER BY created_at DESC LIMIT ?").all(limit).map((r) => {
+    const ids = selectedIds(r.selected);
+    const origin = r.origin ?? "ui";
+    return { id: `t:${r.id}`, at: String(r.created_at), kind: "recall", actor: origin, projectId: r.project_id, memoryIds: ids.slice(0, MAX_IDS), count: ids.length, text: r.query };
+  });
+  const rows = db.prepare("SELECT seq, memory_id, action, reason, actor, detail, recorded_at FROM memory_events ORDER BY seq DESC LIMIT ?").all(Math.max(1e3, limit * 10));
+  const changes = [];
+  const savedAt = new Map(rows.filter((r) => r.action === "store").map((r) => [String(r.memory_id), Date.parse(String(r.recorded_at))]));
+  for (const r of rows) {
+    if (r.action === "relate" && (/"direction":"incoming"/.test(String(r.detail)) || Math.abs((savedAt.get(String(r.memory_id)) ?? 0) - Date.parse(String(r.recorded_at))) < SAME_SAVE_MS)) continue;
+    const actor = trueActor(String(r.actor ?? "ui"), String(r.action), r.reason);
+    const at = String(r.recorded_at);
+    const last = changes[changes.length - 1];
+    if (last && BULK_ACTORS.has(actor) && last.actor === actor && last.kind === r.action && Date.parse(last.at) - Date.parse(at) < SAME_RUN_MS) {
+      last.count++;
+      if (last.memoryIds.length < MAX_IDS) last.memoryIds.push(String(r.memory_id));
+      continue;
+    }
+    if (changes.length >= limit) break;
+    changes.push({ id: `e:${r.seq}`, at, kind: String(r.action), actor, projectId: null, memoryIds: [String(r.memory_id)], count: 1, text: r.reason });
+  }
+  const since = new Date(now3 - 7 * 864e5).toISOString();
+  const count = (sql) => Number(db.prepare(sql).get(since).c);
+  return {
+    items: [...recalls, ...changes].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id)).slice(0, limit),
+    week: {
+      recalls: count("SELECT COUNT(*) AS c FROM recall_traces WHERE origin <> 'ui' AND created_at >= ?"),
+      added: count("SELECT COUNT(*) AS c FROM memories WHERE created_at >= ?"),
+      confirmed: count("SELECT COUNT(*) AS c FROM memory_events WHERE action = 'reinforce' AND recorded_at >= ?"),
+      sessions: count("SELECT COUNT(*) AS c FROM agent_sessions WHERE calls > 0 AND last_seen_at >= ?")
+    },
+    activeNow: db.prepare("SELECT client, project_id, last_seen_at FROM agent_sessions WHERE ended_at IS NULL AND calls > 0 AND last_seen_at >= ? ORDER BY last_seen_at DESC").all(new Date(now3 - 15 * 6e4).toISOString()).map((s) => ({ client: s.client, projectId: s.project_id, lastSeenAt: String(s.last_seen_at) }))
+  };
+}
+function selectedIds(json) {
+  try {
+    return JSON.parse(json ?? "[]").flatMap((e) => e.id ? [e.id] : []);
+  } catch {
+    return [];
   }
 }
 
@@ -2971,6 +3027,17 @@ function getTrace(db, id2) {
 }
 
 // src/summarize.ts
+function providerName(provider) {
+  if (!provider.apiUrl) return provider.provider;
+  let host;
+  try {
+    host = new URL(provider.apiUrl).hostname;
+  } catch {
+    return provider.provider;
+  }
+  const known = { "openrouter.ai": "openrouter", "api.openai.com": "openai", "api.anthropic.com": "anthropic" };
+  return known[host] ?? host;
+}
 async function callSummaryProvider(provider, prompt) {
   const model = provider.model;
   const apiKey = provider.apiKey;
@@ -3238,7 +3305,7 @@ async function runConsolidation(store, req = {}) {
   const runId = generateUlid();
   const explicit = !!(req.ids && req.ids.length);
   const useModel = !!store.settings.summaryProvider?.apiKey;
-  const method = useModel ? `model:${store.settings.summaryProvider.provider}/${store.settings.summaryProvider.model}` : "heuristic";
+  const method = useModel ? `model:${providerName(store.settings.summaryProvider)}/${store.settings.summaryProvider.model}` : "heuristic";
   db.prepare("INSERT INTO consolidation_runs (id, scope, status, method, summary, created_at) VALUES (?, ?, 'running', ?, '{}', ?)").run(
     runId,
     JSON.stringify({ ids: req.ids ?? null, domain: req.domain ?? null, projectId: store.projectId }),
@@ -3375,10 +3442,11 @@ function ruleText(k) {
   const steps = k.steps.length ? ` Steps: ${k.steps.map((s, i) => `${i + 1}) ${s}`).join(" ")}` : "";
   return `${k.title}. WHEN ${k.when} THEN ${k.then}${steps}`;
 }
-async function promoteKnowledge(store, id2, reason) {
-  const db = store.connection();
+async function promoteKnowledge(root, id2, reason) {
+  const db = root.connection();
   const k = getKnowledge(db, id2);
   if (!k) throw new MemoryStoreError(`Knowledge ${id2} not found.`);
+  const store = k.scope === "project" && k.projectId && k.projectId !== root.projectId ? root.forProject(k.projectId) : root;
   if (k.status !== "candidate" && k.status !== "needs_review") throw new MemoryStoreError(`Knowledge ${k.code} is ${k.status}; only candidates can be promoted.`);
   const live = k.sourceIds.filter((sid) => {
     const r = db.prepare("SELECT status FROM memories WHERE id = ?").get(sid);
@@ -3493,7 +3561,7 @@ function loadTaskSet(file, allowedDirs = [taskSetDir()]) {
 var SYSTEM = `Answer the task. If you rely on a memory from the context, cite it as [mem:ID]. Do not cite anything that is not in the context.`;
 function modelProvider(cfg) {
   return {
-    id: cfg.provider,
+    id: providerName(cfg),
     model: cfg.model,
     answer: (prompt, context) => callSummaryProvider(cfg, `${SYSTEM}
 
@@ -3734,8 +3802,38 @@ function recoverInterruptedRuns(db) {
   db.prepare("UPDATE eval_runs SET status = 'failed', error = 'Interrupted: the server stopped during the run.', finished_at = ? WHERE status IN ('queued','running')").run(now2());
 }
 
+// src/service/projects.ts
+var import_node_crypto2 = require("crypto");
+var import_node_fs4 = require("fs");
+var import_node_path4 = require("path");
+var MARKER_RELATIVE = (0, import_node_path4.join)(".realmemory", "project.json");
+function rowToProject(r) {
+  return {
+    id: r.id,
+    name: r.name,
+    slug: r.slug,
+    kind: r.kind ?? "codebase",
+    purpose: r.purpose ?? "",
+    rootHint: r.root_hint ?? null,
+    gitRemote: r.git_remote ?? null,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at
+  };
+}
+function getProject(db, idOrAlias) {
+  const direct = db.prepare("SELECT * FROM projects WHERE id = ?").get(idOrAlias);
+  if (direct) return rowToProject(direct);
+  const alias = db.prepare("SELECT project_id FROM project_aliases WHERE alias = ?").get(idOrAlias);
+  if (alias) {
+    const r = db.prepare("SELECT * FROM projects WHERE id = ?").get(alias.project_id);
+    return r ? rowToProject(r) : null;
+  }
+  const bySlug = db.prepare("SELECT * FROM projects WHERE slug = ? ORDER BY created_at LIMIT 1").get(idOrAlias);
+  return bySlug ? rowToProject(bySlug) : null;
+}
+
 // src/browser/local-api.ts
-var STUDIO_TOKEN = (0, import_node_crypto2.randomBytes)(24).toString("base64url");
+var STUDIO_TOKEN = (0, import_node_crypto3.randomBytes)(24).toString("base64url");
 var MAX_BODY = 64 * 1024;
 var MEMORY_SYSTEMS = {
   episodic: {
@@ -3756,7 +3854,7 @@ var MEMORY_SYSTEMS = {
   working: {
     label: "Working",
     types: [],
-    description: "What the agent held in its context window at the last assembled turn (from the brain-event tape)."
+    description: "What an agent was last given: its latest assembled turn or recall."
   }
 };
 var RELATIONSHIP_TYPES = /* @__PURE__ */ new Set(["reinforces", "contradicts", "extends", "exception_to", "derived_from"]);
@@ -3805,7 +3903,7 @@ async function handleStudioRead(pathname, url, res, store) {
     send(res, 200, {
       commands: true,
       projectId: store.projectId,
-      summaryProvider: sp?.apiKey ? { provider: sp.provider, model: sp.model } : null,
+      summaryProvider: sp?.apiKey ? { provider: providerName(sp), model: sp.model } : null,
       recallMode: store.settings.embeddingModel === null ? "keyword" : "semantic-if-available",
       taskSetDir: taskSetDir()
     });
@@ -3815,7 +3913,7 @@ async function handleStudioRead(pathname, url, res, store) {
     const pid = store.projectId;
     const rows = db.prepare(`SELECT type, status, COUNT(*) AS c FROM memories WHERE ${store.browsesAllProjects ? "1 = 1 OR ? IS NULL" : "(project_id IS ? OR project_id IS NULL)"} GROUP BY type, status`).all(pid);
     const wm = db.prepare("SELECT payload, recorded_at FROM brain_events WHERE kind = 'wm.assembled' ORDER BY seq DESC LIMIT 1").get();
-    let working = { ids: [], at: null };
+    let working = { ids: [], at: null, from: null, query: null };
     if (wm) {
       try {
         const p = JSON.parse(wm.payload);
@@ -3823,12 +3921,19 @@ async function handleStudioRead(pathname, url, res, store) {
         for (const k of ["delivered", "taskFrame", "queriedLessons", "freshLessons", "openPredictions", "identity"]) {
           for (const id2 of p[k] ?? []) ids.add(id2);
         }
-        working = { ids: [...ids], at: wm.recorded_at };
+        working = { ids: [...ids], at: wm.recorded_at, from: "turn", query: null };
+      } catch {
+      }
+    }
+    const recall = db.prepare("SELECT query, selected, created_at FROM recall_traces WHERE origin <> 'ui' ORDER BY created_at DESC LIMIT 1").get();
+    if (recall && (!working.at || recall.created_at > working.at)) {
+      try {
+        working = { ids: JSON.parse(recall.selected).map((e) => e.id), at: recall.created_at, from: "recall", query: recall.query };
       } catch {
       }
     }
     const systems = Object.entries(MEMORY_SYSTEMS).map(([key, s]) => {
-      if (key === "working") return { key, ...s, active: working.ids.length, archived: 0, ids: working.ids, at: working.at, available: !!wm };
+      if (key === "working") return { key, ...s, active: working.ids.length, archived: 0, ids: working.ids, at: working.at, from: working.from, query: working.query, available: working.at !== null };
       const active = rows.filter((r) => s.types.includes(r.type) && r.status === "active").reduce((n, r) => n + r.c, 0);
       const archived = rows.filter((r) => s.types.includes(r.type) && r.status !== "active").reduce((n, r) => n + r.c, 0);
       return { key, ...s, active, archived, available: true };
@@ -3902,6 +4007,11 @@ async function handleStudioRead(pathname, url, res, store) {
     send(res, 200, { events: recentEvents(db, 100) });
     return true;
   }
+  if (pathname === "/api/activity") {
+    const limit = Number(url.searchParams.get("limit") ?? 60);
+    send(res, 200, readActivity(db, Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.trunc(limit))) : 60));
+    return true;
+  }
   if (pathname === "/api/traces") {
     send(res, 200, { traces: listTraces(db, 30) });
     return true;
@@ -3948,7 +4058,7 @@ function tokenOk(given) {
   if (!given) return false;
   const a = Buffer.from(given);
   const b = Buffer.from(STUDIO_TOKEN);
-  return a.length === b.length && (0, import_node_crypto2.timingSafeEqual)(a, b);
+  return a.length === b.length && (0, import_node_crypto3.timingSafeEqual)(a, b);
 }
 function commandGuard(req, allowedHosts = DEFAULT_ALLOWED_HOSTS) {
   if (req.method !== "POST") return "Commands must be POST.";
@@ -3961,7 +4071,7 @@ function commandGuard(req, allowedHosts = DEFAULT_ALLOWED_HOSTS) {
   return null;
 }
 function readBody(req) {
-  return new Promise((resolve3, reject) => {
+  return new Promise((resolve4, reject) => {
     let size = 0;
     const chunks = [];
     req.on("data", (c) => {
@@ -3977,7 +4087,7 @@ function readBody(req) {
       try {
         const v = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
         if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("Body must be a JSON object.");
-        resolve3(v);
+        resolve4(v);
       } catch (e) {
         reject(e instanceof Error ? e : new Error(String(e)));
       }
@@ -4013,10 +4123,23 @@ async function handleCommand(name, req, res, store, allowedHosts = DEFAULT_ALLOW
     send(res, /not found/i.test(msg) ? 404 : 400, { error: msg });
   }
 }
+function projectView(store, projectId) {
+  if (projectId === void 0) return store;
+  if (projectId === null) return store.forProject(null);
+  const pid = id(projectId);
+  if (!getProject(store.connection(), pid)) throw new Error("Project not found.");
+  return store.forProject(pid);
+}
+function projectOfMemories(store, ids) {
+  const stmt = store.connection().prepare("SELECT project_id FROM memories WHERE id = ?");
+  const found = new Set(ids.map((x) => stmt.get(x)?.project_id).filter((p) => !!p));
+  if (found.size > 1) throw new Error("These memories belong to different projects. A rule can only be formed from one project and the memories every project shares.");
+  return [...found][0] ?? null;
+}
 async function runCommand(name, b, store) {
   switch (name) {
     case "trace":
-      return runRecallTrace(store, {
+      return runRecallTrace(projectView(store, b.projectId), {
         query: str(b.query),
         scope: ["project", "global", "all"].includes(str(b.scope)) ? str(b.scope) : "all",
         limit: Math.min(20, Math.max(1, Number(b.limit ?? 5))),
@@ -4056,11 +4179,11 @@ async function runCommand(name, b, store) {
       return restoreMemory(store, id(b.id), str(b.reason));
     case "purge":
       return purgeMemory(store, id(b.id), str(b.confirm));
-    case "consolidate":
-      return runConsolidation(store, {
-        ids: Array.isArray(b.ids) ? b.ids.map((x) => id(x)).slice(0, 40) : void 0,
-        domain: str(b.domain) || void 0
-      });
+    case "consolidate": {
+      const ids = Array.isArray(b.ids) ? b.ids.map((x) => id(x)).slice(0, 40) : void 0;
+      const view = ids?.length && store.browsesAllProjects ? store.forProject(projectOfMemories(store, ids)) : projectView(store, b.projectId);
+      return runConsolidation(view, { ids, domain: str(b.domain) || void 0 });
+    }
     case "knowledge-revise":
       return reviseKnowledge(store, id(b.id), {
         title: str(b.title) || void 0,
@@ -4108,17 +4231,17 @@ var MEMORY_TYPES2 = /* @__PURE__ */ new Set([
   "self_model"
 ]);
 function getUiDir() {
-  const here = (0, import_node_path4.dirname)((0, import_node_url.fileURLToPath)(import_meta.url));
+  const here = (0, import_node_path5.dirname)((0, import_node_url.fileURLToPath)(import_meta.url));
   const candidates = [
     // Built package: dist/browser/static/ui/ (server bundled into dist/bin.js).
-    (0, import_node_path4.join)(here, "browser", "static", "ui"),
+    (0, import_node_path5.join)(here, "browser", "static", "ui"),
     // Dev: src/browser/server.ts -> src/browser/static/ui/.
-    (0, import_node_path4.join)(here, "static", "ui"),
+    (0, import_node_path5.join)(here, "static", "ui"),
     // Dev fallback: relative to cwd.
-    (0, import_node_path4.join)(process.cwd(), "src", "browser", "static", "ui")
+    (0, import_node_path5.join)(process.cwd(), "src", "browser", "static", "ui")
   ];
   for (const p of candidates) {
-    if ((0, import_node_fs4.existsSync)((0, import_node_path4.join)(p, "index.html"))) return p;
+    if ((0, import_node_fs5.existsSync)((0, import_node_path5.join)(p, "index.html"))) return p;
   }
   throw new Error(
     "realmemory: built UI not found. Run `npm run build:ui` (or `npm run build`) to build the React UI into src/browser/static/ui/."
@@ -4152,7 +4275,7 @@ var MIME_TYPES = {
   ".map": "application/json; charset=utf-8"
 };
 function mimeFor(filename) {
-  return MIME_TYPES[(0, import_node_path4.extname)(filename).toLowerCase()] ?? "application/octet-stream";
+  return MIME_TYPES[(0, import_node_path5.extname)(filename).toLowerCase()] ?? "application/octet-stream";
 }
 function startBrowserServer(store, opts) {
   const uiDir = getUiDir();
@@ -4269,30 +4392,30 @@ async function handleRequest(req, res, store, uiDir, port, allowedHosts) {
     sendJson(res, 404, { error: "Not Found" });
     return;
   }
-  const normalizedPath = (0, import_node_path4.normalize)(pathname);
+  const normalizedPath = (0, import_node_path5.normalize)(pathname);
   if (normalizedPath.includes("..")) {
     sendJson(res, 403, { error: "Forbidden" });
     return;
   }
   const uiRootFiles = ["/favicon.ico"];
   if (uiRootFiles.includes(normalizedPath)) {
-    const filePath = (0, import_node_path4.join)(
+    const filePath = (0, import_node_path5.join)(
       uiDir,
       normalizedPath === "/favicon.ico" ? "brand/realhax-app-icon.svg" : normalizedPath.slice(1)
     );
-    if ((0, import_node_fs4.existsSync)(filePath)) {
+    if ((0, import_node_fs5.existsSync)(filePath)) {
       serveStaticFile(res, filePath);
       return;
     }
   }
   if (["/assets/", "/fonts/", "/brand/", "/studio/"].some((prefix) => normalizedPath.startsWith(prefix))) {
-    const filePath = (0, import_node_path4.join)(uiDir, normalizedPath.slice(1));
-    if ((0, import_node_fs4.existsSync)(filePath)) {
+    const filePath = (0, import_node_path5.join)(uiDir, normalizedPath.slice(1));
+    if ((0, import_node_fs5.existsSync)(filePath)) {
       serveStaticFile(res, filePath);
       return;
     }
   }
-  serveShell(req, res, (0, import_node_path4.join)(uiDir, "index.html"), port, allowedHosts);
+  serveShell(req, res, (0, import_node_path5.join)(uiDir, "index.html"), port, allowedHosts);
 }
 function serveShell(req, res, filePath, port, allowedHosts) {
   res.removeHeader("Access-Control-Allow-Origin");
@@ -4304,7 +4427,7 @@ function serveShell(req, res, filePath, port, allowedHosts) {
     return;
   }
   try {
-    const html = injectToken((0, import_node_fs4.readFileSync)(filePath, "utf8"));
+    const html = injectToken((0, import_node_fs5.readFileSync)(filePath, "utf8"));
     res.writeHead(200, {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
@@ -4340,7 +4463,7 @@ async function handleGraph(url, res, store) {
   const typesRaw = params.get("type");
   const types = typesRaw ? typesRaw.split(",").filter((t) => MEMORY_TYPES2.has(t)) : void 0;
   if (typesRaw && types && types.length === 0) {
-    sendJson(res, 200, { nodes: [], edges: [] });
+    sendJson(res, 200, { nodes: [], edges: [], total: 0 });
     return;
   }
   const tagsRaw = params.get("tags");
@@ -4360,10 +4483,12 @@ async function handleGraph(url, res, store) {
   const createdBefore = params.get("createdBefore") ?? void 0;
   const q = params.get("q");
   let nodes;
+  let total;
   if (q && q.trim().length > 0) {
     nodes = await store.searchText(q, limit);
     nodes = applyStructuralFilters(nodes, { scope, types, tags, minWeight, createdAfter, createdBefore, domain, category });
     if (nodes.length > limit) nodes = nodes.slice(0, limit);
+    total = nodes.length;
   } else {
     const result = await store.search({
       scope,
@@ -4377,9 +4502,12 @@ async function handleGraph(url, res, store) {
       limit,
       offset: 0,
       sortBy: "weight",
-      sortOrder: "desc"
+      sortOrder: "desc",
+      // `status=all`: the app shows archived memories too, so they can be found and restored
+      includeArchived: params.get("status") === "all"
     });
     nodes = result.memories;
+    total = result.total;
   }
   const nodeIds = nodes.map((n) => n.id);
   const nodeIdSet = new Set(nodeIds);
@@ -4391,8 +4519,12 @@ async function handleGraph(url, res, store) {
     type: r.type,
     createdAt: r.createdAt
   }));
-  const slim = nodes.map((n) => ({ ...n, embedding: void 0 }));
-  sendJson(res, 200, { nodes: slim, edges });
+  const projectIds = new Map(
+    store.connection().prepare("SELECT id, project_id FROM memories").all().map((r) => [r.id, r.project_id])
+  );
+  const slim = nodes.map((n) => ({ ...n, embedding: void 0, projectId: projectIds.get(n.id) ?? null }));
+  const decay = { days: store.settings.decayHalfLifeDays ?? 30, archiveBelow: store.settings.archiveThreshold ?? 0.05 };
+  sendJson(res, 200, { nodes: slim, edges, total, decay });
 }
 function applyStructuralFilters(nodes, f) {
   return nodes.filter((n) => {
@@ -4490,7 +4622,7 @@ function handleBrainStream(url, req, res, store) {
         if (rows.length === 0) return;
         for (const row of rows) {
           if (closed) return;
-          const data = row.payload || "{}";
+          const data = withRecordedAt(row.payload, row.recorded_at);
           const chunk = `event: ${row.kind}
 data: ${data}
 id: ${row.seq}
@@ -4509,6 +4641,13 @@ id: ${row.seq}
     })();
   }, 250);
 }
+function withRecordedAt(payload, recordedAt) {
+  try {
+    return JSON.stringify({ ...JSON.parse(payload || "{}"), recordedAt });
+  } catch {
+    return payload;
+  }
+}
 function sendJson(res, status, body) {
   const json = JSON.stringify(body);
   res.writeHead(status, {
@@ -4519,7 +4658,7 @@ function sendJson(res, status, body) {
 }
 function serveStaticFile(res, filePath) {
   try {
-    const content = (0, import_node_fs4.readFileSync)(filePath);
+    const content = (0, import_node_fs5.readFileSync)(filePath);
     res.writeHead(200, {
       "Content-Type": mimeFor(filePath),
       "Cache-Control": "public, max-age=86400",

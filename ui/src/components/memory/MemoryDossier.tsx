@@ -9,15 +9,16 @@ import {
 } from "lucide-react";
 import { getRelationships, type Memory } from "@/lib/data";
 import {
-  ARCHIVE_THRESHOLD,
   EDGE_LABEL,
-  HALF_LIFE_DAYS,
   TYPE_HINT,
+  archiveLine,
   daysUntilArchive,
   formatDate,
+  halfLifeDays,
   projectedWeight,
   relativeTime,
 } from "@/lib/memory-model";
+import { projectLabel, reachOf } from "@/lib/projects";
 import { cn } from "@/lib/utils";
 import { StrengthPill, TypeTag } from "./parts";
 
@@ -30,11 +31,8 @@ export default function MemoryDossier({
   onOpenMemory,
   dense = false,
   foldDetails = false,
-  project,
 }: {
   memory: Memory;
-  /** Project name to show instead of the stored id, when the caller knows it. */
-  project?: string;
   onOpenMemory?: (id: string) => void;
   dense?: boolean;
   /**
@@ -54,11 +52,7 @@ export default function MemoryDossier({
         <div className="flex flex-wrap items-center gap-2">
           <TypeTag type={m.type} />
           <span className="text-faint">·</span>
-          <span className="rm-mono text-[12px] uppercase tracking-[0.1em] text-dim">
-            {project || m.domain || "unsorted"}
-          </span>
-          <span className="text-faint">·</span>
-          <span className="text-[12.5px] capitalize text-dim">{m.scope}</span>
+          <span className="text-[13px] text-dim">{projectLabel(m)}</span>
           <span className="ml-auto">
             <StrengthPill m={m} />
           </span>
@@ -166,10 +160,14 @@ export default function MemoryDossier({
         }
       >
         <dl className="grid grid-cols-[110px_1fr] gap-x-4 gap-y-2 text-[13px]">
-          {m.source?.project && (
+          <dt className="text-faint">Project</dt>
+          <dd className="text-steel">{projectLabel(m)}</dd>
+          <dt className="text-faint">Who gets it</dt>
+          <dd className="text-steel">{reachOf(m)}</dd>
+          {m.domain && (
             <>
-              <dt className="text-faint">Project</dt>
-              <dd className="rm-mono text-steel">{project || m.source.project}</dd>
+              <dt className="text-faint">Topic</dt>
+              <dd className="text-steel">{m.domain}</dd>
             </>
           )}
           {m.source?.session && (
@@ -336,6 +334,7 @@ function Lifecycle({ m }: { m: Memory }) {
     30,
     Math.min(150, Math.ceil((days ?? 30) / 10) * 10 + 10),
   );
+  const line = archiveLine();
   const box = useRef<HTMLDivElement>(null);
   const [W, setW] = useState(320);
   useEffect(() => {
@@ -361,8 +360,7 @@ function Lifecycle({ m }: { m: Memory }) {
       <div className="rm-card rounded-[14px] p-4">
         {archived ? (
           <p className="text-[13.5px] text-dim">
-            This memory fell below {ARCHIVE_THRESHOLD} and was archived. It no
-            longer reaches the agent.
+            This memory is archived, so agents no longer get it.
           </p>
         ) : (
           <>
@@ -373,13 +371,13 @@ function Lifecycle({ m }: { m: Memory }) {
                 viewBox={`0 0 ${W} ${H}`}
                 className="block"
                 role="img"
-                aria-label="Projected weight decay"
+                aria-label="How its weight falls if nobody uses it again"
               >
                 <line
                   x1={8}
                   x2={W - 8}
-                  y1={py(ARCHIVE_THRESHOLD)}
-                  y2={py(ARCHIVE_THRESHOLD)}
+                  y1={py(line)}
+                  y2={py(line)}
                   stroke="#fa2f4c"
                   strokeOpacity={0.5}
                   strokeDasharray="3 4"
@@ -390,13 +388,13 @@ function Lifecycle({ m }: { m: Memory }) {
                     <line
                       x1={px(days)}
                       x2={px(days)}
-                      y1={py(ARCHIVE_THRESHOLD) - 8}
-                      y2={py(ARCHIVE_THRESHOLD) + 8}
+                      y1={py(line) - 8}
+                      y2={py(line) + 8}
                       stroke="#fa2f4c"
                     />
                     <circle
                       cx={px(days)}
-                      cy={py(ARCHIVE_THRESHOLD)}
+                      cy={py(line)}
                       r={3}
                       fill="#fa2f4c"
                     />
@@ -427,17 +425,18 @@ function Lifecycle({ m }: { m: Memory }) {
             <p className="mt-2 text-[13px] text-dim">
               {archiveDate ? (
                 <>
-                  Fades out around{" "}
+                  Would be archived around{" "}
                   <span className="text-hi">
                     {formatDate(archiveDate.getTime())}
                   </span>{" "}
-                  ({Math.round(days!)} days). Each recall resets the clock.
+                  ({Math.round(days!)} days from now). Each recall resets the clock.
                 </>
               ) : (
-                "Below the archive line."
+                "Already below the archive line."
               )}{" "}
               <span className="text-faint">
-                Half-life {HALF_LIFE_DAYS} days.
+                Unused, it loses half its weight about every{" "}
+                {Math.round(halfLifeDays())} days.
               </span>
             </p>
           </>
