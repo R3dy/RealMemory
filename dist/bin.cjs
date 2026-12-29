@@ -2715,6 +2715,16 @@ var MemoryStore = class _MemoryStore {
     }
   }
   /**
+   * Record that memories were put to use without a recall (for example, listed
+   * as rules in force), so their age restarts. Counts and weights are left
+   * alone; the next {@link decay} pass picks the new age up.
+   */
+  markUsed(ids) {
+    const stmt = this.requireDb().prepare("UPDATE memories SET last_used_at = ? WHERE id = ?");
+    const now4 = (/* @__PURE__ */ new Date()).toISOString();
+    for (const id2 of ids) stmt.run(now4, id2);
+  }
+  /**
    * Rate-limited decay scheduling. If `intervalHours` have elapsed since the
    * timestamp stored under `lastRunKey` (in the durable `meta` table), runs
    * {@link decay} and records the current time back to `lastRunKey`, returning
@@ -6578,6 +6588,8 @@ var REPORT_KINDS = {
   procedure: { type: "task_pattern", category: "procedure", confidence: 0.65 },
   checkpoint: { type: "session_summary", category: "checkpoint", confidence: 0.55 }
 };
+var STANDING = /* @__PURE__ */ new Set(["correction", "safety", "cost"]);
+var MAX_CORRECTIONS = 15;
 var getContextSchema = import_zod2.z.object({
   task: import_zod2.z.string().optional().describe("One line: what you are about to work on. Used to pull the relevant memories."),
   limit: import_zod2.z.number().int().min(1).max(20).optional().default(8)
@@ -6590,7 +6602,7 @@ var recallSchema2 = import_zod2.z.object({
 });
 var reportSchema = import_zod2.z.object({
   kind: import_zod2.z.enum(["discovery", "decision", "correction", "preference", "lesson", "procedure", "checkpoint"]),
-  content: import_zod2.z.string().min(3).describe("A self-contained statement someone else could act on."),
+  content: import_zod2.z.string().min(3).describe("A self-contained statement someone else could act on. If it applies beyond this one file, state the general rule first, then the example."),
   tags: import_zod2.z.array(import_zod2.z.string()).optional().default([]),
   ref: import_zod2.z.string().optional().describe("Where it came from: a file path, PR, issue, commit or URL."),
   supersedes: import_zod2.z.string().optional().describe("Id of a memory this corrects or replaces. It is weakened and linked as contradicted."),
@@ -6686,33 +6698,48 @@ function createAgentTools(root, opts = {}) {
         const out = [`# ${project.name} (\`${project.id}\`)`];
         if (project.purpose) out.push(project.purpose);
         out.push("", "## You", ...profileBlock(profile));
+        const listed = /* @__PURE__ */ new Set();
+        const list = (m, extra = "") => {
+          listed.add(m.id);
+          out.push(short(m, extra));
+        };
+        const withoutOutdated = (ms) => {
+          const old = supersededBy(db(), ms.map((m) => m.id));
+          return ms.filter((m) => !old.has(m.id));
+        };
+        const lessons = await store.search({ types: ["lesson_learned"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: 200 });
+        const corrections = withoutOutdated(lessons.memories.filter((m) => STANDING.has(m.category ?? ""))).slice(0, MAX_CORRECTIONS);
+        if (corrections.length) {
+          out.push("", "## Corrections in force", "Earlier work here was rejected or had to be fixed because of these. They apply to new work too, also where the code at hand does not show them yet. The user's own instructions win if they conflict.");
+          for (const m of corrections) list(m);
+        }
         const rules = listKnowledge(db(), { status: "active" }).filter((k) => k.projectId === project.id || k.scope === "global");
         const prefs = await store.search({ types: ["user_preference", "task_pattern"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: 8 });
-        const oldPrefs = supersededBy(db(), prefs.memories.map((m) => m.id));
-        const current = prefs.memories.filter((m) => !oldPrefs.has(m.id));
+        const current = withoutOutdated(prefs.memories);
         if (rules.length || current.length) {
           out.push("", "## Rules and preferences in force");
           for (const k of rules.slice(0, 6)) out.push(`- [${k.code}] ${ruleText(k).replace(/\s+/g, " ")}`);
-          for (const m of current) out.push(short(m));
+          for (const m of current) list(m);
         }
+        store.markUsed([...listed]);
         const recent = await store.search({ types: ["session_summary", "codebase_fact"], scope: "project", sortBy: "created", sortOrder: "desc", limit: 12 });
-        const oldRecent = supersededBy(db(), recent.memories.map((m) => m.id));
-        const notable = recent.memories.filter((m) => !oldRecent.has(m.id)).filter((m) => m.type === "session_summary" || m.category === "decision" || m.category === "correction").slice(0, 5);
+        const notable = withoutOutdated(recent.memories).filter((m) => m.type === "session_summary" || m.category === "decision" || m.category === "correction").slice(0, 5);
         if (notable.length) {
           out.push("", "## Recent decisions and checkpoints");
-          for (const m of notable) out.push(short(m, `, ${m.createdAt.slice(0, 10)}`));
+          for (const m of notable) list(m, `, ${m.createdAt.slice(0, 10)}`);
         }
         if (p.task && p.task.trim()) {
-          const trace = await runRecallTrace(store, { query: p.task, scope: "all", limit: p.limit, origin: "agent" });
+          const trace = await runRecallTrace(store, { query: p.task, scope: "all", limit: p.limit + listed.size, origin: "agent" });
+          const fresh = trace.selected.filter((e) => !listed.has(e.id)).slice(0, p.limit);
           out.push("", `## Relevant to: ${p.task.trim()}`);
-          if (trace.selected.length === 0) out.push("Nothing stored matches this task yet.");
-          out.push(...recalled(db(), trace.selected));
-          for (const e of trace.related.slice(0, 4)) out.push(`  - linked (${e.relationship ?? "related"}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
+          if (fresh.length === 0) out.push(listed.size ? "Nothing beyond the memories above." : "Nothing stored matches this task yet.");
+          out.push(...recalled(db(), fresh));
+          for (const e of trace.related.filter((x) => !listed.has(x.id)).slice(0, 4)) out.push(`  - linked (${e.relationship ?? "related"}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
         } else {
           const top = await store.search({ scope: "project", sortBy: "weight", sortOrder: "desc", limit: p.limit });
           if (top.memories.length) {
             out.push("", "## Most important project memories");
-            for (const m of top.memories) out.push(short(m));
+            for (const m of withoutOutdated(top.memories).filter((x) => !listed.has(x.id))) out.push(short(m));
           }
         }
         const total = db().prepare("SELECT COUNT(*) AS c FROM memories WHERE status = 'active' AND project_id = ?").get(project.id).c;

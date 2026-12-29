@@ -69,6 +69,11 @@ export const REPORT_KINDS: Record<string, { type: MemoryType; category: string; 
   checkpoint: { type: "session_summary", category: "checkpoint", confidence: 0.55 },
 };
 
+/** Lessons that were paid for with a mistake: a correction, or a safety or cost incident. */
+const STANDING = new Set(["correction", "safety", "cost"]);
+/** Most corrections get_context lists, strongest first. The rest are found by relevance. */
+const MAX_CORRECTIONS = 15;
+
 const getContextSchema = z.object({
   task: z.string().optional().describe("One line: what you are about to work on. Used to pull the relevant memories."),
   limit: z.number().int().min(1).max(20).optional().default(8),
@@ -81,7 +86,7 @@ const recallSchema = z.object({
 });
 const reportSchema = z.object({
   kind: z.enum(["discovery", "decision", "correction", "preference", "lesson", "procedure", "checkpoint"]),
-  content: z.string().min(3).describe("A self-contained statement someone else could act on."),
+  content: z.string().min(3).describe("A self-contained statement someone else could act on. If it applies beyond this one file, state the general rule first, then the example."),
   tags: z.array(z.string()).optional().default([]),
   ref: z.string().optional().describe("Where it came from: a file path, PR, issue, commit or URL."),
   supersedes: z.string().optional().describe("Id of a memory this corrects or replaces. It is weakened and linked as contradicted."),
@@ -201,35 +206,57 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
         if (project.purpose) out.push(project.purpose);
         out.push("", "## You", ...profileBlock(profile));
 
+        const listed = new Set<string>();
+        const list = (m: Memory, extra = "") => {
+          listed.add(m.id);
+          out.push(short(m, extra));
+        };
+        const withoutOutdated = (ms: Memory[]) => {
+          const old = supersededBy(db(), ms.map((m) => m.id));
+          return ms.filter((m) => !old.has(m.id));
+        };
+
+        // What earlier agents got wrong comes first and does not depend on
+        // looking similar to the task: "never return a bare array" matters to
+        // a task that never mentions arrays.
+        const lessons = await store.search({ types: ["lesson_learned"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: 200 });
+        const corrections = withoutOutdated(lessons.memories.filter((m) => STANDING.has(m.category ?? ""))).slice(0, MAX_CORRECTIONS);
+        if (corrections.length) {
+          out.push("", "## Corrections in force", "Earlier work here was rejected or had to be fixed because of these. They apply to new work too, also where the code at hand does not show them yet. The user's own instructions win if they conflict.");
+          for (const m of corrections) list(m);
+        }
+
         const rules = listKnowledge(db(), { status: "active" }).filter((k) => k.projectId === project.id || k.scope === "global");
         const prefs = await store.search({ types: ["user_preference", "task_pattern"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: 8 });
-        const oldPrefs = supersededBy(db(), prefs.memories.map((m) => m.id));
-        const current = prefs.memories.filter((m) => !oldPrefs.has(m.id));
+        const current = withoutOutdated(prefs.memories);
         if (rules.length || current.length) {
           out.push("", "## Rules and preferences in force");
           for (const k of rules.slice(0, 6)) out.push(`- [${k.code}] ${ruleText(k).replace(/\s+/g, " ")}`);
-          for (const m of current) out.push(short(m));
+          for (const m of current) list(m);
         }
+        // Shown in every session of an active project, so they are in use.
+        store.markUsed([...listed]);
 
         const recent = await store.search({ types: ["session_summary", "codebase_fact"], scope: "project", sortBy: "created", sortOrder: "desc", limit: 12 });
-        const oldRecent = supersededBy(db(), recent.memories.map((m) => m.id));
-        const notable = recent.memories.filter((m) => !oldRecent.has(m.id)).filter((m) => m.type === "session_summary" || m.category === "decision" || m.category === "correction").slice(0, 5);
+        const notable = withoutOutdated(recent.memories).filter((m) => m.type === "session_summary" || m.category === "decision" || m.category === "correction").slice(0, 5);
         if (notable.length) {
           out.push("", "## Recent decisions and checkpoints");
-          for (const m of notable) out.push(short(m, `, ${m.createdAt.slice(0, 10)}`));
+          for (const m of notable) list(m, `, ${m.createdAt.slice(0, 10)}`);
         }
 
         if (p.task && p.task.trim()) {
-          const trace = await runRecallTrace(store, { query: p.task, scope: "all", limit: p.limit, origin: "agent" });
+          const trace = await runRecallTrace(store, { query: p.task, scope: "all", limit: p.limit + listed.size, origin: "agent" });
+          // Everything above is already on the page; spend these lines on the rest.
+          const fresh = trace.selected.filter((e) => !listed.has(e.id)).slice(0, p.limit);
           out.push("", `## Relevant to: ${p.task.trim()}`);
-          if (trace.selected.length === 0) out.push("Nothing stored matches this task yet.");
-          out.push(...recalled(db(), trace.selected));
-          for (const e of trace.related.slice(0, 4)) out.push(`  - linked (${e.relationship ?? "related"}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
+          if (fresh.length === 0) out.push(listed.size ? "Nothing beyond the memories above." : "Nothing stored matches this task yet.");
+          out.push(...recalled(db(), fresh));
+          for (const e of trace.related.filter((x) => !listed.has(x.id)).slice(0, 4)) out.push(`  - linked (${e.relationship ?? "related"}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
         } else {
           const top = await store.search({ scope: "project", sortBy: "weight", sortOrder: "desc", limit: p.limit });
           if (top.memories.length) {
             out.push("", "## Most important project memories");
-            for (const m of top.memories) out.push(short(m));
+            for (const m of withoutOutdated(top.memories).filter((x) => !listed.has(x.id))) out.push(short(m));
           }
         }
         const total = (db().prepare("SELECT COUNT(*) AS c FROM memories WHERE status = 'active' AND project_id = ?").get(project.id) as { c: number }).c;

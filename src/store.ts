@@ -1825,6 +1825,17 @@ export class MemoryStore {
   }
 
   /**
+   * Record that memories were put to use without a recall (for example, listed
+   * as rules in force), so their age restarts. Counts and weights are left
+   * alone; the next {@link decay} pass picks the new age up.
+   */
+  markUsed(ids: string[]): void {
+    const stmt = this.requireDb().prepare("UPDATE memories SET last_used_at = ? WHERE id = ?");
+    const now = new Date().toISOString();
+    for (const id of ids) stmt.run(now, id);
+  }
+
+  /**
    * Rate-limited decay scheduling. If `intervalHours` have elapsed since the
    * timestamp stored under `lastRunKey` (in the durable `meta` table), runs
    * {@link decay} and records the current time back to `lastRunKey`, returning

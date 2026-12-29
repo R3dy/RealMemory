@@ -81,6 +81,29 @@ describe("corrections", () => {
   });
 });
 
+describe("get_context", () => {
+  it("puts corrections first whatever the task, lists nothing twice, and keeps them alive while the project is active", async () => {
+    const rule = idIn(await call(a, "report", { kind: "correction", content: "Functions return { rows, n }, never a bare array." }));
+    for (let i = 0; i < 12; i++) await call(a, "report", { kind: "checkpoint", content: `Built screen number ${i} of the admin app.` });
+    const ctx = await call(a, "get_context", { task: "build screen 13 of the admin app" });
+    expect(ctx.indexOf("## Corrections in force")).toBeGreaterThan(-1);
+    expect(ctx.indexOf(rule)).toBeLessThan(ctx.indexOf("## Recent"));
+    const ids = [...ctx.matchAll(/^- \[([0-9A-Z]{26})\]/gm)].map((m) => m[1]);
+    expect(new Set(ids).size).toBe(ids.length);
+
+    const row = () => root.connection().prepare("SELECT last_used_at, access_count FROM memories WHERE id = ?").get(rule) as { last_used_at: string | null; access_count: number };
+    expect(row().last_used_at).not.toBeNull();
+  });
+
+  it("does not list a superseded correction", async () => {
+    const old = idIn(await call(a, "report", { kind: "correction", content: "Money is in mills." }));
+    await call(a, "report", { kind: "correction", content: "Money is in ten-thousandths of a dollar.", supersedes: old });
+    const ctx = await call(a, "get_context", {});
+    expect(ctx).toContain("ten-thousandths");
+    expect(ctx).not.toContain("Money is in mills");
+  });
+});
+
 describe("projects", () => {
   it("keeps a lesson in this project even when another project already knows it", async () => {
     const lesson = { kind: "lesson", content: "Tests need a running Redis." };

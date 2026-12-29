@@ -292,6 +292,12 @@ declare class MemoryStore {
      */
     decay(): Promise<void>;
     /**
+     * Record that memories were put to use without a recall (for example, listed
+     * as rules in force), so their age restarts. Counts and weights are left
+     * alone; the next {@link decay} pass picks the new age up.
+     */
+    markUsed(ids: string[]): void;
+    /**
      * Rate-limited decay scheduling. If `intervalHours` have elapsed since the
      * timestamp stored under `lastRunKey` (in the durable `meta` table), runs
      * {@link decay} and records the current time back to `lastRunKey`, returning
