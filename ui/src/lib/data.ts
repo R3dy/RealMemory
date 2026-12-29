@@ -23,7 +23,7 @@ export type EdgeType = 'reinforces' | 'contradicts' | 'extends' | 'exception_to'
 
 export interface Memory {
   id: string; // ULID
-  content: string; // ≤ 280 chars
+  content: string;
   type: MemoryType;
   scope: Scope;
   domain?: string;
@@ -921,7 +921,7 @@ export function normalizeMemory(raw: any): Memory | null {
     : [];
   return {
     id: raw.id,
-    content: String(raw.content).slice(0, 500),
+    content: raw.content,
     type: (MEMORY_TYPES as readonly string[]).includes(raw.type) ? (raw.type as MemoryType) : 'contextual_note',
     scope: raw.scope === 'project' ? 'project' : 'global',
     domain: typeof raw.domain === 'string' && raw.domain ? raw.domain : undefined,

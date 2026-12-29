@@ -4807,7 +4807,8 @@ async function handleGraph(url, res, store) {
     type: r.type,
     createdAt: r.createdAt
   }));
-  sendJson(res, 200, { nodes, edges });
+  const slim = nodes.map((n) => ({ ...n, embedding: void 0 }));
+  sendJson(res, 200, { nodes: slim, edges });
 }
 function applyStructuralFilters(nodes, f) {
   return nodes.filter((n) => {

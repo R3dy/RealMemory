@@ -1,417 +1,427 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
-import { ArrowLeft, BrainCircuit, Search, SlidersHorizontal, X } from 'lucide-react';
-import { ActionSheet, SheetOption, SheetSection } from '@/components/mobile/ActionSheet';
+import { ArrowLeft, BrainCircuit, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ActionSheet, SheetSection } from '@/components/mobile/ActionSheet';
 import MemoryDossier from '@/components/memory/MemoryDossier';
-import { Hex, WeightBar } from '@/components/memory/parts';
-import { getMemory, type Memory, type MemoryType } from '@/lib/data';
-import { NO_DOMAIN } from '@/lib/field-layout';
-import { TYPE_COLOR, TYPE_LABEL, TYPE_ORDER, daysUntilArchive, headlineOf, isRecent, relativeTime, strengthOf, type Strength } from '@/lib/memory-model';
+import { FilterMenu, LibraryCards, LibrarySkeleton, LibraryTable, PageArrows, PageRange, PagerBar, PagerTouch } from '@/components/memory/LibraryParts';
+import { Hex } from '@/components/memory/parts';
+import { getMemory, isBooting, type MemoryType } from '@/lib/data';
+import { DEFAULT_VIEW, PAGE_SIZES, SORT_PRESETS, buildRows, kindChoices, paginate, projectOf, queryLibrary, sameSort, searchTerms, type LibraryView } from '@/lib/library';
+import { STRENGTH_LABEL, TYPE_LABEL, type Strength } from '@/lib/memory-model';
 import { useMemories } from '@/lib/use-memories';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { cn } from '@/lib/utils';
+import { useStudio } from '@/studio/api';
+import type { ProjectInfo } from '@/studio/service-api';
 
-type SortKey = 'strongest' | 'newest' | 'used' | 'fading';
+const VIEW_KEY = 'rm.library.view';
+const SIZE_KEY = 'rm.library.pageSize';
+const SCROLL_KEY = 'rm.library.scroll';
+const STRENGTHS = ['all', 'strong', 'stable', 'fading', 'archived'] as const;
+const NO_PROJECT = 'No project';
 
-/** Search and filters survive opening a memory and coming back (and a reload), per tab. */
-function useSessionState<T>(key: string, initial: T, encode: (v: T) => unknown = (v) => v, decode: (raw: unknown) => T = (r) => r as T) {
-  const [value, setValue] = useState<T>(() => {
-    try {
-      const raw = sessionStorage.getItem(key);
-      return raw === null ? initial : decode(JSON.parse(raw));
-    } catch {
-      return initial;
-    }
-  });
-  useEffect(() => {
-    try {
-      sessionStorage.setItem(key, JSON.stringify(encode(value)));
-    } catch {
-      // private mode / quota: filters just won't persist
-    }
-  }, [key, value, encode]);
-  return [value, setValue] as const;
+function load<T>(store: () => Storage, key: string, fallback: T): T {
+  try {
+    const raw = store().getItem(key);
+    return raw === null ? fallback : (JSON.parse(raw) as T);
+  } catch {
+    return fallback;
+  }
 }
-const encodeSet = (v: Set<MemoryType>) => [...v];
-const decodeSet = (r: unknown) => new Set(Array.isArray(r) ? (r as MemoryType[]) : []);
-const SCROLL_KEY = 'rm.memories.scroll';
-const SORTS: { key: SortKey; label: string }[] = [
-  { key: 'strongest', label: 'Strongest' },
-  { key: 'newest', label: 'Newest' },
-  { key: 'used', label: 'Most used' },
-  { key: 'fading', label: 'Fading soonest' },
-];
+function save(store: () => Storage, key: string, value: unknown) {
+  try {
+    store().setItem(key, JSON.stringify(value));
+  } catch {
+    // private mode or quota: the choice just isn't remembered
+  }
+}
+const tab = () => sessionStorage;
+const device = () => localStorage;
 
 /**
- * LIBRARY: a reading view. The list on the left, one memory read in full on
- * the right, like a mail client. On phones the two become separate screens.
+ * Search, filters, order and page survive opening a memory and a reload, per
+ * tab. Anything but turning the page goes back to page 1.
+ */
+function useLibraryView() {
+  const [view, setView] = useState<LibraryView>(() => ({ ...DEFAULT_VIEW, ...load<Partial<LibraryView>>(tab, VIEW_KEY, {}) }));
+  useEffect(() => save(tab, VIEW_KEY, view), [view]);
+  const change = useCallback((patch: Partial<LibraryView>) => setView((v) => ({ ...v, page: 1, ...patch })), []);
+  return [view, change] as const;
+}
+
+/** What scrolls the page: the document on phones, the shell's content column on wider screens. */
+function pageScroller(): Element {
+  const main = document.getElementById('main');
+  return main && getComputedStyle(main).overflowY !== 'visible' ? main : document.scrollingElement ?? document.documentElement;
+}
+
+const NO_NAMES: ReadonlyMap<string, string> = new Map();
+
+/**
+ * MEMORIES: everything stored, a page at a time. Phones get full-width rows
+ * with a sticky bar for filters and paging; from 768px it is a table sorted
+ * from its headers; from 1024px the open memory reads beside the table.
  */
 export default function Memories() {
   const { memories } = useMemories();
   const { id } = useParams();
   const navigate = useNavigate();
-  // The list and the record sit side by side only from 1024px; below that the
-  // record opens as its own screen so neither column is squeezed.
-  const isMobile = useIsMobile(1024);
-  // Phones keep search and strength in view and move kinds, domain and sort into a sheet.
-  const isPhone = useIsMobile();
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const location = useLocation();
-  const [q, setQ] = useSessionState('rm.memories.q', '');
-  const [strength, setStrength] = useSessionState<'all' | Strength>('rm.memories.strength', 'all');
-  const [types, setTypes] = useSessionState<Set<MemoryType>>('rm.memories.types', new Set(), encodeSet, decodeSet);
-  const [domain, setDomain] = useSessionState<string>('rm.memories.domain', 'all');
-  const [sort, setSort] = useSessionState<SortKey>('rm.memories.sort', 'strongest');
-  const listRef = useRef<HTMLDivElement>(null);
+  const isPhone = useIsMobile();
+  // Below 1024px a memory opens as its own screen, so neither side is squeezed.
+  const ownScreen = useIsMobile(1024);
+  const [view, change] = useLibraryView();
+  const [size, setSize] = useState<number>(() => {
+    const n = load<number>(device, SIZE_KEY, PAGE_SIZES[0]);
+    return (PAGE_SIZES as readonly number[]).includes(n) ? n : PAGE_SIZES[0];
+  });
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
-  const domains = useMemo(() => {
-    const c = new Map<string, number>();
-    for (const m of memories) c.set(m.domain || NO_DOMAIN, (c.get(m.domain || NO_DOMAIN) ?? 0) + 1);
-    return [...c.entries()].sort((a, b) => b[1] - a[1]);
-  }, [memories]);
+  // Memories from connected agents carry a project id; the service knows its name.
+  const service = useStudio<{ projects: ProjectInfo[] }>('/api/service/projects');
+  const names = useMemo(() => (service.data ? new Map(service.data.projects.map((p) => [p.id, p.name])) : NO_NAMES), [service.data]);
 
-  const list = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    const out = memories.filter((m) => {
-      if (strength !== 'all' && strengthOf(m) !== strength) return false;
-      if (types.size && !types.has(m.type)) return false;
-      if (domain !== 'all' && (m.domain || NO_DOMAIN) !== domain) return false;
-      if (needle && !`${m.content} ${m.tags.join(' ')} ${m.domain ?? ''} ${m.id}`.toLowerCase().includes(needle)) return false;
-      return true;
-    });
-    const fade = (m: Memory) => daysUntilArchive(m) ?? Infinity;
-    out.sort((a, b) =>
-      sort === 'newest'
-        ? b.createdAt.localeCompare(a.createdAt)
-        : sort === 'used'
-          ? b.accessCount - a.accessCount
-          : sort === 'fading'
-            ? fade(a) - fade(b)
-            : b.weight - a.weight,
-    );
-    return out;
-  }, [memories, q, strength, types, domain, sort]);
+  const rows = useMemo(() => buildRows(memories, names), [memories, names]);
+  const { list, strengths, kinds, projects } = useMemo(() => queryLibrary(rows, view), [rows, view]);
+  const terms = useMemo(() => searchTerms(view.q), [view.q]);
+  const info = paginate(list.length, view.page, size);
+  const pageRows = list.slice(info.start, info.end);
 
-  const counts = useMemo(() => {
-    const c: Record<string, number> = { all: memories.length, strong: 0, stable: 0, fading: 0, archived: 0 };
-    for (const m of memories) c[strengthOf(m)]++;
-    return c;
-  }, [memories]);
+  const booting = isBooting();
+  const hidden = view.kinds.length + Number(view.project !== null);
+  const filtered = hidden > 0 || !!view.q || view.strength !== 'all';
+  const clear = () => change({ q: '', strength: 'all', kinds: [], project: null });
 
-  // desktop: always show something on the right
-  useEffect(() => {
-    if (!id && window.matchMedia('(min-width: 1024px)').matches && list.length) navigate(`/memories/${list[0].id}`, { replace: true });
-  }, [id, list, navigate]);
-
-  const selected = id ? getMemory(id) : undefined;
-  const filtersOn = q || strength !== 'all' || types.size || domain !== 'all';
-
-  const reset = () => {
-    setQ('');
-    setStrength('all');
-    setTypes(new Set());
-    setDomain('all');
+  const goPage = (page: number) => {
+    change({ page });
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    // Start of the new page, right under the sticky bar. Don't move if it is already in view.
+    const a = anchorRef.current;
+    if (a && a.getBoundingClientRect().top < 0) a.scrollIntoView({ block: 'start' });
   };
+  const setPageSize = (n: number) => {
+    setSize(n);
+    save(device, SIZE_KEY, n);
+    // keep the first row on screen in view
+    change({ page: Math.floor(info.start / n) + 1 });
+  };
+  const toggleKind = (t: MemoryType) => change({ kinds: view.kinds.includes(t) ? view.kinds.filter((x) => x !== t) : [...view.kinds, t] });
 
-  // Phone: the list scrolls with the page. Remember where it was before opening a
-  // memory, and put it back on return, so the reader keeps their place.
-  const showDetail = isMobile && !!selected;
-  const openMemory = (mid: string) => {
-    if (isMobile) {
-      try {
-        sessionStorage.setItem(SCROLL_KEY, String(window.scrollY));
-      } catch {
-        // ignore
-      }
+  /* ---- the open memory ---- */
+
+  const selected = id && !booting ? getMemory(id) : undefined;
+  const index = selected ? list.findIndex((r) => r.m.id === selected.id) : -1;
+  const reading = ownScreen && !!selected;
+  const fromList = !!(location.state as { fromList?: boolean } | null)?.fromList;
+
+  const open = (mid: string) => {
+    // the list follows the reader onto the next page
+    const i = list.findIndex((r) => r.m.id === mid);
+    if (i >= 0) {
+      const page = Math.floor(i / size) + 1;
+      if (page !== info.page) change({ page });
     }
-    navigate(`/memories/${mid}`, { state: { fromList: true } });
+    // moving between memories is one step in history, so Back always returns to the list
+    navigate(`/memories/${mid}`, { state: id ? location.state : { fromList: true }, replace: !!id });
   };
-  const backToList = () => {
-    if ((location.state as { fromList?: boolean } | null)?.fromList) navigate(-1);
-    else navigate('/memories');
+  const close = useCallback(() => {
+    if (fromList) navigate(-1);
+    else navigate('/memories', { replace: true });
+  }, [fromList, navigate]);
+  const step = (by: number) => {
+    const next = list[index + by];
+    if (next) open(next.m.id);
   };
+
+  // Remember where the list was, and return to it: same scroll, and the memory
+  // just read on screen even if the reader moved on to others.
+  const lastRead = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ownScreen || reading) return;
+    const s = pageScroller();
+    const target = s === document.scrollingElement ? window : s;
+    const onScroll = () => save(tab, SCROLL_KEY, Math.round(s.scrollTop));
+    target.addEventListener('scroll', onScroll, { passive: true });
+    return () => target.removeEventListener('scroll', onScroll);
+  }, [ownScreen, reading]);
   useLayoutEffect(() => {
-    if (!isMobile) return;
-    if (showDetail) {
-      window.scrollTo({ top: 0 });
+    if (!ownScreen) return;
+    if (reading) {
+      lastRead.current = id ?? null;
+      pageScroller().scrollTop = 0;
       return;
     }
-    const y = Number(sessionStorage.getItem(SCROLL_KEY) ?? 0);
-    if (y > 0) window.scrollTo({ top: y });
-  }, [isMobile, showDetail, id]);
+    const mid = lastRead.current;
+    if (!mid) return;
+    lastRead.current = null;
+    const y = load<number>(tab, SCROLL_KEY, 0);
+    // after the shell's own scroll-to-top for the new address
+    const raf = requestAnimationFrame(() => {
+      pageScroller().scrollTop = y;
+      const row = document.querySelector(`[data-memory="${CSS.escape(mid)}"]`);
+      const box = row?.getBoundingClientRect();
+      if (box && (box.top < 120 || box.bottom > window.innerHeight)) row!.scrollIntoView({ block: 'center' });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [ownScreen, reading, id]);
 
-  // phone: detail is its own screen
-  if (showDetail && selected) {
+  // Beside the table: keep the open row in view, and Escape closes the memory.
+  const panelOpen = !ownScreen && !!selected;
+  useEffect(() => {
+    if (panelOpen) document.querySelector(`tr[data-memory="${CSS.escape(id!)}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [panelOpen, id]);
+  useEffect(() => {
+    if (!panelOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      const busy = document.querySelector('dialog[open], [role="dialog"], [role="menu"]') || (e.target as HTMLElement).closest?.('input, select, textarea');
+      if (e.key === 'Escape' && !busy) close();
+    };
+    // capture: look before an open menu or dialog reacts to the same key and closes
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [panelOpen, close]);
+
+  const position = index >= 0 ? `${(index + 1).toLocaleString()} of ${list.length.toLocaleString()}` : '';
+  const dossier = selected && <MemoryDossier key={selected.id} memory={selected} project={projectOf(selected, names)} onOpenMemory={open} foldDetails={isPhone} />;
+
+  if (reading) {
     return (
-      <div className="safe-bottom bg-bg">
-        <div className="sticky top-[var(--topbar)] z-20 flex items-center gap-2 border-b border-line bg-[rgba(9,11,14,0.94)] px-3 py-2 backdrop-blur">
-          <button type="button" onClick={backToList} className="rm-btn rm-btn-quiet h-11 px-2 text-[15px]">
-            <ArrowLeft size={18} /> Back to list
+      <div className="rm-lib">
+        <div className="rm-lib-reader-bar">
+          <button type="button" onClick={close}>
+            <ArrowLeft size={18} aria-hidden /> Memories
           </button>
-          <Link to={`/atlas?m=${selected.id}`} className="rm-btn rm-btn-quiet ml-auto h-11 px-2 text-[14px]">
-            <BrainCircuit size={16} /> On the map
-          </Link>
+          <span className="rm-lib-range">{position}</span>
+          <button type="button" onClick={() => step(-1)} disabled={index <= 0} aria-label="Previous memory" className="disabled:text-[#3d444e]">
+            <ChevronLeft size={20} />
+          </button>
+          <button type="button" onClick={() => step(1)} disabled={index < 0 || index >= list.length - 1} aria-label="Next memory" className="disabled:text-[#3d444e]">
+            <ChevronRight size={20} />
+          </button>
         </div>
-        <div className="px-4 pb-10 pt-5">
-          <MemoryDossier memory={selected} onOpenMemory={(mid) => navigate(`/memories/${mid}`, { state: location.state })} foldDetails={isPhone} />
+        <div className="mx-auto w-full max-w-[780px] px-4 pt-5 md:px-8">
+          {dossier}
+          <Link to={`/atlas?m=${selected!.id}`} className="rm-btn mt-8 min-h-[48px] w-full text-[15px]">
+            <BrainCircuit size={17} aria-hidden /> Show on the map
+          </Link>
+          <div className="rm-lib-end" />
         </div>
       </div>
     );
   }
 
-  return (
-    <div className="grid grid-cols-1 bg-bg lg:h-[calc(100dvh-var(--topbar))] lg:grid-cols-[minmax(360px,440px)_1fr]">
-      {/* list */}
-      <section className="flex min-h-0 flex-col border-line lg:border-r">
-        <div className="shrink-0 px-4 pb-4 pt-5 lg:px-5 lg:pt-6">
-          <p className="rm-eyebrow">Library</p>
-          <h1 className="rm-display mt-3 text-[28px] sm:text-[34px]">
-            Everything it remembers<span className="dot">.</span>
-          </h1>
-          <label className="relative mt-5 flex items-center">
-            <Search size={15} className="pointer-events-none absolute left-3 text-faint" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search text, tags, IDs" className="rm-input h-11 pl-9 text-[16px] lg:h-auto lg:text-[14px]" aria-label="Search memories" type="search" enterKeyHint="search" />
-            {q && (
-              <button type="button" onClick={() => setQ('')} className="absolute right-2 text-faint hover:text-hi" aria-label="Clear search">
-                <X size={15} />
-              </button>
-            )}
-          </label>
+  const search = (
+    <label className="rm-lib-search">
+      <Search size={16} aria-hidden />
+      <input value={view.q} onChange={(e) => change({ q: e.target.value })} placeholder="Search memories" className="rm-input" aria-label="Search memories by text, project, tag or ID" type="search" enterKeyHint="search" autoComplete="off" autoCapitalize="off" spellCheck={false} />
+      {view.q && (
+        <button type="button" onClick={() => change({ q: '' })} aria-label="Clear search">
+          <X size={16} />
+        </button>
+      )}
+    </label>
+  );
+  const tabs = (
+    <div className="rm-lib-tabs" role="group" aria-label="Strength">
+      {STRENGTHS.filter((s) => s !== 'archived' || (!booting && strengths.archived > 0) || view.strength === 'archived').map((s) => (
+        <button key={s} type="button" aria-pressed={view.strength === s} onClick={() => change({ strength: s })}>
+          {s === 'all' ? 'All' : STRENGTH_LABEL[s as Strength]} <small>{booting ? '' : strengths[s].toLocaleString()}</small>
+        </button>
+      ))}
+    </div>
+  );
+  const nothing = booting ? (
+    <LibrarySkeleton count={isPhone ? 5 : 8} />
+  ) : memories.length === 0 ? (
+    <div className="rm-lib-empty">
+      <Hex size={28} fill="#2a313b" />
+      <strong>No memories yet</strong>
+      <p>Connect an agent and what it learns will show up here.</p>
+      <Link to="/connect" className="rm-btn">
+        Connect an agent
+      </Link>
+    </div>
+  ) : list.length === 0 ? (
+    <div className="rm-lib-empty">
+      <Hex size={28} fill="#2a313b" />
+      <strong>{view.q ? `Nothing matches “${view.q}”` : 'Nothing matches these filters'}</strong>
+      {view.q && (hidden > 0 || view.strength !== 'all') && <p>Filters are on too, so the match may be hidden.</p>}
+      <button type="button" onClick={clear} className="rm-btn">
+        Clear search and filters
+      </button>
+    </div>
+  ) : null;
 
-          <div className="rm-seg mt-3 flex w-full" role="group" aria-label="Strength">
-            {(['all', 'strong', 'stable', 'fading', 'archived'] as const).map((s) => (
-              <button key={s} type="button" aria-pressed={strength === s} onClick={() => setStrength(s)} className="flex-1 px-1 capitalize">
-                {s} <span className="rm-mono hidden text-[10.5px] text-faint sm:inline">{counts[s]}</span>
-              </button>
-            ))}
-          </div>
+  /* ---- phones ---- */
 
-          {isPhone ? (
-            <>
-              <button
-                type="button"
-                onClick={() => setFiltersOpen(true)}
-                aria-haspopup="dialog"
-                className="mt-2 flex h-11 w-full items-center gap-2 rounded-[12px] border border-[rgba(205,215,220,0.12)] bg-[#161c23] px-3 text-left text-[14px] text-hi"
-              >
-                <SlidersHorizontal size={16} className="shrink-0 text-dim" />
-                <span className="shrink-0">Filters and sort</span>
-                <span className="ml-auto truncate text-[13px] text-dim">
-                  {SORTS.find((x) => x.key === sort)?.label}
-                </span>
-              </button>
-              {(types.size > 0 || domain !== 'all') && (
-                <div className="-mx-4 mt-2 flex gap-2 overflow-x-auto px-4 no-scrollbar" aria-label="Active filters">
-                  {[...types].map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      className="rm-active-chip"
-                      aria-label={`Remove ${TYPE_LABEL[t]}`}
-                      onClick={() =>
-                        setTypes((prev) => {
-                          const n = new Set(prev);
-                          n.delete(t);
-                          return n;
-                        })
-                      }
-                    >
-                      {TYPE_LABEL[t]}
-                      <X size={14} />
-                    </button>
-                  ))}
-                  {domain !== 'all' && (
-                    <button type="button" className="rm-active-chip" aria-label={`Remove ${domain}`} onClick={() => setDomain('all')}>
-                      {domain}
-                      <X size={14} />
-                    </button>
-                  )}
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-          <div className="mt-3 flex flex-wrap gap-1.5 pb-1 lg:flex-nowrap lg:overflow-x-auto lg:no-scrollbar" role="group" aria-label="Kinds">
-              {TYPE_ORDER.map((t) => {
-                const on = types.has(t);
-                return (
-                  <button
-                    key={t}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() =>
-                      setTypes((prev) => {
-                        const n = new Set(prev);
-                        if (n.has(t)) n.delete(t);
-                        else n.add(t);
-                        return n;
-                      })
-                    }
-                    className={cn('rm-chip h-[36px] shrink-0 font-sans text-[13px] lg:h-[30px] lg:text-[12px] tracking-normal transition-colors', on ? 'border-[#4a525d] bg-[#1c2129] text-hi' : 'text-dim hover:text-hi')}
-                  >
-                    <i style={{ background: TYPE_COLOR[t], borderRadius: 2, transform: 'rotate(45deg)' }} />
-                    {TYPE_LABEL[t]}
-                  </button>
-                );
-              })}
-            </div>
-  
-            <div className="mt-3 flex items-center gap-2">
-              <select value={domain} onChange={(e) => setDomain(e.target.value)} className="rm-input h-[44px] w-auto min-w-0 flex-1 cursor-pointer text-[16px] lg:h-[34px] lg:text-[13px]" aria-label="Domain">
-                <option value="all">All domains</option>
-                {domains.map(([d, n]) => (
-                  <option key={d} value={d}>
-                    {d} ({n})
-                  </option>
-                ))}
-              </select>
-              <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} className="rm-input h-[44px] w-auto min-w-0 flex-1 cursor-pointer text-[16px] lg:h-[34px] lg:text-[13px]" aria-label="Sort">
-                {SORTS.map((s) => (
-                  <option key={s.key} value={s.key}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            </>
-          )}
-
-          <div className="mt-4 flex items-center justify-between">
-            <span className="rm-label">{list.length} shown</span>
-            {filtersOn ? (
-              <button type="button" onClick={reset} className="rm-mono text-[10.5px] uppercase tracking-[0.14em] text-red-soft hover:text-hi">
-                Clear filters
-              </button>
-            ) : null}
-          </div>
-        </div>
-
-        <div ref={listRef} className="safe-bottom border-t border-line lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pb-0">
-          {list.length === 0 ? (
-            <div className="px-6 py-16 text-center">
-              <Hex size={28} fill="#252a34" className="mx-auto" />
-              <p className="mt-4 text-[15px] text-hi">Nothing matches</p>
-              <button type="button" onClick={reset} className="rm-btn mt-4">
-                Clear filters
-              </button>
-            </div>
-          ) : (
-            <ul>
-              {list.map((m) => (
-                <Row key={m.id} m={m} active={m.id === id} onClick={() => openMemory(m.id)} sort={sort} />
+  if (isPhone) {
+    const preset = SORT_PRESETS.find((p) => sameSort(p.sort, view.sort));
+    return (
+      <div className="rm-lib">
+        <h1 className="sr-only">Memories</h1>
+        <div className="rm-lib-head">
+          {search}
+          {tabs}
+          {hidden > 0 && (
+            <div className="rm-lib-active" role="group" aria-label="Active filters">
+              {view.kinds.map((t) => (
+                <button key={t} type="button" className="rm-active-chip" aria-label={`Remove ${TYPE_LABEL[t]}`} onClick={() => toggleKind(t)}>
+                  {TYPE_LABEL[t]}
+                  <X size={14} />
+                </button>
               ))}
-            </ul>
+              {view.project !== null && (
+                <button type="button" className="rm-active-chip" aria-label={`Remove ${view.project || NO_PROJECT}`} onClick={() => change({ project: null })}>
+                  {view.project || NO_PROJECT}
+                  <X size={14} />
+                </button>
+              )}
+              <button type="button" className="rm-active-chip is-clear" onClick={clear}>
+                Clear all
+              </button>
+            </div>
           )}
         </div>
-      </section>
 
-      {isPhone && (
+        <div ref={anchorRef} className="rm-lib-anchor" />
+        <div className="rm-lib-bar">
+          <button type="button" className="rm-lib-bar-filter" onClick={() => setFiltersOpen(true)} aria-haspopup="dialog" aria-label={`Sort and filter. ${preset?.label ?? 'Custom order'}${hidden ? `, ${hidden} filters on` : ''}`}>
+            <SlidersHorizontal size={16} aria-hidden />
+            {preset?.short ?? 'Sort'}
+            {hidden > 0 && <b>{hidden}</b>}
+          </button>
+          {!booting && memories.length > 0 && (
+            <>
+              <PageRange info={info} total={list.length} />
+              <PageArrows info={info} onPage={goPage} />
+            </>
+          )}
+        </div>
+
+        {nothing ?? <LibraryCards rows={pageRows} terms={terms} hrefState={{ fromList: true }} />}
+        {!nothing && <PagerTouch info={info} onPage={goPage} />}
+        <div className="rm-lib-end" />
+
         <ActionSheet
           open={filtersOpen}
           onClose={() => setFiltersOpen(false)}
-          title="Filters and sort"
+          title="Sort and filter"
           footer={
             <>
-              {filtersOn ? (
-                <button type="button" className="rm-btn h-12 justify-center text-[15px]" onClick={reset}>
+              {filtered && (
+                <button type="button" className="rm-btn h-12 text-[15px]" onClick={clear}>
                   Clear
                 </button>
-              ) : null}
-              <button type="button" className="rm-btn rm-btn-primary h-12 justify-center text-[15px] text-[#131A20]" onClick={() => setFiltersOpen(false)}>
-                Show {list.length} {list.length === 1 ? 'memory' : 'memories'}
+              )}
+              <button type="button" className="rm-btn rm-btn-primary h-12 text-[15px] !text-[#131A20]" onClick={() => setFiltersOpen(false)}>
+                Show {list.length.toLocaleString()} {list.length === 1 ? 'memory' : 'memories'}
               </button>
             </>
           }
         >
           <SheetSection title="Sort by">
-            {SORTS.map((x) => (
-              <SheetOption key={x.key} selected={sort === x.key} onSelect={() => setSort(x.key)} title={x.label} />
-            ))}
-          </SheetSection>
-          <SheetSection title="Kinds" multi>
-            {TYPE_ORDER.map((t) => (
-              <SheetOption
-                key={t}
-                multi
-                selected={types.has(t)}
-                onSelect={() =>
-                  setTypes((prev) => {
-                    const n = new Set(prev);
-                    if (n.has(t)) n.delete(t);
-                    else n.add(t);
-                    return n;
-                  })
-                }
-                title={
-                  <span className="rm-type text-[15px] text-[#e6ecf0]">
-                    <i style={{ background: TYPE_COLOR[t] }} />
-                    {TYPE_LABEL[t]}
-                  </span>
-                }
-                right={<span className="rm-mono text-[12px] text-faint">{memories.filter((m) => m.type === t).length}</span>}
-              />
-            ))}
-          </SheetSection>
-          {domains.length > 1 && (
-            <SheetSection title="Domain">
-              <SheetOption selected={domain === 'all'} onSelect={() => setDomain('all')} title="All domains" />
-              {domains.map(([d, n]) => (
-                <SheetOption key={d} selected={domain === d} onSelect={() => setDomain(d)} title={<span className="rm-mono text-[13px] uppercase tracking-[0.08em]">{d}</span>} right={<span className="rm-mono text-[12px] text-faint">{n}</span>} />
+            <div className="rm-lib-pills">
+              {SORT_PRESETS.map((p) => (
+                <button key={p.label} type="button" role="radio" aria-checked={sameSort(p.sort, view.sort)} onClick={() => change({ sort: p.sort })}>
+                  {p.label}
+                </button>
               ))}
-            </SheetSection>
-          )}
-        </ActionSheet>
-      )}
-
-      {/* reading pane */}
-      <section className="hidden min-h-0 overflow-y-auto lg:block">
-        {selected ? (
-          <div className="mx-auto max-w-[780px] px-8 pb-20 pt-10 xl:px-12">
-            <div className="mb-8 flex items-center gap-2">
-              <p className="rm-label">Memory {list.findIndex((m) => m.id === selected.id) + 1 || '–'} of {list.length}</p>
-              <Link to={`/atlas?m=${selected.id}`} className="rm-btn ml-auto h-9 text-[12.5px]">
-                <BrainCircuit size={14} /> Show in the cortex
-              </Link>
             </div>
-            <MemoryDossier memory={selected} onOpenMemory={(mid) => navigate(`/memories/${mid}`)} />
-          </div>
-        ) : (
-          <div className="grid h-full place-items-center text-[14px] text-dim">Pick a memory to read it.</div>
-        )}
-      </section>
-    </div>
-  );
-}
+          </SheetSection>
+          <SheetSection title="Kind" multi>
+            <div className="rm-lib-pills">
+              {kindChoices(kinds, view.kinds).map((c) => (
+                <button key={c.value} type="button" role="checkbox" aria-checked={view.kinds.includes(c.value as MemoryType)} onClick={() => toggleKind(c.value as MemoryType)}>
+                  <i style={{ background: c.color }} />
+                  {c.label} <small>{c.count}</small>
+                </button>
+              ))}
+            </div>
+          </SheetSection>
+          <section className="rm-sheet-section">
+            <h3 id="rm-lib-project">Project</h3>
+            <select className="rm-lib-sheet-select" aria-labelledby="rm-lib-project" value={view.project === null ? 'all' : `p:${view.project}`} onChange={(e) => change({ project: e.target.value === 'all' ? null : e.target.value.slice(2) })}>
+              <option value="all">All projects</option>
+              {projects.map((p) => (
+                <option key={p.name} value={`p:${p.name}`}>
+                  {p.name || NO_PROJECT} ({p.count})
+                </option>
+              ))}
+              {view.project !== null && !projects.some((p) => p.name === view.project) && <option value={`p:${view.project}`}>{view.project || NO_PROJECT} (0)</option>}
+            </select>
+          </section>
+          <SheetSection title="Memories per page">
+            <div className="rm-lib-pills">
+              {PAGE_SIZES.map((n) => (
+                <button key={n} type="button" role="radio" aria-checked={size === n} onClick={() => setPageSize(n)}>
+                  {n}
+                </button>
+              ))}
+            </div>
+          </SheetSection>
+        </ActionSheet>
+      </div>
+    );
+  }
 
-function Row({ m, active, onClick, sort }: { m: Memory; active: boolean; onClick: () => void; sort: SortKey }) {
-  const s = strengthOf(m);
-  const recent = s !== 'archived' && isRecent(m);
-  const fade = daysUntilArchive(m);
-  const right =
-    sort === 'used' ? `${m.accessCount}×` : sort === 'newest' ? relativeTime(m.createdAt) : sort === 'fading' ? (fade === null ? 'archived' : `${Math.round(fade)}d`) : m.weight.toFixed(2);
+  /* ---- tablets and up ---- */
+
   return (
-    <li>
-      <button
-        type="button"
-        onClick={onClick}
-        className={cn(
-          'relative flex w-full gap-3 border-b border-[#171b21] px-5 py-3.5 text-left transition-colors',
-          active ? 'bg-[#141920]' : 'hover:bg-[#0f1216]',
-          s === 'archived' && 'opacity-55',
+    <div className="rm-lib is-list">
+      <div className="rm-lib-head">
+        <h1 className="rm-lib-title">
+          Everything it remembers<span className="dot">.</span>
+        </h1>
+        <div className="rm-lib-tools">
+          {search}
+          {tabs}
+          <FilterMenu label="Kind" multi choices={kindChoices(kinds, view.kinds)} selected={view.kinds} onToggle={(t) => toggleKind(t as MemoryType)} onClear={() => change({ kinds: [] })} />
+          <FilterMenu
+            label="Project"
+            choices={projects.map((p) => ({ value: p.name, label: p.name || NO_PROJECT, count: p.count }))}
+            selected={view.project === null ? [] : [view.project]}
+            onToggle={(p) => change({ project: p === view.project ? null : p })}
+            onClear={() => change({ project: null })}
+          />
+          {filtered && (
+            <button type="button" className="rm-lib-clear" onClick={clear}>
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="rm-lib-body">
+        <section className="rm-lib-list" aria-label="Memories">
+          <div ref={anchorRef} className="rm-lib-anchor" />
+          <div ref={scrollRef} className="rm-lib-scroll">
+            {nothing ?? <LibraryTable rows={pageRows} terms={terms} sort={view.sort} onSort={(sort) => change({ sort })} selectedId={panelOpen ? id : undefined} onOpen={open} hrefState={id ? location.state : { fromList: true }} />}
+          </div>
+          {!nothing && <PagerBar info={info} total={list.length} size={size} onPage={goPage} onSize={setPageSize} />}
+        </section>
+        {panelOpen && (
+          <aside className="rm-lib-panel" aria-label="Open memory">
+            <div className="rm-lib-panel-bar">
+              <span className="rm-lib-range">{position}</span>
+              <Link to={`/atlas?m=${selected!.id}`}>
+                <BrainCircuit size={15} aria-hidden /> Map
+              </Link>
+              <button type="button" onClick={() => step(-1)} disabled={index <= 0} aria-label="Previous memory">
+                <ChevronUp size={17} />
+              </button>
+              <button type="button" onClick={() => step(1)} disabled={index < 0 || index >= list.length - 1} aria-label="Next memory">
+                <ChevronDown size={17} />
+              </button>
+              <button type="button" onClick={close} aria-label="Close memory" title="Close (Esc)">
+                <X size={17} />
+              </button>
+            </div>
+            <div key={id} className="rm-lib-panel-body">
+              {dossier}
+            </div>
+          </aside>
         )}
-      >
-        {active && <span className="absolute inset-y-0 left-0 w-[2px] bg-red" />}
-        <i className="mt-[7px] h-2 w-2 shrink-0 rotate-45 rounded-[2px]" style={{ background: TYPE_COLOR[m.type] }} />
-        <span className="min-w-0 flex-1">
-          <span className={cn('line-clamp-2 text-[14px] leading-[1.45]', active ? 'text-hi' : 'text-steel')}>{headlineOf(m)}</span>
-          <span className="mt-2 flex items-center gap-2.5">
-            <span className="rm-mono truncate text-[10.5px] uppercase tracking-[0.1em] text-faint">{m.domain ?? NO_DOMAIN}</span>
-            {recent && <span className="rm-mono shrink-0 text-[10.5px] uppercase tracking-[0.1em] text-red-soft">in use</span>}
-            <WeightBar weight={m.weight} archived={s === 'archived'} className="ml-auto w-14 shrink-0" />
-            <span className={cn('rm-mono w-[52px] shrink-0 text-right text-[11px]', sort === 'fading' && fade !== null && fade < 20 ? 'text-red-soft' : 'text-dim')}>{right}</span>
-          </span>
-        </span>
-      </button>
-    </li>
+      </div>
+    </div>
   );
 }
