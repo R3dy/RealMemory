@@ -1025,7 +1025,7 @@ describe("non-blocking hooks", () => {
       const store = new MemoryStore({
         projectId: "test",
         storagePath: dbPath,
-        embeddingMode: "keyword",
+        embeddingModel: null,
       } as Record<string, unknown>);
       await store.init();
       const count = await store.count();

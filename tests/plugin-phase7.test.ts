@@ -21,7 +21,7 @@ afterEach(() => {
 describe("Phase 7: memory_why", () => {
   it("is registered as an MCP tool", async () => {
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     const tools = createMcpTools(store);
@@ -32,7 +32,7 @@ describe("Phase 7: memory_why", () => {
 
   it("returns recent reflex actions with memory IDs + timestamps", async () => {
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
 
@@ -68,7 +68,7 @@ describe("Phase 7: memory_why", () => {
 
   it("returns empty array when no reflex metrics exist", async () => {
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
 
@@ -80,7 +80,7 @@ describe("Phase 7: memory_why", () => {
 
   it("respects the limit parameter", async () => {
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
 
@@ -98,7 +98,7 @@ describe("Phase 7: memory_why", () => {
 describe("Phase 7: memory_recall", () => {
   it("is registered as an MCP tool", async () => {
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     const tools = createMcpTools(store);
@@ -109,7 +109,7 @@ describe("Phase 7: memory_recall", () => {
 
   it("returns recall results", async () => {
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     await store.store({
@@ -129,7 +129,7 @@ describe("Phase 7: memory_recall", () => {
 describe("Phase 7: memory_note", () => {
   it("is registered as an MCP tool", async () => {
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     const tools = createMcpTools(store);
@@ -140,7 +140,7 @@ describe("Phase 7: memory_note", () => {
 
   it("stores a lesson_learned by default", async () => {
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
 
@@ -156,7 +156,7 @@ describe("Phase 7: memory_note", () => {
 
   it("accepts a custom type", async () => {
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
 
@@ -174,7 +174,7 @@ describe("Phase 7: memory_note", () => {
 describe("Phase 7: getRecentMetricsByPrefix (store method)", () => {
   it("returns rows matching the prefix, ordered by recorded_at desc", async () => {
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
 
@@ -193,7 +193,7 @@ describe("Phase 7: getRecentMetricsByPrefix (store method)", () => {
 
   it("respects the limit", async () => {
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
 
@@ -207,7 +207,7 @@ describe("Phase 7: getRecentMetricsByPrefix (store method)", () => {
 
   it("returns empty for no matches", async () => {
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
 

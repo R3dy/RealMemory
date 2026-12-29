@@ -208,15 +208,16 @@ describe("cross-project promotion (issue #8)", () => {
       type: "codebase_fact",
     });
 
-    // Reinforced (deduped) but the scope boundary is preserved.
-    expect(second.id).toBe(first.id);
+    // Project B cannot see A's row, so it keeps its own; A's stays A's.
+    expect(second.id).not.toBe(first.id);
     expect(second.scope).toBe("project");
+    expect(rawRow(storagePath, second.id)?.project_id).toBe("proj-bbb");
     const row = rawRow(storagePath, first.id);
     expect(row?.scope).toBe("project");
     expect(row?.project_id).toBe("proj-aaa");
 
     // The cross-project signal is still tracked.
-    const tracked = second.metadata.crossProjectReinforcements as string[];
+    const tracked = (await storeA.get(first.id)).memory.metadata.crossProjectReinforcements as string[];
     expect(tracked).toEqual(["proj-bbb"]);
 
     await storeA.close();
@@ -276,7 +277,7 @@ describe("cross-project promotion (issue #8)", () => {
       content: "Prefers pair programming on Fridays",
       type: "user_preference",
     });
-    expect(second.id).toBe(first.id);
+    expect(second.id).not.toBe(first.id); // B's own copy until the promotion
     expect(second.scope).toBe("project");
     await storeB.close();
 

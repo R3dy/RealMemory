@@ -635,6 +635,10 @@ var SCHEMA_V8 = `
 ALTER TABLE agent_sessions ADD COLUMN first_call_at TEXT;
 ALTER TABLE agent_sessions ADD COLUMN last_tool TEXT;
 `;
+var SCHEMA_V9 = `
+ALTER TABLE memories ADD COLUMN last_used_at TEXT;
+UPDATE memories SET last_used_at = updated_at WHERE access_count > 0 OR reinforcement_count > 0;
+`;
 var MIGRATIONS = {
   1: SCHEMA_V1,
   2: SCHEMA_V2,
@@ -643,7 +647,8 @@ var MIGRATIONS = {
   5: SCHEMA_V5,
   6: SCHEMA_V6,
   7: SCHEMA_V7,
-  8: SCHEMA_V8
+  8: SCHEMA_V8,
+  9: SCHEMA_V9
 };
 function runMigrations(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS schema_version (
@@ -702,6 +707,45 @@ function generateUlid() {
     id += ENCODE[rand[i]];
   }
   return id;
+}
+
+// src/lexical.ts
+var FILLER = new Set(
+  "a an the this that these those is are was were be been being am i you he she it we they my your his her its our their me him us them do does did has have had should would could can will must please also just very really so".split(" ")
+);
+var QUALIFIERS = new Set(
+  "not no never none without cannot except unless only until if when while stop avoid".split(" ")
+);
+var ORDERED = new Set("before after over under than instead rather from to then into".split(" "));
+function words(text) {
+  return (text.toLowerCase().replace(/[\u2018\u2019]/g, "'").match(/[\p{L}\p{N}]+(?:['.][\p{L}\p{N}]+)*/gu) ?? []).map((w) => w.endsWith("n't") ? "not" : w).filter((w) => !FILLER.has(w)).map((w) => w.length > 3 && /[^s\d]s$/.test(w) ? w.slice(0, -1) : w);
+}
+function addsNothing(next, prev) {
+  const a = words(next);
+  const b = words(prev);
+  if (a.length === 0) return next.trim() === prev.trim();
+  const known = new Set(b);
+  if (a.some((w) => !known.has(w))) return false;
+  const qualifiers = (t) => t.filter((w) => QUALIFIERS.has(w)).join(" ");
+  if (qualifiers(a) !== qualifiers(b)) return false;
+  if (![...a, ...b].some((w) => QUALIFIERS.has(w) || ORDERED.has(w) || /\d/.test(w))) return true;
+  let i = 0;
+  for (const w of b) if (i < a.length && w === a[i]) i++;
+  return i === a.length;
+}
+function containsStatement(outer, inner) {
+  const norm = (t) => t.trim().toLowerCase();
+  const o = norm(outer);
+  const i = norm(inner);
+  if (i.length <= 20) return o === i;
+  for (let at = o.indexOf(i); at !== -1; at = o.indexOf(i, at + 1)) {
+    const before = o.slice(0, at).trimEnd();
+    const after = o.slice(at + i.length);
+    const startsClean = before === "" || /[.!?:;]$/.test(before) || /\n\s*$/.test(o.slice(0, at));
+    const endsClean = after.trim() === "" || /^\s*[.!?\n]/.test(after) || /[.!?]$/.test(i) && /^\s/.test(after);
+    if (startsClean && endsClean) return true;
+  }
+  return false;
 }
 
 // src/store.ts
@@ -876,7 +920,8 @@ var MemoryStore = class _MemoryStore {
    * memory's `metadata.crossProjectReinforcements`; once enough distinct
    * projects have reinforced a `user_preference`/`task_pattern` memory (see
    * `crossProjectPromotionThreshold`, default 2), it is promoted to global
-   * scope so every project can see it. This is a contract change: `store()`
+   * scope so every project can see it. Until then this project gets its own
+   * row, because it cannot see the other project's. This is a contract change: `store()`
    * no longer guarantees a fresh row per call. Otherwise it computes the
    * initial composite weight, inserts the row, computes and persists its
    * embedding (best-effort, never blocks on failure), and creates any supplied
@@ -905,15 +950,16 @@ var MemoryStore = class _MemoryStore {
           (p) => typeof p === "string"
         ) : [];
         const reinforcingProjects = this.config.projectId ? Array.from(/* @__PURE__ */ new Set([...existing, this.config.projectId])) : [...existing];
-        if (this.shouldPromoteToGlobal(duplicate, reinforcingProjects)) {
-          this.promoteToGlobal(duplicate.id);
-        }
-        return this.update(duplicate.id, {
+        const promote = this.shouldPromoteToGlobal(duplicate, reinforcingProjects);
+        if (promote) this.promoteToGlobal(duplicate.id);
+        const reinforced = await this.update(duplicate.id, {
           reinforce: true,
           metadata: { crossProjectReinforcements: reinforcingProjects }
         });
+        if (promote) return reinforced;
+      } else {
+        return this.update(duplicate.id, { reinforce: true });
       }
-      return this.update(duplicate.id, { reinforce: true });
     }
     const id = generateUlid();
     const now = (/* @__PURE__ */ new Date()).toISOString();
@@ -1011,6 +1057,10 @@ var MemoryStore = class _MemoryStore {
    *   (`DUPLICATE_TOKEN_OVERLAP`). This catches exact/near-exact text but not
    *   semantic paraphrases — it guards against accidental re-stores of the
    *   same content when vectors are unavailable.
+   *
+   * In both modes a match must also state everything the new content states
+   * ({@link addsNothing}). Similar vectors are not enough: a corrected port
+   * number is 0.97 similar to the wrong one.
    */
   async findDuplicate(content, type, scope) {
     const db = this.requireDb();
@@ -1029,19 +1079,15 @@ var MemoryStore = class _MemoryStore {
         const vec = await this.embeddingProvider.embed(content);
         const rows = db.prepare(`SELECT * FROM memories WHERE ${whereSql}`).all(...params);
         const threshold = this.config.duplicateSimilarityThreshold ?? 0.92;
-        let best = null;
-        let bestSim = -1;
+        const matches2 = [];
         for (const row of rows) {
           const embedding = embeddingFromBuffer(row.embedding);
           if (!embedding) continue;
           const sim = cosineSimilarity(vec, embedding);
-          if (sim > bestSim) {
-            bestSim = sim;
-            best = row;
-          }
+          if (sim >= threshold && addsNothing(content, row.content)) matches2.push({ row, sim });
         }
-        if (best && bestSim >= threshold) return best;
-        return null;
+        matches2.sort((x, y) => y.sim - x.sim);
+        return this.preferVisible(matches2.map((m) => m.row));
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         console.warn(`[realmemory] Duplicate check (embedding) failed: ${msg}`);
@@ -1060,13 +1106,15 @@ var MemoryStore = class _MemoryStore {
     if (candidates.length === 0) return null;
     const rawScores = candidates.map((r) => -r.fts_score);
     const maxRaw = Math.max(...rawScores, 1e-9);
-    for (let i = 0; i < candidates.length; i++) {
-      const relevance = rawScores[i] / maxRaw;
-      if (relevance < DUPLICATE_KEYWORD_RELEVANCE) continue;
-      if (tokenOverlap(content, candidates[i].content) < DUPLICATE_TOKEN_OVERLAP) continue;
-      return candidates[i];
-    }
-    return null;
+    const matches = candidates.filter(
+      (c, i) => rawScores[i] / maxRaw >= DUPLICATE_KEYWORD_RELEVANCE && tokenOverlap(content, c.content) >= DUPLICATE_TOKEN_OVERLAP && addsNothing(content, c.content)
+    );
+    return this.preferVisible(matches);
+  }
+  /** The best match this project can already see, else the best match in another project. */
+  preferVisible(matches) {
+    const visible = matches.find((m) => m.project_id === null || m.project_id === (this.config.projectId ?? null));
+    return visible ?? matches[0] ?? null;
   }
   /**
    * Whether a near-duplicate memory should be promoted to global scope after a
@@ -1404,14 +1452,15 @@ var MemoryStore = class _MemoryStore {
     const db = this.requireDb();
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const bumpStmt = db.prepare(
-      "UPDATE memories SET access_count = access_count + 1, weight = ?, updated_at = ? WHERE id = ?"
+      "UPDATE memories SET access_count = access_count + 1, weight = ?, last_used_at = ?, updated_at = ? WHERE id = ?"
     );
     const results = [];
     const resultIds = /* @__PURE__ */ new Set();
     for (const { row, relevance, matchedBy } of scored) {
       const newWeight = computeWeight(
         {
-          createdAt: row.created_at,
+          createdAt: now,
+          // being recalled is a use: the age restarts
           accessCount: row.access_count + 1,
           reinforcementCount: row.reinforcement_count,
           confidence: row.confidence
@@ -1419,8 +1468,8 @@ var MemoryStore = class _MemoryStore {
         1,
         { decayHalfLifeDays: this.decayHalfLifeDays }
       );
-      bumpStmt.run(newWeight, now, row.id);
-      const memory = rowToMemory({ ...row, access_count: row.access_count + 1, weight: newWeight });
+      bumpStmt.run(newWeight, now, now, row.id);
+      const memory = rowToMemory({ ...row, access_count: row.access_count + 1, weight: newWeight, last_used_at: now });
       resultIds.add(memory.id);
       results.push({
         memory,
@@ -1584,14 +1633,14 @@ var MemoryStore = class _MemoryStore {
     ).run(relId, sourceId, targetId, type, now);
     if (type === "reinforces") {
       const src = db.prepare(
-        "SELECT created_at, access_count, reinforcement_count, confidence FROM memories WHERE id = ?"
+        "SELECT access_count, reinforcement_count, confidence FROM memories WHERE id = ?"
       ).get(sourceId);
       const newConfidence = src.confidence + 0.1 * (1 - src.confidence);
       const clampedConfidence = Math.max(0, Math.min(1, newConfidence));
       const newReinforcementCount = src.reinforcement_count + 1;
       const newWeight = computeWeight(
         {
-          createdAt: src.created_at,
+          createdAt: now,
           accessCount: src.access_count,
           reinforcementCount: newReinforcementCount,
           confidence: clampedConfidence
@@ -1600,17 +1649,17 @@ var MemoryStore = class _MemoryStore {
         { decayHalfLifeDays: this.decayHalfLifeDays }
       );
       db.prepare(
-        "UPDATE memories SET reinforcement_count = ?, confidence = ?, weight = ?, updated_at = ? WHERE id = ?"
-      ).run(newReinforcementCount, clampedConfidence, newWeight, now, sourceId);
+        "UPDATE memories SET reinforcement_count = ?, confidence = ?, weight = ?, last_used_at = ?, updated_at = ? WHERE id = ?"
+      ).run(newReinforcementCount, clampedConfidence, newWeight, now, now, sourceId);
     } else if (type === "contradicts") {
       const tgt = db.prepare(
-        "SELECT created_at, access_count, reinforcement_count, confidence FROM memories WHERE id = ?"
+        "SELECT created_at, last_used_at, access_count, reinforcement_count, confidence FROM memories WHERE id = ?"
       ).get(targetId);
       const newConfidence = tgt.confidence - 0.1 * tgt.confidence;
       const clampedConfidence = Math.max(0, Math.min(1, newConfidence));
       const newWeight = computeWeight(
         {
-          createdAt: tgt.created_at,
+          createdAt: tgt.last_used_at ?? tgt.created_at,
           accessCount: tgt.access_count,
           reinforcementCount: tgt.reinforcement_count,
           confidence: clampedConfidence
@@ -1698,11 +1747,11 @@ var MemoryStore = class _MemoryStore {
           if (merged.has(group[i].id)) continue;
           for (let j = i + 1; j < group.length; j++) {
             if (merged.has(group[j].id)) continue;
-            const a = group[i].content.trim().toLowerCase().slice(0, 500);
-            const b = group[j].content.trim().toLowerCase().slice(0, 500);
-            if (a === b || a.length > 20 && b.length > 20 && (a.includes(b) || b.includes(a))) {
-              const higher = group[i].weight >= group[j].weight ? group[i] : group[j];
-              const lower = group[i].weight >= group[j].weight ? group[j] : group[i];
+            const [first, second] = group[i].weight >= group[j].weight ? [group[i], group[j]] : [group[j], group[i]];
+            const firstHasAll = containsStatement(first.content, second.content);
+            if (firstHasAll || containsStatement(second.content, first.content)) {
+              const higher = firstHasAll ? first : second;
+              const lower = firstHasAll ? second : first;
               try {
                 this.db.prepare("UPDATE memories SET reinforcement_count = reinforcement_count + 1, updated_at = ? WHERE id = ?").run((/* @__PURE__ */ new Date()).toISOString(), higher.id);
                 this.db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run((/* @__PURE__ */ new Date()).toISOString(), lower.id);
@@ -1710,7 +1759,7 @@ var MemoryStore = class _MemoryStore {
                 merges++;
               } catch {
               }
-              break;
+              if (merged.has(group[i].id)) break;
             }
           }
         }
@@ -1834,9 +1883,14 @@ var MemoryStore = class _MemoryStore {
       sets.push("reinforcement_count = reinforcement_count + ?");
       params.push(reinforcementIncrement);
     }
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    if (reinforcementIncrement > 0) {
+      sets.push("last_used_at = ?");
+      params.push(now);
+    }
     if (patch.reinforce === true || typeof newConfidence === "number") {
       const projectedMemory = {
-        createdAt: row.created_at,
+        createdAt: reinforcementIncrement > 0 ? now : row.last_used_at ?? row.created_at,
         accessCount: row.access_count,
         reinforcementCount: row.reinforcement_count + reinforcementIncrement,
         confidence: typeof newConfidence === "number" ? newConfidence : row.confidence
@@ -1847,7 +1901,6 @@ var MemoryStore = class _MemoryStore {
       sets.push("weight = ?");
       params.push(newWeight);
     }
-    const now = (/* @__PURE__ */ new Date()).toISOString();
     sets.push("updated_at = ?");
     params.push(now);
     params.push(id);
@@ -1880,14 +1933,16 @@ var MemoryStore = class _MemoryStore {
   }
   /**
    * Recompute every active memory's composite weight and archive any whose
-   * weight has dropped below the configured `archiveThreshold`. Call this on a
+   * weight has dropped below the configured `archiveThreshold`. Age counts from
+   * the last use (recall or reinforcement), or from creation when a memory was
+   * never used, so knowledge in regular use does not expire. Call this on a
    * timer in a long-lived app to keep the store from accumulating stale,
    * low-weight memories.
    */
   async decay() {
     const db = this.requireDb();
     const rows = db.prepare(
-      `SELECT id, created_at, access_count, reinforcement_count, confidence
+      `SELECT id, created_at, last_used_at, access_count, reinforcement_count, confidence
          FROM memories WHERE status = 'active'`
     ).all();
     const archiveThreshold = this.archiveThreshold;
@@ -1899,7 +1954,7 @@ var MemoryStore = class _MemoryStore {
     for (const row of rows) {
       const weight = computeWeight(
         {
-          createdAt: row.created_at,
+          createdAt: row.last_used_at ?? row.created_at,
           accessCount: row.access_count,
           reinforcementCount: row.reinforcement_count,
           confidence: row.confidence
@@ -1913,6 +1968,16 @@ var MemoryStore = class _MemoryStore {
         updateStmt.run(weight, row.id);
       }
     }
+  }
+  /**
+   * Record that memories were put to use without a recall (for example, listed
+   * as rules in force), so their age restarts. Counts and weights are left
+   * alone; the next {@link decay} pass picks the new age up.
+   */
+  markUsed(ids) {
+    const stmt = this.requireDb().prepare("UPDATE memories SET last_used_at = ? WHERE id = ?");
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    for (const id of ids) stmt.run(now, id);
   }
   /**
    * Rate-limited decay scheduling. If `intervalHours` have elapsed since the

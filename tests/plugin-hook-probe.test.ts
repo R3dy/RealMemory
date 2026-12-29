@@ -22,7 +22,7 @@ function makeContext(opts?: { autoCapture?: boolean }): { ctx: OpenCodePluginCon
     join(cfgDir, "config.json"),
     JSON.stringify({
       storagePath: dbPath,
-      embeddingMode: "keyword",
+      embeddingModel: null,
       autoCapture: opts?.autoCapture ?? true,
     }),
   );
@@ -53,7 +53,7 @@ describe("plugin hook probe instrumentation", () => {
     // Wait for detached recordHookFired.
     await new Promise((r) => setTimeout(r, 50));
 
-    const store = new MemoryStore({ projectId: "test", storagePath: dbPath, embeddingMode: "keyword" } as Record<string, unknown>);
+    const store = new MemoryStore({ projectId: "test", storagePath: dbPath, embeddingModel: null } as Record<string, unknown>);
     await store.init();
     const row = await store.getLatestMetricRow("hook_fired:event:session.created");
     expect(row).not.toBeNull();
@@ -72,7 +72,7 @@ describe("plugin hook probe instrumentation", () => {
       join(cfgDir, "config.json"),
       JSON.stringify({
         storagePath: "/nonexistent/path/that/does/not/exist/db.db",
-        embeddingMode: "keyword",
+        embeddingModel: null,
       }),
     );
     const ctx: OpenCodePluginContext = {

@@ -61,6 +61,8 @@ Commit the rebuilt output with the source change.
 | `src/service/settings.ts`, `paths.ts`, `control.ts`, `autostart.ts`, `client-config.ts`, `maintenance.ts` | settings, start/stop/status, login autostart per OS, client snippets, background maintenance |
 | `src/reflex.ts`, `predict.ts`, `working-memory.ts`, `consolidate.ts`, `self.ts`, `traits.ts`, `brain-events.ts` | the "synthetic brain" layers (see `docs/architecture/`) |
 | `src/lifecycle.ts` | audited reinforce, deweight, archive, restore, purge (with reach) |
+| `src/lexical.ts` | whether a text says anything new; duplicate detection must pass it, so a corrected value is never merged into the wrong one |
+| `bench/learning/` | the learning experiment: real agents, controls, protocol and results |
 | `src/recall-trace.ts` | saved recall traces |
 | `src/knowledge.ts` | Knowledge Forge consolidation, versions, promote/reject |
 | `src/evaluation.ts` | Learning Lab paired evaluation on a snapshot |
@@ -204,7 +206,7 @@ run alongside the service (SQLite WAL). Their config is
 
 
 - **Storage** — a local SQLite database holds every memory as a typed record with content, tags, scope, confidence, weight, timestamps, and an optional vector embedding. Full-text search (FTS5) and the embedding column are indexed alongside the row table.
-- **Weighting** — every memory carries a composite weight in `[0, 1]`, computed as `recencyFactor × relevanceFactor × frequencyFactor × confidenceFactor`. Recency decays exponentially (half-life configurable); frequency scales logarithmically with a 0.5 baseline so fresh memories are never zero-weighted; confidence is adjusted up by `reinforces` edges and down by `contradicts` edges. Memories below the archive threshold are auto-archived by `decay()`.
+- **Weighting** — every memory carries a composite weight in `[0, 1]`, computed as `recencyFactor × relevanceFactor × frequencyFactor × confidenceFactor`. Recency decays exponentially (half-life configurable), counted from the last use (`last_used_at`: recalled, reinforced, or listed by `get_context`) or from creation if never used; frequency scales logarithmically with a 0.5 baseline so fresh memories are never zero-weighted; confidence is adjusted up by `reinforces` edges and down by `contradicts` edges. Memories below the archive threshold are auto-archived by `decay()`.
 - **Relationships** — a directed graph of typed edges between memories (`reinforces`, `contradicts`, `extends`, `exception_to`, `derived_from`). `reinforces` boosts the source's confidence; `contradicts` decays the target's. Recall traverses one hop in both directions to surface structurally-related context that pure similarity search would miss.
 - **Recall** — hybrid. When an embedding provider is configured, the query is embedded and scored by cosine similarity against every matching memory's vector; memories without embeddings fall back to FTS5 keyword matching. When no provider is configured (or it failed to load), recall is keyword-only via FTS5 bm25. Results are ranked by `relevance × storedWeight`, then augmented with related memories.
 - **Synthetic brain** — four cognitive subsystems on top of the store: a **reflex layer** that blocks/rewrites/warns on tool calls based on stored rules, **prediction-error** tracking that records surprise when bash/read outcomes diverge from expectation, a **working-memory window** that injects a rolling view of recent memories into every turn, and **offline consolidation** that clusters episodic memories and promotes repeated patterns into durable `task_pattern` rules.

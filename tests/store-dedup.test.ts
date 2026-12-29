@@ -280,9 +280,9 @@ describe("store() dedup — embedding mode (mocked provider)", () => {
       content: "Always use tabs for indentation",
       type: "user_preference",
     });
-    // cosine ≈ 0.8 > 0.7 → should dedupe with the lower threshold.
+    // Same statement with filler words: cosine ≈ 0.79, between 0.7 and 0.92.
     const second = await store.store({
-      content: "Always use spaces for indentation",
+      content: "We should always use tabs for our indentation",
       type: "user_preference",
     });
 

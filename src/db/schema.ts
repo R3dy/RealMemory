@@ -387,7 +387,17 @@ ALTER TABLE agent_sessions ADD COLUMN first_call_at TEXT;
 ALTER TABLE agent_sessions ADD COLUMN last_tool TEXT;
 `;
 
-export const CURRENT_SCHEMA_VERSION = 8;
+/**
+ * Schema v9: `last_used_at`, when a memory was last recalled or reinforced.
+ * Decay counts age from it, so knowledge in use does not expire. Rows that
+ * were used before this version get their last touch as the starting point.
+ */
+export const SCHEMA_V9 = `
+ALTER TABLE memories ADD COLUMN last_used_at TEXT;
+UPDATE memories SET last_used_at = updated_at WHERE access_count > 0 OR reinforcement_count > 0;
+`;
+
+export const CURRENT_SCHEMA_VERSION = 9;
 
 /**
  * Migrations map: version -> SQL to apply.
@@ -402,6 +412,7 @@ const MIGRATIONS: Record<number, string> = {
   6: SCHEMA_V6,
   7: SCHEMA_V7,
   8: SCHEMA_V8,
+  9: SCHEMA_V9,
 };
 
 /**
