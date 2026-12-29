@@ -64,6 +64,7 @@ Commit the rebuilt output with the source change.
 | `src/lexical.ts` | whether a text says anything new; duplicate detection must pass it, so a corrected value is never merged into the wrong one |
 | `bench/learning/` | the learning experiment: real agents, controls, protocol and results |
 | `src/recall-trace.ts` | saved recall traces |
+| `src/activity.ts` | what agents and people did, from traces, the audit log and sessions |
 | `src/knowledge.ts` | Knowledge Forge consolidation, versions, promote/reject |
 | `src/evaluation.ts` | Learning Lab paired evaluation on a snapshot |
 | `src/browser/server.ts` | localhost HTTP server, static files, read API |
@@ -109,12 +110,32 @@ Commit the rebuilt output with the source change.
     `#FA2F4C`, ember `#AB2B41`, bone `#F4F2EE`), Bricolage Grotesque headings,
     Inter, JetBrains Mono. No blue, purple or mint category colors.
 11. Keep TSDoc on exported symbols.
+12. **Words on screen must be true.** People act on them. Before you add or
+    touch a label, option, number or sentence in the UI:
+    - Trace it to the code that produces it, and check it on a messy brain, not
+      on the demo: projects written as an id and as a name, memories with no
+      project, archived ones, several agents, no metrics.
+    - Ask "which one?" of every "this", "current" or "only". If the page has no
+      answer (the app shows every project at once), name the thing or let the
+      person pick it.
+    - A number means what its label says: name the unit, the period and what is
+      left out. The same thing has the same count on every page.
+    - When data is missing, say what is missing ("No project"). Never fall back
+      to another field, and never fill in an example.
+    - Say what an action does before it is taken: what it changes, who is
+      affected, and where text is sent.
+    - Found one false label? Look for the same fault on every other page.
+
+    `tests/true-labels.test.ts` and `tests/true-labels-api.test.ts` hold the
+    faults found so far. Add yours there. In the PR, list what you checked and
+    what you found.
 
 ## Tests
 
 Add tests to the file for the area you touch (`studio.test.ts` for lifecycle,
 traces, Forge, Lab and the command guard; `browser-server.test.ts` for HTTP
-serving; `service.test.ts` for settings, project identity, tokens, onboarding
+serving; `true-labels.test.ts` and `true-labels-api.test.ts` for what the
+screens claim; `service.test.ts` for settings, project identity, tokens, onboarding
 files and MCP over HTTP). Test behavior, not source strings.
 
 ## The service
