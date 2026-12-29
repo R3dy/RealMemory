@@ -730,7 +730,9 @@ export class CortexScene {
     const ins = style.insets;
     if (ins.top !== prevInsets.top || ins.right !== prevInsets.right || ins.bottom !== prevInsets.bottom || ins.left !== prevInsets.left) this.resize();
     if (style.selectedId && style.selectedId !== prevSel) this.lastSelectedPulse = 0;
-    if (prevSel && !style.selectedId && this.layout) this.fit();
+    // Desktop zooms back out when a selection clears. On phones the reader
+    // closed a sheet and expects the map exactly where they left it.
+    if (prevSel && !style.selectedId && this.layout && !this.mobile) this.fit();
   }
 
   private applyStyle() {
@@ -908,7 +910,8 @@ export class CortexScene {
   fit(animate = true) {
     if (!this.layout) return;
     const [ex, ey, ez] = this.layout.extent;
-    const d = this.fitDistance(Math.max(ex + fissureOf(this.layout), ey, ez) * 1.12 * 0.86);
+    // phones frame the whole cortex; wide screens crop it slightly for drama
+    const d = this.fitDistance(Math.max(ex + fissureOf(this.layout), ey, ez) * 1.12 * (this.mobile ? 0.9 : 0.86));
     const dir = new THREE.Vector3(0.62, 0.42, 0.66).normalize();
     this.flyTo3(new THREE.Vector3(0, 0, 0), dir.multiplyScalar(d), animate);
   }
@@ -924,15 +927,32 @@ export class CortexScene {
     this.flyTo3(c, pos);
   }
 
-  focusMemory(id: string) {
+  /**
+   * Fly to one memory. `coverBottom` is how many pixels at the bottom of the
+   * view something opaque (a phone's bottom sheet) covers: the memory is
+   * placed in the middle of what stays visible.
+   */
+  focusMemory(id: string, coverBottom = 0) {
     const i = this.idIndex.get(id);
     if (i === undefined) return;
     const p = new THREE.Vector3().fromArray(this.pos, i * 3);
     const dir = this.camera.position.clone().sub(this.controls.target).normalize();
     const out = p.lengthSq() > 0.01 ? p.clone().normalize() : dir;
     const blend = dir.multiplyScalar(0.4).add(out.multiplyScalar(0.6)).normalize();
-    const d = this.fitDistance(14);
-    this.flyTo3(p, p.clone().addScaledVector(blend, d));
+    // phones keep the reader's sense of place: move to the memory, zooming in
+    // only as far as needed to tell it from its neighbours
+    const current = this.camera.position.distanceTo(this.controls.target);
+    const d = this.mobile ? Math.min(current, this.fitDistance(34)) : this.fitDistance(14);
+    let target = p.clone();
+    if (coverBottom > 0) {
+      // move the orbit centre down so the memory sits higher on screen
+      const unitsPerPx = (2 * d * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))) / Math.max(1, this.height);
+      const fwd = blend.clone().negate();
+      const right = new THREE.Vector3().crossVectors(fwd, this.camera.up).normalize();
+      const up = new THREE.Vector3().crossVectors(right, fwd).normalize();
+      target = p.clone().addScaledVector(up, -(coverBottom / 2) * unitsPerPx);
+    }
+    this.flyTo3(target, target.clone().addScaledVector(blend, d));
   }
 
   zoomBy(f: number) {

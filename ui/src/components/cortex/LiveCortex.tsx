@@ -27,7 +27,7 @@ export default function LiveCortex({ pings, caption, replay }: Props) {
   if (!gl || memories.length === 0) return null;
 
   return (
-    <section className="relative mt-10 h-[clamp(340px,56vh,580px)] overflow-hidden rounded-[18px] border border-line bg-[#05070a]">
+    <section className="relative mt-6 h-[clamp(280px,80vw,360px)] sm:mt-10 sm:h-[clamp(340px,56vh,580px)] overflow-hidden rounded-[18px] border border-line bg-[#05070a]">
       <Suspense fallback={null}>
         <CortexView
           memories={memories}

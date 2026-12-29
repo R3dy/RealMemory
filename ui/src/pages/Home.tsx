@@ -1,6 +1,8 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router';
-import { ArrowUpRight, Maximize2, Minus, Plus, Search, X } from 'lucide-react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { ArrowUpRight, CircleHelp, Maximize2, Minus, Play, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ActionSheet, SheetOption, SheetSection } from '@/components/mobile/ActionSheet';
+import MemoryReader, { readerPeekHeight } from '@/components/mobile/MemoryReader';
 import BasaltField, { type FieldLens } from '@/components/field/BasaltField';
 import type { CortexHandle } from '@/components/cortex/CortexView';
 import { webglAvailable } from '@/components/cortex/webgl';
@@ -34,7 +36,12 @@ export default function Home() {
   const { scope, reducedMotion } = useUiStore();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const isMobile = useIsMobile();
+  // phone-only states: the settings and help sheets, and replay mode
+  const [sheet, setSheet] = useState<'display' | 'help' | null>(null);
+  const [replay, setReplay] = useState(false);
+  const canvasBoxRef = useRef<HTMLDivElement>(null);
   const isWide = useWide();
   const fieldRef = useRef<CortexHandle>(null);
   const [gl] = useState(() => webglAvailable());
@@ -83,10 +90,29 @@ export default function Home() {
       const next = new URLSearchParams(params);
       if (id) next.set('m', id);
       else next.delete('m');
-      setParams(next, { replace: true });
+      const sheetEntry = (location.state as { rmSheet?: boolean } | null)?.rmSheet;
+      if (isMobile && !id && sheetEntry) {
+        // the reader was opened as its own history entry: Back closes it
+        navigate(-1);
+        return;
+      }
+      if (isMobile && id && !params.get('m')) {
+        // opening the reader on a phone adds a history entry, so the
+        // browser's Back gesture closes it instead of leaving the map
+        setParams(next, { state: { rmSheet: true } });
+        return;
+      }
+      setParams(next, { replace: true, state: location.state });
     },
-    [params, setParams],
+    [params, setParams, isMobile, location.state, navigate],
   );
+
+  /** Pixels of the map hidden by the reader's preview, for centring a memory above it. */
+  const readerCover = useCallback(() => {
+    const box = canvasBoxRef.current?.getBoundingClientRect();
+    if (!box) return 0;
+    return Math.max(0, box.bottom - (window.innerHeight - readerPeekHeight()));
+  }, []);
 
   const showDomain = useCallback(
     (d: string | null) => {
@@ -135,24 +161,34 @@ export default function Home() {
       isWide
         ? { top: short ? 220 : 300, right: 450, bottom: 140, left: 40 }
         : isMobile
-          ? { top: 172, right: 10, bottom: 168, left: 10 }
+          ? { top: 14, right: 14, bottom: replay ? 14 : 52, left: 14 }
           : { top: short ? 220 : 290, right: 24, bottom: 150, left: 24 },
-    [isWide, isMobile, short],
+    [isWide, isMobile, short, replay],
   );
 
-  const onSelect = useCallback((id: string | null) => select(id && id === selectedId ? null : id), [select, selectedId]);
+  const onSelect = useCallback(
+    (id: string | null) => {
+      const next = id && id === selectedId ? null : id;
+      select(next);
+      // keep the chosen memory in view above the reader on a phone
+      if (isMobile && next) fieldRef.current?.focusMemory(next, readerCover());
+    },
+    [select, selectedId, isMobile, readerCover],
+  );
+
+  // a phone that opens /atlas?m=… (or comes back to it) shows that memory above the reader
+  useEffect(() => {
+    if (!isMobile || !selectedId) return;
+    const t = setTimeout(() => fieldRef.current?.focusMemory(selectedId, readerCover()), 700);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isMobile, view]);
   const onHover = useCallback((id: string | null, at: { x: number; y: number } | null) => setHover(id && at ? { id, ...at } : null), []);
 
   const source = getDataSourceInfo().mode;
   const hoverMem = hover ? getMemory(hover.id) : undefined;
 
-  return (
-    <div className="relative h-[calc(100dvh-var(--topbar))] overflow-hidden bg-night">
-      {/* atmosphere */}
-      <div className="rm-dotgrid pointer-events-none absolute inset-0 opacity-70" />
-      <div className="pointer-events-none absolute inset-x-0 bottom-[-30%] h-[80%] bg-[radial-gradient(ellipse_at_center,rgba(250,47,76,0.10)_0%,rgba(83,18,35,0.08)_35%,transparent_65%)]" />
-
-      {memories.length > 0 && view === 'cortex' ? (
+  const canvas = memories.length > 0 && view === 'cortex' ? (
         <Suspense fallback={<div className="absolute inset-0 grid place-items-center"><p className="rm-eyebrow">Loading cortex</p></div>}>
           <CortexView
             ref={fieldRef}
@@ -193,7 +229,57 @@ export default function Home() {
             <p className="mt-2 text-[14px] text-dim">Once your agent starts working, what it learns shows up here.</p>
           </div>
         </div>
-      )}
+      );
+
+  if (isMobile) {
+    return (
+      <PhoneMap
+        canvas={canvas}
+        canvasBoxRef={canvasBoxRef}
+        fieldRef={fieldRef}
+        gl={gl}
+        view={view}
+        setView={setView}
+        lens={lens}
+        setLens={setLens}
+        scope={scope}
+        query={query}
+        setQuery={setQuery}
+        domain={domainParam}
+        showDomain={showDomain}
+        stats={stats}
+        memories={memories}
+        matchCount={matches ? matches.size : null}
+        selected={selected && !replay ? selected : undefined}
+        select={select}
+        onOpen={(id) => {
+          select(id);
+          fieldRef.current?.focusMemory(id, readerCover());
+        }}
+        onLibrary={(id) => navigate(`/memories/${id}`)}
+        playhead={playhead}
+        setPlayhead={setPlayhead}
+        replay={replay}
+        setReplay={(on) => {
+          if (on && selectedId) select(null);
+          setReplay(on);
+          if (!on) setPlayhead(null);
+          // replay is about the whole brain growing: frame all of it once the panel has laid out
+          if (on) window.setTimeout(() => fieldRef.current?.fit(), 80);
+        }}
+        sheet={sheet}
+        setSheet={setSheet}
+      />
+    );
+  }
+
+  return (
+    <div className="relative h-[calc(100dvh-var(--topbar))] overflow-hidden bg-night">
+      {/* atmosphere */}
+      <div className="rm-dotgrid pointer-events-none absolute inset-0 opacity-70" />
+      <div className="pointer-events-none absolute inset-x-0 bottom-[-30%] h-[80%] bg-[radial-gradient(ellipse_at_center,rgba(250,47,76,0.10)_0%,rgba(83,18,35,0.08)_35%,transparent_65%)]" />
+
+      {canvas}
 
       {/* headline + controls */}
       <div className="pointer-events-none absolute left-0 top-0 z-10 w-full px-4 pt-5 sm:px-8 sm:pt-8 lg:w-auto lg:max-w-[620px]">
@@ -485,7 +571,29 @@ function MiniRow({ m, onPick, right, rightClass }: { m: Memory; onPick: (id: str
   );
 }
 
-function Legend({ lens, archived, view }: { lens: FieldLens; archived: number; view: View }) {
+function Legend({ lens, archived, view, compact, stacked }: { lens: FieldLens; archived: number; view: View; compact?: boolean; stacked?: boolean }) {
+  if (compact || stacked) {
+    const items: { color: string; label: string; glow?: boolean }[] =
+      lens === 'state'
+        ? [
+            { color: view === 'cortex' ? '#dce8f8' : '#e9eef1', label: 'Strong' },
+            { color: view === 'cortex' ? '#8fa3b3' : '#97a3ab', label: 'Stable' },
+            { color: view === 'cortex' ? '#55606c' : '#4d5761', label: 'Fading' },
+            { color: '#fa2f4c', label: stacked ? 'Used in the last 6 hours' : 'In use', glow: true },
+          ]
+        : TYPE_ORDER.map((t) => ({ color: TYPE_COLOR[t], label: TYPE_LABEL[t] }));
+    const shown = compact && lens === 'type' ? items.slice(0, 4) : items;
+    const Mark = view === 'cortex' ? LegendDot : LegendHex;
+    return (
+      <div className={stacked ? 'grid grid-cols-2 gap-x-4 gap-y-2.5 text-[14px] text-steel' : 'flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-dim [text-shadow:0_1px_6px_#0b0f14]'}>
+        {shown.map((i) => (
+          <Mark key={i.label} color={i.color} label={i.label} glow={i.glow} />
+        ))}
+        {compact && lens === 'type' && items.length > 4 && <span className="text-faint">+{items.length - 4} more</span>}
+        {stacked && archived > 0 && view === 'map' && <span className="col-span-2 text-[13px] text-dim">Dashed outlines are the {archived} archived memories.</span>}
+      </div>
+    );
+  }
   if (view === 'cortex') {
     return (
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-[11.5px] text-dim">
@@ -575,4 +683,275 @@ function useShort() {
     return () => window.removeEventListener('resize', on);
   }, []);
   return short;
+}
+
+type Scope = 'all' | 'project' | 'global';
+const SCOPE_TEXT: Record<Scope, { label: string; chip: string; hint: string }> = {
+  all: { label: 'Everything', chip: 'All', hint: 'Project and global memories together.' },
+  project: { label: 'This project', chip: 'Project only', hint: 'Only what was learned in the current project.' },
+  global: { label: 'Global', chip: 'Global only', hint: 'Only what applies everywhere, such as your preferences.' },
+};
+
+/**
+ * The Map on a phone. One summary line, the two controls people reach for
+ * first (the view switch and search), everything else behind Display, and the
+ * visualization filling what is left with its touch controls beside it.
+ * Selecting a memory opens the reader sheet; replay is its own mode.
+ */
+function PhoneMap({
+  canvas,
+  canvasBoxRef,
+  fieldRef,
+  gl,
+  view,
+  setView,
+  lens,
+  setLens,
+  scope,
+  query,
+  setQuery,
+  domain,
+  showDomain,
+  stats,
+  memories,
+  matchCount,
+  selected,
+  select,
+  onOpen,
+  onLibrary,
+  playhead,
+  setPlayhead,
+  replay,
+  setReplay,
+  sheet,
+  setSheet,
+}: {
+  canvas: React.ReactNode;
+  canvasBoxRef: React.RefObject<HTMLDivElement | null>;
+  fieldRef: React.RefObject<CortexHandle | null>;
+  gl: boolean;
+  view: View;
+  setView: (v: View) => void;
+  lens: FieldLens;
+  setLens: (l: FieldLens) => void;
+  scope: Scope;
+  query: string;
+  setQuery: (q: string) => void;
+  domain: string | null;
+  showDomain: (d: string | null) => void;
+  stats: { total: number; domains: number; fading: number; recent: number; archived: number };
+  memories: Memory[];
+  matchCount: number | null;
+  selected: Memory | undefined;
+  select: (id: string | null) => void;
+  onOpen: (id: string) => void;
+  onLibrary: (id: string) => void;
+  playhead: number | null;
+  setPlayhead: (t: number | null) => void;
+  replay: boolean;
+  setReplay: (on: boolean) => void;
+  sheet: 'display' | 'help' | null;
+  setSheet: (s: 'display' | 'help' | null) => void;
+}) {
+  const domains = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const m of memories) map.set(m.domain || NO_DOMAIN, (map.get(m.domain || NO_DOMAIN) ?? 0) + 1);
+    return [...map.entries()].sort((a, b) => b[1] - a[1]);
+  }, [memories]);
+  const unit = view === 'cortex' ? 'neuron' : 'column';
+  const chips: { key: string; label: string; clear: () => void }[] = [];
+  if (lens === 'type') chips.push({ key: 'lens', label: 'Coloured by type', clear: () => setLens('state') });
+  if (scope !== 'all') chips.push({ key: 'scope', label: SCOPE_TEXT[scope].chip, clear: () => uiStore.set({ scope: 'all' }) });
+  if (domain) chips.push({ key: 'domain', label: domain, clear: () => showDomain(null) });
+
+  return (
+    <div className="relative flex h-[calc(100dvh-var(--topbar))] flex-col overflow-hidden bg-night">
+      <div className="rm-dotgrid pointer-events-none absolute inset-0 opacity-50" />
+
+      {replay ? (
+        <header className="relative z-10 shrink-0 px-4 pb-1 pt-4">
+          <p className="rm-eyebrow">Replay growth</p>
+          <p className="mt-2 text-[14px] leading-snug text-dim">Watch the {view === 'cortex' ? 'cortex' : 'map'} fill in, one day at a time. Drag the timeline to any day.</p>
+        </header>
+      ) : (
+        <header className="relative z-10 shrink-0 px-4 pb-3 pt-3">
+          <div className="flex items-center gap-2">
+            <h1 className="min-w-0 flex-1">
+              <span className="rm-display text-[24px] leading-none text-hi">
+                {stats.total} memories<span className="dot">.</span>
+              </span>
+              <span className="mt-1 block truncate text-[13.5px] text-dim">
+                <span className="text-red-soft">{stats.recent} in use</span> · {stats.fading} fading
+                {stats.archived > 0 && <> · {stats.archived} archived</>}
+              </span>
+            </h1>
+            <button type="button" className="rm-touch-btn" onClick={() => setSheet('help')} aria-label="How the map works" aria-haspopup="dialog">
+              <CircleHelp size={19} />
+            </button>
+          </div>
+
+          <div className="mt-3 flex items-center gap-2">
+            {gl && (
+              <div className="rm-seg rm-seg-touch shrink-0" role="group" aria-label="View">
+                <button type="button" aria-pressed={view === 'cortex'} onClick={() => setView('cortex')}>
+                  Cortex
+                </button>
+                <button type="button" aria-pressed={view === 'map'} onClick={() => setView('map')}>
+                  Map
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setSheet('display')}
+              aria-haspopup="dialog"
+              className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-[12px] border border-[rgba(205,215,220,0.12)] bg-[#161c23] px-3 text-left text-[14px] text-hi"
+            >
+              <SlidersHorizontal size={16} className="shrink-0 text-dim" />
+              <span className="shrink-0">Display</span>
+              <span className="ml-auto truncate text-[13px] text-dim">
+                {lens === 'state' ? 'Strength' : 'Type'} · {SCOPE_TEXT[scope].chip}
+              </span>
+            </button>
+          </div>
+
+          <label className="relative mt-2 flex h-11 items-center">
+            <Search size={16} className="pointer-events-none absolute left-3.5 text-faint" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Highlight memories"
+              className="rm-input h-11 pl-10 pr-[120px] text-[16px] [&::-webkit-search-cancel-button]:appearance-none"
+              aria-label="Highlight memories"
+              type="search"
+              enterKeyHint="search"
+            />
+            {query && (
+              <span className="absolute right-1 flex items-center gap-1">
+                <span className="rm-mono text-[11px] uppercase tracking-[0.1em] text-faint" aria-live="polite">
+                  {matchCount ?? 0} match{matchCount === 1 ? '' : 'es'}
+                </span>
+                <button type="button" onClick={() => setQuery('')} className="grid h-10 w-10 place-items-center text-dim hover:text-hi" aria-label="Clear search">
+                  <X size={16} />
+                </button>
+              </span>
+            )}
+          </label>
+
+          {chips.length > 0 && (
+            <div className="-mx-4 mt-2 flex gap-2 overflow-x-auto px-4 no-scrollbar" aria-label="Active display choices">
+              {chips.map((c) => (
+                <button key={c.key} type="button" className="rm-active-chip" onClick={c.clear} aria-label={`Remove ${c.label}`}>
+                  {c.label}
+                  <X size={14} />
+                </button>
+              ))}
+            </div>
+          )}
+        </header>
+      )}
+
+      {/* the visualization: everything left between the controls and the bottom bar */}
+      <div ref={canvasBoxRef} className="relative min-h-0 flex-1 overflow-hidden border-y border-[rgba(205,215,220,0.06)]">
+        {canvas}
+        {!replay && memories.length > 0 && (
+          <>
+            <div className="pointer-events-none absolute bottom-3 left-4 right-[72px] z-10">
+              <Legend lens={lens} archived={0} view={view} compact />
+            </div>
+            <div className="rm-touch-stack absolute bottom-3 right-3 z-10">
+              <button type="button" className="rm-touch-btn" onClick={() => fieldRef.current?.zoomBy(1.4)} aria-label="Zoom in">
+                <Plus size={18} />
+              </button>
+              <button type="button" className="rm-touch-btn" onClick={() => fieldRef.current?.zoomBy(1 / 1.4)} aria-label="Zoom out">
+                <Minus size={18} />
+              </button>
+              <button type="button" className="rm-touch-btn" onClick={() => showDomain(null)} aria-label="Show everything">
+                <Maximize2 size={16} />
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+
+      <footer className="relative z-10 shrink-0">
+        {replay ? (
+          <FieldTimeline memories={memories} playhead={playhead} onPlayhead={setPlayhead} variant="panel" autoPlay onDone={() => setReplay(false)} className="rounded-b-none border-x-0 border-b-0" />
+        ) : (
+          <div className="flex items-center gap-3 px-4 pb-[calc(10px+env(safe-area-inset-bottom))] pt-2.5">
+            <button type="button" onClick={() => setReplay(true)} className="rm-btn h-11 shrink-0 gap-2 px-4 text-[15px]" disabled={memories.length === 0}>
+              <Play size={15} fill="currentColor" className="text-red" /> Replay growth
+            </button>
+            <p className="min-w-0 text-[13px] leading-snug text-faint">Tap a {unit} to read it.</p>
+          </div>
+        )}
+      </footer>
+
+      {selected && <MemoryReader key="reader" memory={selected} onClose={() => select(null)} onOpenMemory={onOpen} onLibrary={() => onLibrary(selected.id)} />}
+
+      <ActionSheet
+        open={sheet === 'display'}
+        onClose={() => setSheet(null)}
+        title="Display"
+        footer={
+          <button type="button" className="rm-btn rm-btn-primary h-12 justify-center text-[15px] text-[#131A20]" onClick={() => setSheet(null)}>
+            Done
+          </button>
+        }
+      >
+        <SheetSection title="Colour by">
+          <SheetOption selected={lens === 'state'} onSelect={() => setLens('state')} title="Strength" hint="Brighter is stronger. Red was used in the last few hours." />
+          <SheetOption selected={lens === 'type'} onSelect={() => setLens('type')} title="Type" hint="One colour per kind: lesson, preference, fact, pattern and more." />
+        </SheetSection>
+        <SheetSection title="Show">
+          {(['all', 'project', 'global'] as const).map((s) => (
+            <SheetOption key={s} selected={scope === s} onSelect={() => uiStore.set({ scope: s })} title={SCOPE_TEXT[s].label} hint={SCOPE_TEXT[s].hint} />
+          ))}
+        </SheetSection>
+        {domains.length > 1 && (
+          <SheetSection title="Focus on a domain">
+            <SheetOption selected={!domain} onSelect={() => showDomain(null)} title="Whole brain" right={<span className="rm-mono text-[12px] text-faint">{stats.total}</span>} />
+            {domains.map(([d, n]) => (
+              <SheetOption
+                key={d}
+                selected={domain === d}
+                onSelect={() => {
+                  showDomain(d);
+                  setSheet(null);
+                }}
+                title={<span className="rm-mono text-[13px] uppercase tracking-[0.08em]">{d}</span>}
+                right={<span className="rm-mono text-[12px] text-faint">{n}</span>}
+              />
+            ))}
+          </SheetSection>
+        )}
+      </ActionSheet>
+
+      <ActionSheet open={sheet === 'help'} onClose={() => setSheet(null)} title="How the map works">
+        <div className="flex flex-col gap-5 text-[15px] leading-[1.6] text-steel">
+          <p>
+            {view === 'cortex'
+              ? 'Each neuron is one thing your agent remembers, wired to related memories. Memories about the same subject gather into a lobe, labelled with its domain.'
+              : 'Each column is one thing your agent remembers. Taller is stronger. Memories about the same subject sit together on one island, labelled with its domain.'}{' '}
+            What goes unused fades and eventually archives itself.
+          </p>
+          <section>
+            <h3 className="rm-label mb-3">Colours</h3>
+            <Legend lens={lens} archived={stats.archived} view={view} stacked />
+            <p className="mt-3 text-[13px] text-dim">Switch between strength and type colours in Display.</p>
+          </section>
+          <section>
+            <h3 className="rm-label mb-3">Touch</h3>
+            <ul className="flex flex-col gap-2.5 text-[14.5px]">
+              <li><b className="font-medium text-hi">Drag</b> to {view === 'cortex' ? 'turn the cortex' : 'move around'}.</li>
+              <li><b className="font-medium text-hi">Pinch</b> or use + and − to zoom.</li>
+              <li><b className="font-medium text-hi">Tap a {unit}</b> to preview it. Swipe the preview up to read it, down to close it.</li>
+              <li><b className="font-medium text-hi">Show everything</b> (the square button) brings the whole brain back into view.</li>
+              <li><b className="font-medium text-hi">Replay growth</b> plays back how the memory built up, day by day.</li>
+            </ul>
+          </section>
+        </div>
+      </ActionSheet>
+    </div>
+  );
 }
