@@ -1,8 +1,18 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { defineConfig } from "vitest/config";
+
+// A throwaway home for the whole suite. Some tests start the plugin or the
+// server with default settings, and the default store is the developer's own
+// brain (~/.opencode/realmemory/data.db): without this, `npm test` migrates it
+// and bumps recall counts in it.
+const home = mkdtempSync(join(tmpdir(), "realmemory-test-home-"));
 
 export default defineConfig({
   test: {
     environment: "node",
+    env: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, ".config"), REALMEMORY_TEST_HOME: home },
     // Use child-process forks (single fork, serial) instead of worker_threads.
     // better-sqlite3 (a native module) crashes vitest worker_threads on Node
     // 18/20 ("Worker exited unexpectedly" — 15 test files that load the store

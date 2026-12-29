@@ -1,0 +1,46 @@
+576 sessions, 8 replicates per arm, 0 broken, $1.97
+
+H1 learning: rules followed first try on held-out tasks
+  amnesia 0.0%  ->  after 59.4%   gain 59.4% [44.5%, 75.0%]   p = 0.0078   better in 8/8 replicates
+H3 changing its mind: changed rules, held-out tasks
+  before 43.8%  ->  after 50.0%   gain 6.2% [-17.9%, 32.5%]   p = 0.7031   better in 5/8 replicates
+H4 not forgetting: untouched rules after the change
+  amnesia 0.0%  ->  after 59.4%   gain 59.4% [21.9%, 100.0%]   p = 0.0078   better in 8/8 replicates
+
+Secondary
+changed rules against no retention
+  amnesia 0.0%  ->  after 50.0%   gain 50.0% [20.0%, 77.1%]   p = 0.0078   better in 8/8 replicates
+learning in the previous release
+  amnesia 0.0%  ->  before 53.9%   gain 53.9% [37.5%, 70.3%]   p = 0.0078   better in 8/8 replicates
+learning, previous release against this one
+  before 53.9%  ->  after 59.4%   gain 5.5% [-14.8%, 25.0%]   p = 0.5625   better in 5/8 replicates
+
+H2 improving with experience: first-try rate the 1st and 2nd time a rule comes up in training
+  amnesia  1st 0.0%   2nd 0.0%
+  before   1st 0.0%   2nd 29.7%
+  after    1st 0.0%   2nd 25.0%
+  after minus amnesia: gain 25.0%, p = 0.0078
+
+Learning curve: first-try rate by training session
+  amnesia    0.0%   0.0%   0.0%   0.0%   0.0%   0.0%   0.0%   0.0%
+  before     0.0%   0.0%   6.3%   5.6%  22.2%  38.9%  28.6%  13.3%
+  after      0.0%   0.0%   6.3%  11.1%  11.1%  27.8%  14.3%  26.7%
+
+Held-out tasks fully right first try
+  test          amnesia 0.0%   before 29.7%   after 34.4%
+  test-changed  amnesia 0.0%   before 17.5%   after 27.5%
+
+By rule, held-out first try (test | test-changed)
+  absent    amnesia 0.0% | n/a    before 37.5% | n/a    after 37.5% | n/a
+  date      amnesia 0.0% | 0.0%    before 50.0% | 6.3%    after 56.3% | 12.5%
+  duration  amnesia 0.0% | 0.0%    before 43.8% | 12.5%    after 75.0% | 12.5%
+  error     amnesia 0.0% | 0.0%    before 56.3% | 62.5%    after 50.0% | 87.5%
+  id        amnesia 0.0% | 0.0%    before 87.5% | 87.5%    after 87.5% | 100.0%
+  list      amnesia 0.0% | 0.0%    before 43.8% | 50.0%    after 43.8% | 37.5%
+  money     amnesia 0.0% | 0.0%    before 43.8% | 50.0%    after 62.5% | 62.5%
+  percent   amnesia 0.0% | 0.0%    before 68.8% | 75.0%    after 62.5% | 75.0%
+
+Cost of a held-out session
+  amnesia  $0.0022   1774 output tokens   8.6 tool calls
+  before   $0.0031   2359 output tokens   8.5 tool calls
+  after    $0.0032   2435 output tokens   8.6 tool calls
