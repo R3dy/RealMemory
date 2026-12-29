@@ -27,6 +27,16 @@ export function keepCommand(command: string): string {
   return redactLog(command.length < 8000 ? command : command.slice(0, 8000));
 }
 
+/** Some logs write a folder as a `file://` address. */
+export function asPath(folder: string): string {
+  if (!folder.startsWith("file://")) return folder;
+  try {
+    return decodeURIComponent(new URL(folder).pathname);
+  } catch {
+    return folder.slice("file://".length);
+  }
+}
+
 export function asText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";

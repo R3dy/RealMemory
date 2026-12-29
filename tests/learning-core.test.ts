@@ -289,5 +289,8 @@ describe("reading session logs", () => {
     expect(a).toMatchObject({ session: "top", thread: "child", command: "acme run", report: "failed", exitCode: 127 });
     expect(a.endedAt - a.startedAt).toBe(2000);
     expect(r.push(line)).toEqual([]);
+    // Newer versions write the folder as a file address.
+    const [b] = r.push(line.replace('"c1"', '"c2"').replace('"/home/sam/shop"', '"file:///home/sam/my%20shop"'));
+    expect(b).toMatchObject({ folder: "/home/sam/my shop", project: "/home/sam/my shop" });
   });
 });

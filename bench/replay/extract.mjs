@@ -58,7 +58,7 @@ const project = (folder) => {
   if (!folder) return "none";
   const own = remoteOf(folder);
   if (own) return own;
-  for (let d = folder; d !== "/"; d = dirname(d)) {
+  for (let d = folder; dirname(d) !== d; d = dirname(d)) {
     const near = neighbours.get(dirname(d));
     if (!existsSync(d) && near?.size === 1) return [...near][0];
   }

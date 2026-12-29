@@ -1,5 +1,5 @@
 import type { AgentAction } from "../action";
-import { keepCommand, keepOutput } from "./shared";
+import { asPath, keepCommand, keepOutput } from "./shared";
 
 /**
  * Reads Codex session logs (`~/.codex/sessions/**\/*.jsonl`), one reader per
@@ -44,7 +44,7 @@ export class CodexReader {
     const took = (item.duration?.secs ?? 0) * 1000 + (item.duration?.nanos ?? 0) / 1e6;
     const code = typeof item.exit_code === "number" ? item.exit_code : null;
     const failed = code !== null && code !== 0;
-    const folder = typeof item.cwd === "string" ? item.cwd : null;
+    const folder = typeof item.cwd === "string" ? asPath(item.cwd) : null;
     return [
       {
         id: String(item.id),
