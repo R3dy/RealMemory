@@ -1,6 +1,9 @@
 // Computes every number in the report from sessions.jsonl. No other input.
 import { readFileSync } from "node:fs";
-import { CHANGED } from "./tasks.mjs";
+import * as festival from "./festival.mjs";
+import * as parcels from "./tasks.mjs";
+
+const CHANGED = { ...parcels.CHANGED, ...festival.CHANGED };
 
 const rows = readFileSync(process.argv[2], "utf8").trim().split("\n").map((l) => JSON.parse(l));
 const arms = ["amnesia", "before", "after"].filter((a) => rows.some((r) => r.arm === a));
@@ -12,7 +15,7 @@ const p3 = (x) => x.toFixed(4);
 /** First-try results as { task, rule, ok } for the checks that `keep` accepts. */
 const checks = (arm, rep, phase, keep = () => true) =>
   rows
-    .filter((r) => r.arm === arm && r.rep === rep && r.phase === phase)
+    .filter((r) => r.arm === arm && r.rep === rep && phase.split("+").includes(r.phase))
     .flatMap((r) => r.rules.map((rule, i) => ({ task: r.task, rule, ok: r.first[i] ? 1 : 0 })))
     .filter(keep);
 const isChanged = (c) => c.rule in CHANGED;
@@ -73,6 +76,7 @@ console.log(`${rows.length} sessions, ${reps.length} replicates per arm, ${rows.
 compare("H1 learning: rules followed first try on held-out tasks", "amnesia", "after", "test");
 compare("H3 changing its mind: changed rules, held-out tasks", "before", "after", "test-changed", isChanged);
 compare("H4 not forgetting: untouched rules after the change", "amnesia", "after", "test-changed", (c) => !isChanged(c));
+compare("H5 the release: all held-out checks", "before", "after", "test+test-changed");
 console.log("\nSecondary");
 compare("changed rules against no retention", "amnesia", "after", "test-changed", isChanged);
 compare("learning in the previous release", "amnesia", "before", "test");

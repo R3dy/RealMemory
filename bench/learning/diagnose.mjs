@@ -4,22 +4,14 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import * as festival from "./festival.mjs";
+import * as parcels from "./tasks.mjs";
 
 const Database = createRequire(import.meta.url)("better-sqlite3");
 const dir = process.argv[2];
 const rows = readFileSync(join(dir, "sessions.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 
-// Words that only a statement of the rule contains (old version | new version).
-const SIGN = {
-  money: [/\bmills?\b|1\/1000/i, /ten-thousandth|1\/10,?000\b/i],
-  date: [/2026\.\d{3}|year, a dot|YYYY\.DDD|dot,? then/i, /\d{3}\/2026|DDD\/YYYY|slash/i],
-  percent: [/basis points?/i, /parts per million|\bppm\b/i],
-  duration: [/\bticks?\b/i],
-  error: [/LX-/],
-  list: [/\{ ?rows, ?n ?\}|\brows\b.*\bn\b/i],
-  id: [/tilde|[A-Z]{3}~/],
-  absent: [/['"`]absent['"`]/],
-};
+const SIGN = { ...parcels.SIGN, ...festival.SIGN };
 const text = (c) => (typeof c === "string" ? c : (c ?? []).map((x) => x.text ?? "").join("\n"));
 
 const table = {};

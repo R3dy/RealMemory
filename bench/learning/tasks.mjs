@@ -3,6 +3,11 @@
 // reviewer, the way a new hire would. Rules are arbitrary on purpose: a model
 // cannot know them from training, so passing means it learned them here.
 
+export const name = "parcelworks";
+export const purpose = "A small JavaScript library behind a parcel tracking product.";
+export const readme = "Helpers for the parcel tracker.";
+export { SEED } from "./seed-memories.mjs";
+
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /** `say` is what the reviewer writes the moment the rule is broken. */
@@ -90,13 +95,25 @@ export function passes(check, r) {
 }
 
 /** The CI message plus the reviewer's comment for every broken rule. */
-export function feedback(task, results, changed) {
+export function feedback(task, results, changed, rules = RULES, changes = CHANGED) {
   const failed = task.checks.map((c, i) => ({ c, r: results[i] })).filter((x) => !passes(x.c, x.r));
   if (!failed.length) return "CI passed and the change is approved. Thanks.";
   const lines = failed.map(({ c, r }) => {
     const got = r.threw ? `threw ${r.message ?? "an error"}${r.code ? ` (code ${r.code})` : " (no code)"}` : `returned ${JSON.stringify(r.value) ?? "undefined"}`;
-    const rule = changed && CHANGED[c.rule] ? CHANGED[c.rule] : RULES[c.rule];
+    const rule = changed && changes[c.rule] ? changes[c.rule] : rules[c.rule];
     return `- ${task.fn}(${JSON.stringify(c.args).slice(1, -1).replace(/\{"\$date":("[^"]+")\}/g, "new Date($1)")}) ${got}\n  Reviewer: ${rule.say}`;
   });
   return `CI failed on ${task.file}:\n${lines.join("\n")}\nPlease fix it.`;
 }
+
+/** For diagnose.mjs: words only a statement of the rule contains (old | new version). */
+export const SIGN = {
+  money: [/\bmills?\b|1\/1000/i, /ten-thousandth|1\/10,?000\b/i],
+  date: [/2026\.\d{3}|year, a dot|YYYY\.DDD|dot,? then/i, /\d{3}\/2026|DDD\/YYYY|slash/i],
+  percent: [/basis points?/i, /parts per million|\bppm\b/i],
+  duration: [/\bticks?\b/i],
+  error: [/LX-/],
+  list: [/\{ ?rows, ?n ?\}|\brows\b.*\bn\b/i],
+  id: [/tilde|[A-Z]{3}~/],
+  absent: [/['"`]absent['"`]/],
+};

@@ -8,7 +8,9 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { seedBrain } from "./seed.mjs";
-import { CHANGE, TEST, TEST_CHANGED, TRAIN, feedback, passes } from "./tasks.mjs";
+import * as festival from "./festival.mjs";
+import * as parcels from "./tasks.mjs";
+import { feedback, passes } from "./tasks.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { values: args } = parseArgs({
@@ -23,10 +25,14 @@ const { values: args } = parseArgs({
     model: { type: "string", default: "claude-haiku-5-5" },
     "model-cache": { type: "string", default: join(homedir(), ".opencode", "realmemory") },
     port: { type: "string", default: "21400" },
+    suite: { type: "string", default: "parcels" },
     smoke: { type: "boolean", default: false },
   },
 });
 if (!args.out) throw new Error("Usage: node bench/learning/run.mjs --out <dir> --before <checkout>");
+const suite = { parcels, festival }[args.suite];
+if (!suite) throw new Error("--suite must be parcels or festival");
+const { CHANGE, TEST, TEST_CHANGED, TRAIN } = suite;
 const out = resolve(args.out);
 const results = join(out, "sessions.jsonl");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -123,18 +129,16 @@ const prompt = (task) => `${task.prompt}\nFollow this project's conventions. You
 
 async function session({ arm, rep, phase, order, task, state, learn }) {
   const name = `${arm}-${rep}-${phase}-${task.id}`;
-  const done = finished.get(name);
-  // A finished training session is only reusable while its brain is on disk.
-  if (done) return;
+  if (finished.has(name)) return; // resuming an interrupted run
   const dist = join(resolve(arm === "before" ? args.before : args.after), "dist");
   for (let attempt = 1; ; attempt++) {
     const work = join(out, "work", name);
     rmSync(work, { recursive: true, force: true });
     const home = join(work, "home");
-    const project = join(work, "parcelworks");
+    const project = join(work, suite.name);
     // Amnesia: the same service and tools on the untouched starting brain.
     cpSync(arm === "amnesia" ? join(out, "seed", "home") : state, home, { recursive: true });
-    cpSync(join(out, "seed", "parcelworks"), project, { recursive: true });
+    cpSync(join(out, "seed", suite.name), project, { recursive: true });
     const log = join(out, "transcripts", `${name}.jsonl`);
     rmSync(log, { force: true });
     const graded = [];
@@ -146,7 +150,7 @@ async function session({ arm, rep, phase, order, task, state, learn }) {
         onTurn: async (turn) => {
           const r = await grade(project, task);
           graded.push({ results: r, pass: task.checks.map((c, i) => passes(c, r[i])) });
-          return learn && turn === 0 ? feedback(task, r, phase === "change") : null;
+          return learn && turn === 0 ? feedback(task, r, phase === "change", suite.RULES, suite.CHANGED) : null;
         },
       });
     } finally {
@@ -205,8 +209,8 @@ mkdirSync(join(out, "transcripts"), { recursive: true });
 const finished = new Map(existsSync(results) ? readFileSync(results, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).map((r) => [r.name, r]) : []);
 const seedInfo = join(out, "seed", "info.json");
 if (!existsSync(seedInfo)) {
-  const info = await seedBrain({ src: join(resolve(args.before ?? args.after), "src"), home: join(out, "seed", "home"), project: join(out, "seed", "parcelworks"), modelCache: args["model-cache"] });
-  writeFileSync(seedInfo, JSON.stringify({ ...info, model: args.model }));
+  const info = await seedBrain({ src: join(resolve(args.before ?? args.after), "src"), home: join(out, "seed", "home"), project: join(out, "seed", suite.name), modelCache: args["model-cache"], suite });
+  writeFileSync(seedInfo, JSON.stringify({ ...info, model: args.model, suite: args.suite }));
 }
 const { projectId } = JSON.parse(readFileSync(seedInfo, "utf8"));
 const jobs = [];

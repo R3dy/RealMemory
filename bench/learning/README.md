@@ -52,13 +52,47 @@ A pilot (4 sessions in `amnesia` and `after`, not counted) checked that the
 pipeline runs. Sessions that crash are retried, at most twice, and listed in
 `retries.jsonl`.
 
+## Round 1 result, and what it changed
+
+Full numbers: [results/round1.txt](results/round1.txt). H1, H2 and H4 held:
+held-out rules followed first try went from 0% to 59%. H3 did not: 44% before
+the correction fixes, 50% after, p = 0.70.
+
+`diagnose.mjs` showed why 41% were still missed. No lesson was missing from
+the brain, but more than half of the misses were lessons `get_context` never
+showed, because a correction only surfaced when it resembled the task. It now
+lists the corrections in force first, whatever the task is.
+
+## Round 2 protocol (committed before the run)
+
+That fix came from reading round 1, so round 1 tasks cannot test it. Round 2
+is a different project (`festival.mjs`) with eight different rules, one of them
+the opposite of a round 1 rule, and tasks that were never run before this
+commit. `check-suite.mjs` shows that rule-following solutions pass every
+held-out check and natural first guesses fail every one. Everything else is as
+in round 1, including the arms: `before` is still the previous release.
+
+Primary hypotheses, Holm-corrected across the three:
+
+- **H1 learning**: `after` beats `amnesia` on held-out tasks, by at least 30
+  percentage points.
+- **H2 improving**: the gain from the first to the second time a rule comes up
+  is larger in `after` than in `amnesia`.
+- **H5 the release helps**: over all held-out checks (test and test changed),
+  `after` beats `before`.
+
+Secondary: H3 and H4 as in round 1. If H5 fails, this release's claim to teach
+agents better than the last one is withdrawn, whatever the development runs
+said.
+
 ## Run it
 
 ```bash
 git worktree add ../rm-before 06c79ba && (cd ../rm-before && npm ci)
 npx tsup
-node bench/learning/run.mjs --out /tmp/learning --before ../rm-before --reps 8
+node bench/learning/run.mjs --suite festival --out /tmp/learning --before ../rm-before --reps 8
 node bench/learning/analyze.mjs /tmp/learning/sessions.jsonl
+node bench/learning/diagnose.mjs /tmp/learning   # where lessons get lost
 ```
 
 Needs the `claude` CLI, signed in. It never touches your own brain: every

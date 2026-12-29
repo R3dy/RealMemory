@@ -4,13 +4,12 @@ import { build } from "esbuild";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { SEED } from "./seed-memories.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MODEL = "Xenova/all-MiniLM-L6-v2";
 
 /** @returns {Promise<{ projectId: string }>} */
-export async function seedBrain({ src, home, project, modelCache }) {
+export async function seedBrain({ src, home, project, modelCache, suite }) {
   mkdirSync(home, { recursive: true });
   mkdirSync(join(project, "src"), { recursive: true });
   process.env.REALMEMORY_HOME = home;
@@ -25,17 +24,17 @@ export async function seedBrain({ src, home, project, modelCache }) {
     const root = new m.MemoryStore({ storagePath: join(home, "data.db"), embeddingModel: MODEL, browseAllProjects: true, autoStartBrowser: false });
     await root.init();
     const db = root.connection();
-    const p = m.createProject(db, { name: "parcelworks", kind: "codebase", purpose: "A small JavaScript library behind a parcel tracking product.", rootPath: project });
+    const p = m.createProject(db, { name: suite.name, kind: "codebase", purpose: suite.purpose, rootPath: project });
     m.upsertProfile(db, p.id, { slug: "maintainer", name: "Maintainer", role: "You maintain this library.", principles: [], preferences: [] });
     const store = root.forProject(p.id);
-    for (const [type, content] of SEED) await store.store({ type, content, confidence: 0.6 });
+    for (const [type, content] of suite.SEED) await store.store({ type, content, confidence: 0.6 });
     // The files the product's own onboarding writes, unedited.
     const brain = { brainId: "brn_bench", brainName: "bench brain" };
     const { files } = await m.previewInstructionFiles(root, p.id, "maintainer", brain);
     m.writeInstructionFiles(root, p.id, files.map((f) => ({ name: f.name, content: f.proposed })), brain, "maintainer");
     await root.close();
-    writeFileSync(join(project, "package.json"), JSON.stringify({ name: "parcelworks", version: "1.0.0", type: "module", private: true }, null, 2) + "\n");
-    writeFileSync(join(project, "README.md"), "# parcelworks\n\nHelpers for the parcel tracker. One exported function per file in `src/`.\nCI runs the tests on every pull request.\n");
+    writeFileSync(join(project, "package.json"), JSON.stringify({ name: suite.name, version: "1.0.0", type: "module", private: true }, null, 2) + "\n");
+    writeFileSync(join(project, "README.md"), `# ${suite.name}\n\n${suite.readme} One exported function per file in \`src/\`.\nCI runs the tests on every pull request.\n`);
     writeFileSync(join(project, "src", "slug.js"), "// Turns a label into a URL slug.\nexport function slug(label) {\n  return label.trim().toLowerCase().replace(/\\s+/g, \"-\");\n}\n");
     return { projectId: p.id };
   } finally {
