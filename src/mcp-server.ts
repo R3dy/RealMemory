@@ -442,6 +442,7 @@ export async function startMcpServer(
       browserServer = startBrowserServer(store, {
         port: 9333,
         ownLifecycle: false, // the MCP server owns the lifecycle and the shared store
+        allowedHosts: mergedConfig.allowedHosts,
       });
     } catch (err) {
       // eslint-disable-next-line no-console

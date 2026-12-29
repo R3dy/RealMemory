@@ -40,6 +40,15 @@ describe("loadConfig()", () => {
     expect(cfg.autoStartBrowser).toBe(true);
   });
 
+  it("ignores allowedHosts from a project, so a cloned repository cannot widen who may use the UI", () => {
+    const dir = join(tempDir, ".realmemory");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ allowedHosts: ["evil.example"], maxRecallResults: 9 }));
+    const cfg = loadConfig(tempDir);
+    expect(cfg.maxRecallResults).toBe(9);
+    expect(cfg.allowedHosts).toEqual([]);
+  });
+
   it("global config overrides defaults", () => {
     // loadConfig reads the global file from ~/.config/opencode/realmemory.json.
     // To test this in isolation we'd have to mutate the real home dir, which

@@ -273,6 +273,47 @@ describe("guarded command path", () => {
     expect(pre.headers["access-control-allow-origin"]).toBeUndefined();
   });
 
+  it("serves the page and accepts commands under a host added to allowedHosts", async () => {
+    const p2 = 30000 + Math.floor(Math.random() * 10000);
+    const allowedHosts = ["box.tail1234.ts.net"];
+    const s2 = startBrowserServer(store, { port: p2, ownLifecycle: false, allowedHosts });
+    await new Promise<void>((r) => s2.once("listening", r));
+    const at = (p: number, path: string, o: { method?: string; headers?: Record<string, string>; body?: string } = {}) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const req = httpRequest({ host: "127.0.0.1", port: p, path, method: o.method ?? "GET", headers: o.headers }, (res) => {
+          let body = "";
+          res.on("data", (c) => (body += c));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+        });
+        req.on("error", reject);
+        req.end(o.body);
+      });
+    try {
+      // `tailscale serve` forwarding https://box.tail1234.ts.net:8333 to this port
+      const host = "box.tail1234.ts.net:8333";
+      expect((await at(port, "/", { headers: { Host: host } })).status).toBe(421); // default list
+      const page = await at(p2, "/", { headers: { Host: host } });
+      expect(page.status).toBe(200);
+      expect((await at(p2, "/", { headers: { Host: `other.tail1234.ts.net:${p2}` } })).status).toBe(421);
+      expect((await at(p2, "/", { headers: { Host: `127.0.0.1:${p2}` } })).status).toBe(200);
+
+      const token = tokenFrom(page.body);
+      const m = await store.store({ content: "A forwarded note to archive", type: "contextual_note" });
+      const body = JSON.stringify({ id: m.id, reason: "test" });
+      const headers = { "Content-Type": "application/json", Host: host, Origin: "https://box.tail1234.ts.net:8333", "X-RealMemory-Token": token };
+      const post = (p: number, h: Record<string, string>) => at(p, "/api/command/archive", { method: "POST", headers: h, body });
+      expect((await post(p2, { ...headers, Origin: "https://box.tail1234.ts.net.evil.example" })).status).toBe(403);
+      expect((await post(p2, { ...headers, Origin: "https://box.tail1234.ts.net:9999" })).status).toBe(403); // another server there
+      expect((await post(p2, { ...headers, Host: `localhost:${p2}`, Origin: "http://localhost:3000" })).status).toBe(403);
+      expect((await post(port, headers)).status).toBe(403);
+      expect(readAnyMemory(store, m.id)?.status).toBe("active");
+      expect((await post(p2, headers)).status).toBe(200);
+      expect(readAnyMemory(store, m.id)?.status).toBe("archived");
+    } finally {
+      s2.close();
+    }
+  });
+
   it("refuses to serve the page under a foreign Host name (DNS rebinding)", async () => {
     const res = await call("/", { headers: { Host: `evil.example:${port}` } });
     expect(res.status).toBe(421);

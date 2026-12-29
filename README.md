@@ -146,6 +146,17 @@ can move to the service at your own pace. See [AGENTS.md](./AGENTS.md#older-setu
 
 The app is served by the service on your own machine only (127.0.0.1).
 
+To open it from another device, forward the port, for example with
+`tailscale serve --https=8333 http://127.0.0.1:9333`, and add the name you open
+it under to `~/.config/opencode/realmemory.json`. Then run `realmemory restart`:
+
+```json
+{ "allowedHosts": ["my-box.tail1234.ts.net"] }
+```
+
+Anyone who can reach that address can read and change your memories, so only
+forward it to a network you trust.
+
 | | |
 |---|---|
 | **Brain Studio** shows your memory by kind: experiences, facts, how-tos and what's in the agent's context right now. Click **Trace a recall** to see exactly which memories a question would pull up, and why. | <img src="./docs/screenshots/recall-trace.jpg" width="100%"/> |
