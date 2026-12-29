@@ -95,7 +95,7 @@ describe("plugin tool.execute.before (Phase 1 reflex)", () => {
     const store = new MemoryStore({
       projectId: "test",
       storagePath: dbPath,
-      embeddingMode: "keyword",
+      embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     await store.store({
@@ -140,7 +140,7 @@ describe("plugin tool.execute.before (Phase 1 reflex)", () => {
     const store = new MemoryStore({
       projectId: "test",
       storagePath: dbPath,
-      embeddingMode: "keyword",
+      embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     await store.store({
@@ -180,7 +180,7 @@ describe("plugin tool.execute.before (Phase 1 reflex)", () => {
     const store = new MemoryStore({
       projectId: "test",
       storagePath: dbPath,
-      embeddingMode: "keyword",
+      embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     const stored = await store.store({
@@ -221,7 +221,7 @@ describe("plugin tool.execute.before (Phase 1 reflex)", () => {
     const store = new MemoryStore({
       projectId: "test",
       storagePath: dbPath,
-      embeddingMode: "keyword",
+      embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     await store.store({
@@ -283,7 +283,7 @@ describe("plugin tool.execute.before (Phase 4a rewrite)", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     const stored = await store.store({
@@ -307,7 +307,7 @@ describe("plugin tool.execute.before (Phase 4a rewrite)", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     await store.store({
@@ -328,7 +328,7 @@ describe("plugin tool.execute.before (Phase 4a rewrite)", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     await store.store({
@@ -351,7 +351,7 @@ describe("plugin tool.execute.before (Phase 4a block)", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     const stored = await store.store({
@@ -374,7 +374,7 @@ describe("plugin tool.execute.before (Phase 4a block)", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     const stored = await store.store({
@@ -402,7 +402,7 @@ describe("plugin tool.execute.before (Phase 4a block)", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     const stored = await store.store({
@@ -427,7 +427,7 @@ describe("plugin tool.execute.before (Phase 4a override)", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     const stored = await store.store({
@@ -462,7 +462,7 @@ describe("plugin tool.execute.before (Phase 4a override)", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     const stored = await store.store({
@@ -498,7 +498,7 @@ describe("plugin tool.execute.before (Phase 4a override)", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     const stored = await store.store({

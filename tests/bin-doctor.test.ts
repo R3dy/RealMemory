@@ -19,7 +19,7 @@ async function makeSeededStore(
   const store = new MemoryStore({
     projectId: "test",
     storagePath: dbPath,
-    embeddingMode: "keyword",
+    embeddingModel: null,
   } as Record<string, unknown>);
   await store.init();
   await seed(store);

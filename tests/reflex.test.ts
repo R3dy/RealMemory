@@ -266,7 +266,7 @@ describe("buildReflexCache", () => {
     const store = new MemoryStore({
       projectId: "test",
       storagePath: uniqueDbPath(),
-      embeddingMode: "keyword",
+      embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
 
@@ -313,7 +313,7 @@ describe("buildReflexCache", () => {
     const store = new MemoryStore({
       projectId: "test",
       storagePath: uniqueDbPath(),
-      embeddingMode: "keyword",
+      embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
 
@@ -352,7 +352,7 @@ describe("buildReflexCache", () => {
     const store = new MemoryStore({
       projectId: "test",
       storagePath: uniqueDbPath(),
-      embeddingMode: "keyword",
+      embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
 
@@ -386,7 +386,7 @@ describe("buildReflexCache", () => {
     const store = new MemoryStore({
       projectId: "test",
       storagePath: uniqueDbPath(),
-      embeddingMode: "keyword",
+      embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
 
@@ -412,7 +412,7 @@ describe("buildReflexCache", () => {
     const store = new MemoryStore({
       projectId: "test",
       storagePath: uniqueDbPath(),
-      embeddingMode: "keyword",
+      embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
 
@@ -466,7 +466,7 @@ describe("buildReflexCache", () => {
     const store = new MemoryStore({
       projectId: "test",
       storagePath: uniqueDbPath(),
-      embeddingMode: "keyword",
+      embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
 

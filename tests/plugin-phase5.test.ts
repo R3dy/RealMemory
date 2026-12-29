@@ -199,7 +199,7 @@ describe("Phase 5: chat.params handler", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     await store.store({
@@ -237,7 +237,7 @@ describe("Phase 5: chat.params handler", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     await store.store({
@@ -268,7 +268,7 @@ describe("Phase 5: chat.params handler", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     await store.store({
@@ -298,7 +298,7 @@ describe("Phase 11: chat.params affect clamp", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     // Seed a sustained-negative affect for the aws domain.
@@ -335,7 +335,7 @@ describe("Phase 11: chat.params affect clamp", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     await store.setMeta(
@@ -361,7 +361,7 @@ describe("Phase 11: chat.params affect clamp", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     await store.setMeta(
@@ -393,7 +393,7 @@ describe("Phase 11: chat.params affect clamp", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     await store.store({
@@ -464,7 +464,7 @@ describe("Phase 5: tool.definition handler", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     await store.store({
@@ -486,7 +486,7 @@ describe("Phase 5: tool.definition handler", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     await store.store({
@@ -507,7 +507,7 @@ describe("Phase 5: tool.definition handler", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     const longContent = "A".repeat(200) + " specific detail at the end";
@@ -532,7 +532,7 @@ describe("Phase 5: tool.definition handler", () => {
     const hooks = await realmemoryPlugin(ctx);
 
     const store = new MemoryStore({
-      projectId: "test", storagePath: dbPath, embeddingMode: "keyword",
+      projectId: "test", storagePath: dbPath, embeddingModel: null,
     } as Record<string, unknown>);
     await store.init();
     await store.store({

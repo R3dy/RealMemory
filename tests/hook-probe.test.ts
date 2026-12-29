@@ -32,7 +32,7 @@ function makeStore(): { store: MemoryStore; dbPath: string } {
   const store = new MemoryStore({
     projectId: "test",
     storagePath: dbPath,
-    embeddingMode: "keyword",
+    embeddingModel: null,
   } as Record<string, unknown>);
   return { store, dbPath };
 }
