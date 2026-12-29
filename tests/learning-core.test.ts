@@ -1,0 +1,293 @@
+/**
+ * The learning core: from raw agent actions to lessons that warn in time.
+ * Every example here is invented.
+ */
+import { describe, it, expect } from "vitest";
+import type { AgentAction } from "../src/learning/action";
+import { errorLines, judge, maskCause, mayComplain } from "../src/learning/errors";
+import { describeAction } from "../src/learning/features";
+import { Learner } from "../src/learning/learner";
+import { ClaudeCodeReader } from "../src/learning/readers/claude-code";
+import { CodexReader } from "../src/learning/readers/codex";
+import { redactLog } from "../src/learning/redact";
+import { shellSteps } from "../src/learning/shell";
+
+const MINUTE = 60_000;
+let clock = Date.parse("2026-03-02T09:00:00Z");
+let serial = 0;
+
+/** One shell command in an invented project. Time moves on by itself. */
+function did(session: string, command: string, output = "", over: Partial<AgentAction> = {}): AgentAction {
+  clock += MINUTE;
+  return {
+    id: `call-${++serial}`,
+    agent: "test-agent",
+    session,
+    project: "git:example.test/acme/shop",
+    folder: "/home/sam/shop",
+    tool: "bash",
+    command,
+    startedAt: clock,
+    endedAt: clock + 1000,
+    report: output ? "failed" : "ok",
+    exitCode: output ? 1 : 0,
+    output,
+    ...over,
+  };
+}
+const steps = (command: string, folder = "/home/sam/shop") => shellSteps(command, folder);
+const verdict = (a: AgentAction) => {
+  const s = a.command === undefined ? [] : steps(a.command);
+  return judge(a, s, errorLines(a.output, a.command ?? "", new Set(s.map((x) => x.program)), a.command === undefined && a.report === "failed"));
+};
+const warn = (l: Learner, session: string, command: string, over: Partial<AgentAction> = {}) => l.advise(did(session, command, "", over));
+
+const NO_FIELD = "Unknown JSON field: \"shipDate\"";
+/** Everyday work that goes fine, so there is something to compare with. */
+function background(l: Learner, sessions = 6) {
+  for (let i = 0; i < sessions; i++) {
+    for (const c of ["ls -la", "git status --short", "node build.js", "acme order list --json id", "cat notes.md"]) l.observe(did(`calm-${i}`, c));
+  }
+}
+
+describe("reading shell commands", () => {
+  it("splits a chain into steps with their folder", () => {
+    const s = steps("cd /srv/app && git status | head -3; (cd /tmp && ls); pwd");
+    expect(s.map((x) => [x.program, x.folder])).toEqual([
+      ["cd", "/srv/app"],
+      ["git", "/srv/app"],
+      ["head", "/srv/app"],
+      ["cd", "/tmp"],
+      ["ls", "/tmp"],
+      ["pwd", "/srv/app"],
+    ]);
+  });
+
+  it("sees through wrappers, variables, exports and functions", () => {
+    const [node] = steps("MODE=fast timeout 60 node -e 'run()' 2>/dev/null");
+    expect(node).toMatchObject({ program: "node", wrappers: ["timeout"], env: ["MODE=fast"], script: "run()", silenced: true });
+    const [viaVar] = steps('G="git -C /srv/app"; $G log').filter((x) => x.program === "git");
+    expect(viaVar).toMatchObject({ fromVariable: true, folder: "/srv/app" });
+    const viaFunction = steps('g(){ git -c color.ui=never "$@"; }; g fetch -q');
+    expect(viaFunction).toHaveLength(1);
+    expect(viaFunction[0]).toMatchObject({ program: "git", args: ["-c", "color.ui=never", "fetch", "-q"], fromVariable: false });
+  });
+
+  it("knows the content of a script the same command wrote", () => {
+    const s = steps("cat > /tmp/probe.mjs <<'EOF'\nimport shop from 'shop-kit';\nEOF\nnode /tmp/probe.mjs");
+    expect(s.at(-1)).toMatchObject({ program: "node", script: "import shop from 'shop-kit';\n" });
+    expect(describeAction({ tool: "bash", command: "node /tmp/x.mjs", folder: "/home/sam/shop" }).described[0].facts).toContain("shape:file from another folder");
+  });
+
+  it("survives commands it cannot make sense of", () => {
+    for (const c of ["", "((", "echo 'open", 'echo "open', "cat <<EOF", "a() {", "$(", "| | &&", "x".repeat(20_000)]) expect(() => steps(c)).not.toThrow();
+  });
+});
+
+describe("masking logs", () => {
+  it("removes secrets and personal data but keeps paths", () => {
+    const planted = [
+      "ghp_a1B2c3D4e5F6g7H8i9J0k1L2m3N4",
+      ["sk_live", "4eC39HqLyjWDarjtT1zdp7dc"].join("_"),
+      "AKIAIOSFODNN7EXAMPLE",
+      "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl",
+      "hunter2hunter2",
+      "sam@example.test",
+      "203.0.113.9",
+      "Zk3vQ9xT7bLmP2wR8sYd4HfN",
+    ];
+    const [gh, stripe, aws, jwt, pass, mail, ip, random] = planted;
+    const text = `export GH=${gh} S=${stripe}\naws ${aws}\nAuthorization: Bearer ${jwt}\nDB_PASSWORD=${pass} psql postgres://app:${pass}@db.example.test/shop\n${mail} from ${ip}\nid ${random}\nsee /home/sam/shop/src/cart/total.test.ts`;
+    const out = redactLog(text);
+    for (const p of planted) expect(out).not.toContain(p);
+    expect(out).toContain("/home/sam/shop/src/cart/total.test.ts");
+    expect(redactLog(out)).toBe(out);
+  });
+});
+
+describe("telling mistakes from everything else", () => {
+  it("calls a real error a mistake", () => {
+    expect(verdict(did("s", "git push", "fatal: The current branch has no upstream branch.", { exitCode: 128 }))).toBe("mistake");
+    expect(verdict(did("s", "node a.mjs", "Error: ENOENT: no such file or directory, open 'a.json'"))).toBe("mistake");
+    expect(verdict(did("s", "", "File has not been read yet.", { tool: "Edit", command: undefined, exitCode: null }))).toBe("mistake");
+  });
+
+  it("does not learn from empty searches, killed commands or pending checks", () => {
+    expect(verdict(did("s", "grep -r nothing src", "", { report: "failed", exitCode: 1 }))).toBe("noise");
+    expect(verdict(did("s", "sleep 900", "Error: aborted", { exitCode: 143 }))).toBe("noise");
+    expect(verdict(did("s", "gh pr checks 4", "build  pending", { exitCode: 8 }))).toBe("noise");
+    expect(verdict(did("s", "diff a b", "1c1", { benign: true }))).toBe("noise");
+  });
+
+  it("leaves tests that found something alone, unless they could not run", () => {
+    expect(verdict(did("s", "npx vitest run", "AssertionError: expected 1 to be 2"))).toBe("finding");
+    expect(verdict(did("s", "npm test", "Error: Cannot find module 'shop-kit'"))).toBe("mistake");
+    expect(verdict(did("s", "npx tsc --noEmit; python3 sum.py", "Traceback (most recent call last):\nKeyError: 'total'"))).toBe("mistake");
+  });
+
+  it("does not take a hook or a person saying no for a mistake", () => {
+    expect(verdict(did("s", "rm -rf build", "denied", { report: "blocked" }))).toBe("refused");
+    expect(verdict(did("s", "rm -rf build", "error: rejected", { report: "declined" }))).toBe("refused");
+  });
+
+  it("ignores code and prose that merely mention errors", () => {
+    for (const l of ['  error: "The order failed",', "const { data, error } = await load();", "The build failed last week.", "error ? <Alert /> : null"]) expect(mayComplain(l.trim())).toBe(false);
+    expect(mayComplain("bash: line 3: acme: command not found")).toBe(true);
+  });
+
+  it("gives one mistake one name, whatever the path, number or shell", () => {
+    const name = (l: string, c = "acme run") => maskCause(l, c).cause;
+    expect(name("fatal: cannot open '/home/a/x' at 12")).toBe(name("fatal: cannot open '/srv/b/y' at 9"));
+    expect(name("command not found: acme")).toBe(name("acme: command not found"));
+  });
+});
+
+describe("learning", () => {
+  it("stays quiet after one session, speaks after two, and says what works", () => {
+    const l = new Learner();
+    background(l);
+    l.observe(did("one", "acme order view 7 --json id,shipDate", NO_FIELD));
+    l.observe(did("one", "acme order view 7 --json id"));
+    expect(l.lessons()[0].stage).toBe("tentative");
+    expect(warn(l, "two", "acme order view 8 --json shipDate")).toEqual([]);
+
+    l.observe(did("two", "acme order view 8 --json shipDate,id", NO_FIELD));
+    l.observe(did("two", "acme order view 8 --json id"));
+    const [w] = warn(l, "three", "cd web && acme order view 9 --json shipDate");
+    expect(w.text).toContain("Unknown JSON field");
+    expect(w.text).toContain("without `shipDate`");
+    expect(warn(l, "four", "acme order view 9 --json id")).toEqual([]);
+    const lesson = l.lesson(w.lessonId)!;
+    expect(lesson.stage).toBe("confirmed");
+    expect(lesson.evidence).toHaveLength(2);
+  });
+
+  it("finds the option that makes the difference", () => {
+    const l = new Learner();
+    background(l);
+    const locked = "fatal: refusing to read an unowned catalog";
+    for (const s of ["a", "b", "c"]) {
+      l.observe(did(s, "catalog sync --all", locked));
+      l.observe(did(s, "catalog sync --all --trust-owner"));
+    }
+    for (const s of ["d", "e"]) l.observe(did(s, "catalog sync --trust-owner"));
+    const [w] = warn(l, "f", "timeout 60 catalog sync");
+    expect(w.text).toContain("run it with `--trust-owner`");
+    expect(warn(l, "g", "catalog sync --trust-owner")).toEqual([]);
+  });
+
+  it("finds the step that has to come first", () => {
+    const l = new Learner();
+    background(l);
+    for (const s of ["a", "b", "c", "d"]) {
+      l.observe(did(s, "shopctl deploy", "Error: no session, cannot deploy"));
+      l.observe(did(s, "shopctl login"));
+      l.observe(did(s, "shopctl deploy"));
+    }
+    const [w] = warn(l, "e", "shopctl deploy");
+    expect(w.text).toContain("run `shopctl login` first");
+  });
+
+  it("recognises the same mistake in another worktree, with other arguments", () => {
+    const l = new Learner();
+    background(l);
+    for (const [s, dir] of [["a", "/home/sam/wt-cart"], ["b", "/home/sam/wt-menu"]]) l.observe(did(s, `cd ${dir} && acme order view 3 --json shipDate`, NO_FIELD, { folder: dir }));
+    expect(warn(l, "c", "acme order list --limit 5 --json total,shipDate | head", { folder: "/home/sam/wt-new" })).toHaveLength(1);
+  });
+
+  it("notices a failure hidden behind a pipe, but not one that was only printed", () => {
+    const l = new Learner();
+    background(l);
+    for (const s of ["a", "b"]) l.observe(did(s, "acme order view 1 --json shipDate", NO_FIELD));
+    expect(l.observe(did("c", "acme order view 1 --json shipDate | head", NO_FIELD, { report: "ok", exitCode: 0 })).hidden).toBe(true);
+    expect(l.observe(did("d", "cat build.log", NO_FIELD, { report: "ok", exitCode: 0 })).hidden).toBe(false);
+  });
+
+  it("is surprised by the unusual and not by the usual", () => {
+    const l = new Learner();
+    for (let i = 0; i < 40; i++) l.observe(did(`s${i}`, "acme order list"));
+    expect(l.observe(did("x", "acme order list")).surprise).toBeLessThan(0.1);
+    expect(l.observe(did("x", "acme order list", "Error: cannot reach the shop")).surprise).toBeGreaterThan(0.9);
+    for (let i = 0; i < 40; i++) l.observe(did(`f${i}`, "flaky probe", "Error: cannot reach the probe"));
+    expect(l.observe(did("y", "flaky probe", "Error: cannot reach the probe")).surprise).toBeLessThan(0.4);
+  });
+
+  it("tells an agent once, and a subagent again", () => {
+    const l = new Learner();
+    background(l);
+    for (const s of ["a", "b"]) l.observe(did(s, "acme order view 1 --json shipDate", NO_FIELD));
+    const say = (thread: string) => warn(l, "c", "acme order view 2 --json shipDate", { thread }).length;
+    expect([say("main"), say("main"), say("helper")]).toEqual([1, 0, 1]);
+  });
+
+  it("goes quiet after being wrong, and comes back when proved right", () => {
+    const l = new Learner();
+    background(l);
+    const slow = "Error: cannot lock the ledger";
+    for (const s of ["a", "b", "c", "d", "e", "f"]) l.observe(did(s, "ledger close", slow));
+    const next = (session: string, output = "") => {
+      const a = did(session, "ledger close", output);
+      const spoke = l.advise(a).length > 0;
+      l.observe(a);
+      return spoke;
+    };
+    expect([next("g"), next("h"), next("i")]).toEqual([true, true, true]);
+    expect(next("j")).toBe(false);
+    expect(l.lessons().find((x) => x.causes[0].includes("ledger"))?.stage).toBe("quiet");
+    next("k", slow);
+    next("l", slow);
+    next("m", slow);
+    expect(next("n", slow)).toBe(true);
+  });
+
+  it("keeps a lesson inside its project until a second project hits it", () => {
+    const l = new Learner();
+    background(l);
+    const other = { project: "git:example.test/acme/blog", folder: "/home/sam/blog" };
+    for (const s of ["a", "b", "c"]) l.observe(did(s, "acme order view 1 --json shipDate", NO_FIELD));
+    expect(warn(l, "d", "acme order view 1 --json shipDate")).toHaveLength(1);
+    expect(warn(l, "e", "acme order view 1 --json shipDate", other)).toEqual([]);
+    l.observe(did("e", "acme order view 1 --json shipDate", NO_FIELD, other));
+    expect(warn(l, "f", "acme order view 1 --json shipDate", other)).toHaveLength(1);
+  });
+
+  it("never blames the innocent command next to it", () => {
+    const l = new Learner();
+    background(l);
+    for (const s of ["a", "b", "c"]) l.observe(did(s, "cd web && ls && acme order view 1 --json shipDate", NO_FIELD));
+    expect(warn(l, "d", "cd web && ls")).toEqual([]);
+  });
+});
+
+describe("reading session logs", () => {
+  const call = (id: string, input: object, extra: object = {}) =>
+    JSON.stringify({ sessionId: "s1", cwd: "/home/sam/shop", timestamp: "2026-03-02T09:00:00Z", message: { content: [{ type: "tool_use", id, name: "Bash", input }] }, ...extra });
+  const result = (id: string, content: string, is_error = false, toolUseResult: unknown = {}) =>
+    JSON.stringify({ sessionId: "s1", timestamp: "2026-03-02T09:00:05Z", toolUseResult, message: { content: [{ type: "tool_result", tool_use_id: id, content, is_error }] } });
+
+  it("pairs Claude Code calls with their results", () => {
+    const r = new ClaudeCodeReader((f) => `project-of:${f}`);
+    expect(r.push(call("t1", { command: "acme run" }))).toEqual([]);
+    const [a] = r.push(result("t1", "Exit code 2\nError: cannot run", true));
+    expect(a).toMatchObject({ id: "t1", session: "s1", thread: "s1", project: "project-of:/home/sam/shop", report: "failed", exitCode: 2, output: "Error: cannot run" });
+    // A resumed session repeats its history.
+    r.push(call("t1", { command: "acme run" }));
+    expect(r.push(result("t1", "Exit code 2\nError: cannot run", true))).toEqual([]);
+    r.push(call("t2", { command: "ls" }, { agentId: "helper" }));
+    expect(r.push(result("t2", "a.txt\nb.txt"))[0]).toMatchObject({ session: "s1", thread: "helper", report: "ok", output: "" });
+    r.push(call("t3", { command: "rm -r x" }));
+    expect(r.push(result("t3", "PreToolUse hook error: not allowed", true))[0].report).toBe("blocked");
+    expect(r.push("not json \"tool_")).toEqual([]);
+  });
+
+  it("reads Codex commands and joins helpers to their parent", () => {
+    const r = new CodexReader((f) => f, (id, parent) => parent ?? id);
+    r.push(JSON.stringify({ type: "session_meta", payload: { id: "child", source: { subagent: { thread_spawn: { parent_thread_id: "top" } } } } }));
+    const item = { id: "c1", type: "CommandExecution", command: ["/bin/bash", "-lc", "acme run"], cwd: "/home/sam/shop", exit_code: 127, aggregated_output: "bash: line 1: acme: command not found", duration: { secs: 2, nanos: 0 } };
+    const line = JSON.stringify({ type: "event_msg", timestamp: "2026-03-02T09:00:05Z", payload: { type: "item_completed", item } });
+    const [a] = r.push(line);
+    expect(a).toMatchObject({ session: "top", thread: "child", command: "acme run", report: "failed", exitCode: 127 });
+    expect(a.endedAt - a.startedAt).toBe(2000);
+    expect(r.push(line)).toEqual([]);
+  });
+});

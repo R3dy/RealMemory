@@ -1,0 +1,80 @@
+import type { Experience } from "./experience";
+import type { Lesson } from "./learner";
+
+/**
+ * Turns a lesson into a sentence or two an agent can act on. Only facts in
+ * general form are used, never the original command, so nothing private from one
+ * project can surface in another.
+ */
+export function writeLesson(l: Pick<Lesson, "causes" | "subject" | "trigger" | "fix" | "sessions" | "evidence" | "project">, exp: Experience): string {
+  const what = l.subject ? l.causes[0].replace(/<(?:x|word|words)>/, l.subject) : l.causes[0];
+  if (!l.trigger) return `Failed with "${what}". Not yet clear when it happens.`;
+  const run = `\`${exp.factName(l.trigger.run).slice(4)}\``;
+  const when = l.trigger.present.map((f) => sayFact(exp.factName(f), true));
+  const unless = l.trigger.absent.map((f) => sayFact(exp.factName(f), true));
+  const cond = `${when.length ? ` ${when.join(" and ")}` : ""}${unless.length ? `, unless it runs ${unless.join(" or ")}` : ""}`;
+  const seen = `Seen ${l.evidence.length} times in ${l.sessions} sessions.`;
+  return `${run}${cond} fails: "${what}". ${sayFix(l, exp)} ${seen}`;
+}
+
+function sayFix(l: Pick<Lesson, "fix" | "trigger">, exp: Experience): string {
+  const { fix } = l;
+  const worked = fix.sessions > 1 ? ` (worked in ${fix.sessions} sessions)` : "";
+  const run = l.trigger ? exp.factName(l.trigger.run).slice(4) : "";
+  switch (fix.kind) {
+    case "with": {
+      const first = fix.facts.filter((f) => f.startsWith("after:")).map((f) => `\`${f.slice(6)}\``);
+      const with_ = fix.facts.filter((f) => !f.startsWith("after:")).map((f) => sayFact(f, true));
+      return `What works: ${[...(with_.length ? [`run it ${with_.join(" or ")}`] : []), ...(first.length ? [`run ${first.join(" or ")} first`] : [])].join(", or ")}${worked}.`;
+    }
+    case "without":
+      return `What works: ${WITHOUT[fix.facts[0]] ?? `run it without ${sayFact(fix.facts[0], false)}`}${worked}.`;
+    case "first":
+      return `What works: run \`${fix.facts[0].slice(4)}\` first, then repeat it${worked}.`;
+    case "instead":
+      return `Agents then used \`${fix.facts[0].slice(4)}\` instead of \`${run}\`${worked}.`;
+    case "advice":
+      return `The tool itself says: "${fix.facts[0]}".`;
+    default:
+      return "The fix is not known yet.";
+  }
+}
+
+/** What to do instead of each shape. */
+const WITHOUT: Record<string, string> = {
+  "shape:command kept in a variable": "write the command out, or use a function instead of a variable",
+  "shape:file from another folder": "keep the file inside the project folder and run it from there",
+  "shape:unquoted wildcard": "put quotes around the wildcard",
+  "shape:several arguments": "run it once per argument",
+  "shape:inline script": "put the script in a file and run that",
+};
+
+/** Say one fact in words. */
+function sayFact(fact: string, preposition: boolean): string {
+  const at = fact.indexOf(":");
+  const kind = fact.slice(0, at);
+  const value = fact.slice(at + 1);
+  const p = preposition ? "with " : "";
+  switch (kind) {
+    case "option":
+      return value === "-#" ? `${p}a number as option (like \`-1\`)` : `${p}\`${value}\``;
+    case "after":
+      return `after \`${value}\``;
+    case "env":
+      return `${p}\`${value}\` set`;
+    case "from":
+      return `${preposition ? "from " : ""}\`${value}\``;
+    case "through":
+      return `${preposition ? "through " : ""}\`${value}\``;
+    case "shape":
+      return value.startsWith("command kept") ? (preposition ? "from a variable that holds several words" : value) : `${p}${/^[aeiou]/.test(value) ? "an " : /^(?:several|hidden)/.test(value) ? "" : "a "}${value}`;
+    case "in":
+      return `${preposition ? "in " : ""}\`${value}\``;
+    case "file":
+      return `${p}a \`${value}\` file`;
+    case "word":
+      return `${p}\`${value}\``;
+    default:
+      return `${p}${value}`;
+  }
+}

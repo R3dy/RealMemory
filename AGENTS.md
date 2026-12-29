@@ -62,6 +62,8 @@ Commit the rebuilt output with the source change.
 | `src/reflex.ts`, `predict.ts`, `working-memory.ts`, `consolidate.ts`, `self.ts`, `traits.ts`, `brain-events.ts` | the "synthetic brain" layers (see `docs/architecture/`) |
 | `src/lifecycle.ts` | audited reinforce, deweight, archive, restore, purge (with reach) |
 | `src/lexical.ts` | whether a text says anything new; duplicate detection must pass it, so a corrected value is never merged into the wrong one |
+| `src/learning/` | the learning core: turns finished agent actions into lessons nobody reported. `learner.ts` (`advise`, `observe`, `lessons`) is the entry; `readers/` are the thin senses for session logs; it does no input or output and knows no agent |
+| `bench/replay/` | replays private session logs through the learning core; `README.md` holds the pass mark, `referee.mjs` the scoring (shares no code with the core) |
 | `bench/learning/` | the learning experiment: real agents, controls, protocol and results |
 | `src/recall-trace.ts` | saved recall traces |
 | `src/activity.ts` | what agents and people did, from traces, the audit log and sessions |
