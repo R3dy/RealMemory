@@ -429,7 +429,7 @@ async function handleGraph(
     : undefined;
   if (typesRaw && types && types.length === 0) {
     // All requested types invalid — return empty.
-    sendJson(res, 200, { nodes: [], edges: [] });
+    sendJson(res, 200, { nodes: [], edges: [], total: 0 });
     return;
   }
 
@@ -463,6 +463,7 @@ async function handleGraph(
 
   // Fetch nodes.
   let nodes: Memory[];
+  let total: number;
   if (q && q.trim().length > 0) {
     // Text search path — read-only FTS5, no access_count bump.
     nodes = await store.searchText(q, limit);
@@ -470,6 +471,7 @@ async function handleGraph(
     // post-filtering, since searchText only does FTS5.
     nodes = applyStructuralFilters(nodes, { scope, types, tags, minWeight, createdAfter, createdBefore, domain, category });
     if (nodes.length > limit) nodes = nodes.slice(0, limit);
+    total = nodes.length;
   } else {
     const result = await store.search({
       scope,
@@ -484,8 +486,11 @@ async function handleGraph(
       offset: 0,
       sortBy: "weight",
       sortOrder: "desc",
+      // `status=all`: the app shows archived memories too, so they can be found and restored
+      includeArchived: params.get("status") === "all",
     });
     nodes = result.memories;
+    total = result.total;
   }
 
   // Fetch edges between the returned nodes. Query the store for relationships
@@ -506,8 +511,15 @@ async function handleGraph(
 
   // The vectors are over 90% of the payload and no reader of this endpoint uses
   // them: without them a phone loads a brain of 500 memories in 0.3 MB, not 4 MB.
-  const slim = nodes.map((n) => ({ ...n, embedding: undefined }));
-  sendJson(res, 200, { nodes: slim, edges });
+  // `projectId` says who can recall a memory: null means agents in every project.
+  // `total` counts every match, so a reader can tell when `limit` cut the list.
+  // `decay` is the store's own rule, for forecasts that match what it will do.
+  const projectIds = new Map(
+    (store.connection().prepare("SELECT id, project_id FROM memories").all() as Array<{ id: string; project_id: string | null }>).map((r) => [r.id, r.project_id]),
+  );
+  const slim = nodes.map((n) => ({ ...n, embedding: undefined, projectId: projectIds.get(n.id) ?? null }));
+  const decay = { days: store.settings.decayHalfLifeDays ?? 30, archiveBelow: store.settings.archiveThreshold ?? 0.05 };
+  sendJson(res, 200, { nodes: slim, edges, total, decay });
 }
 
 interface StructuralFilter {
@@ -664,8 +676,9 @@ function handleBrainStream(
         for (const row of rows) {
           if (closed) return;
           // Named event: event: <kind>\ndata: <payload-json>\n\n
-          // payload is already JSON-stringified in the DB; pass through.
-          const data = row.payload || "{}";
+          // The row's own time goes along, because opening the page replays the
+          // tape and an old event must not look like it happened just now.
+          const data = withRecordedAt(row.payload, row.recorded_at);
           const chunk = `event: ${row.kind}\ndata: ${data}\nid: ${row.seq}\n\n`;
           try {
             res.write(chunk);
@@ -680,6 +693,14 @@ function handleBrainStream(
       }
     })();
   }, 250);
+}
+
+function withRecordedAt(payload: string, recordedAt: string): string {
+  try {
+    return JSON.stringify({ ...(JSON.parse(payload || "{}") as Record<string, unknown>), recordedAt });
+  } catch {
+    return payload;
+  }
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {

@@ -74,6 +74,19 @@ export async function runMaintenance(root: MemoryStore): Promise<MaintenanceRepo
   return report;
 }
 
+/**
+ * One pass shortly after the service starts (the work `session.created` used to
+ * do). `enabled` is asked when the pass is due, so switching the clean-up off
+ * in Settings stops this one too, not only the ones on the timer.
+ */
+export function scheduleFirstMaintenance(root: MemoryStore, enabled: () => boolean, delayMs = 30_000): NodeJS.Timeout {
+  const timer = setTimeout(() => {
+    if (enabled()) void runMaintenance(root).catch(() => undefined);
+  }, delayMs);
+  timer.unref();
+  return timer;
+}
+
 /** The last maintenance report, if any. */
 export async function lastMaintenance(root: MemoryStore): Promise<MaintenanceReport | null> {
   const raw = await root.getMeta(MAINTENANCE_META_KEY);

@@ -107,6 +107,18 @@ export function recentEvents(db: DbConnection, limit = 200): MemoryEvent[] {
   return rows.map(rowToEvent);
 }
 
+/**
+ * Who really did it. Until 2026-12 corrections, links, confirmations and
+ * archives made by agents were logged as `ui`; the reason they were logged with
+ * still names the agent, so older rows can be read correctly.
+ */
+export function trueActor(actor: string, action: string, reason: string | null): string {
+  if (actor !== "ui" || !reason) return actor;
+  const named = reason.match(/^(?:correction|linked|confirmed) by (agent:.+)$/) ?? (action === "archive" ? reason.match(/\((agent:[^()]+)\)$/) : null);
+  if (named) return named[1];
+  return action === "deweight" && /^superseded by [0-9A-Z]{26}$/.test(reason) ? "agent" : actor;
+}
+
 function rowToEvent(r: Record<string, unknown>): MemoryEvent {
   let detail: Record<string, unknown> = {};
   try {
@@ -114,12 +126,14 @@ function rowToEvent(r: Record<string, unknown>): MemoryEvent {
   } catch {
     detail = {};
   }
+  const action = String(r.action);
+  const reason = (r.reason as string | null) ?? null;
   return {
     seq: Number(r.seq),
     memoryId: String(r.memory_id),
-    action: String(r.action),
-    reason: (r.reason as string | null) ?? null,
-    actor: String(r.actor ?? "ui"),
+    action,
+    reason,
+    actor: trueActor(String(r.actor ?? "ui"), action, reason),
     detail,
     recordedAt: String(r.recorded_at),
   };
@@ -199,16 +213,17 @@ export async function relateMemories(
   targetId: string,
   type: RelationshipType,
   reason?: string,
+  actor = "ui",
 ) {
   const db = store.connection();
   const rel = await store.relate(sourceId, targetId, type);
   const detail = { relationshipId: rel.id, type, sourceId, targetId };
-  recordEvent(db, sourceId, "relate", reason?.trim() || null, { ...detail, direction: "outgoing" });
-  recordEvent(db, targetId, "relate", reason?.trim() || null, { ...detail, direction: "incoming" });
+  recordEvent(db, sourceId, "relate", reason?.trim() || null, { ...detail, direction: "outgoing" }, actor);
+  recordEvent(db, targetId, "relate", reason?.trim() || null, { ...detail, direction: "incoming" }, actor);
   return rel;
 }
 
-export async function reinforceMemory(store: MemoryStore, id: string, reason: string): Promise<Memory> {
+export async function reinforceMemory(store: MemoryStore, id: string, reason: string, actor = "ui"): Promise<Memory> {
   const why = requireReason(reason);
   const prev = readAnyMemory(store, id);
   if (!prev || prev.status !== "active") throw new MemoryNotFoundError(id);
@@ -217,7 +232,7 @@ export async function reinforceMemory(store: MemoryStore, id: string, reason: st
     reinforce: true,
     metadata: { reinforced: [...history, { date: nowIso(), context: why }] },
   });
-  recordEvent(store.connection(), id, "reinforce", why, { before: snapshot(prev), after: snapshot(next) });
+  recordEvent(store.connection(), id, "reinforce", why, { before: snapshot(prev), after: snapshot(next) }, actor);
   return next;
 }
 
@@ -227,7 +242,7 @@ export async function reinforceMemory(store: MemoryStore, id: string, reason: st
  * raw weight override would be undone by the next recall; confidence is the
  * lever that persists. The reason and the before/after values are recorded.
  */
-export async function deweightMemory(store: MemoryStore, id: string, reason: string): Promise<Memory> {
+export async function deweightMemory(store: MemoryStore, id: string, reason: string, actor = "ui"): Promise<Memory> {
   const why = requireReason(reason);
   const prev = readAnyMemory(store, id);
   if (!prev || prev.status !== "active") throw new MemoryNotFoundError(id);
@@ -237,12 +252,12 @@ export async function deweightMemory(store: MemoryStore, id: string, reason: str
     rule: `confidence x ${DEWEIGHT_FACTOR} (min ${MIN_CONFIDENCE}); weight recomputed`,
     before: snapshot(prev),
     after: snapshot(next),
-  });
+  }, actor);
   return next;
 }
 
 /** Archive without dropping relationships, so restore brings back the whole record. */
-export function archiveMemory(store: MemoryStore, id: string, reason: string): Memory {
+export function archiveMemory(store: MemoryStore, id: string, reason: string, actor = "ui"): Memory {
   const why = requireReason(reason);
   const db = store.connection();
   const prev = readAnyMemory(store, id);
@@ -250,7 +265,7 @@ export function archiveMemory(store: MemoryStore, id: string, reason: string): M
   if (prev.status === "archived") return prev;
   transaction(db, () => {
     db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run(nowIso(), id);
-    recordEvent(db, id, "archive", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "archived" } });
+    recordEvent(db, id, "archive", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "archived" } }, actor);
     flagKnowledge(db, id, `Source ${id} was archived: re-check that the rule still holds.`, false);
   });
   return readAnyMemory(store, id)!;

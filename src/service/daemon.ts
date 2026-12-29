@@ -12,7 +12,7 @@ import { callSummaryProvider } from "../summarize";
 import { McpHttpService } from "./mcp-http";
 import { loadOrInitSettings, saveSettings, storeConfigFrom, publicSettings, applySettingsPatch, processingProvider, type ServiceSettings } from "./settings";
 import { writeState, clearState, readState, pidAlive, ping } from "./control";
-import { runMaintenance, lastMaintenance } from "./maintenance";
+import { runMaintenance, lastMaintenance, scheduleFirstMaintenance } from "./maintenance";
 import { autostartStatus, enableAutostart, disableAutostart } from "./autostart";
 import { createAccessToken, listAccessTokens, revokeAccessToken, localToken } from "./auth";
 import { listProjects, getProject, listProfiles, upsertProfile, updateProject, type ProjectKind } from "./projects";
@@ -432,8 +432,7 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
 
   await startRemote();
   scheduleMaintenance();
-  // First maintenance pass shortly after start (the work session.created used to do).
-  setTimeout(() => void runMaintenance(root).catch(() => undefined), 30_000).unref();
+  scheduleFirstMaintenance(root, () => settings.maintenance.enabled);
   console.error(`[realmemory] service ${VERSION} ready: app and MCP at http://127.0.0.1:${port} (brain ${settings.brainName}, store ${settings.storagePath})`);
 }
 

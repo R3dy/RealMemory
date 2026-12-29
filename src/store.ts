@@ -1196,7 +1196,7 @@ export class MemoryStore {
   async search(query: SearchQuery): Promise<SearchResult> {
     const db = this.requireDb();
 
-    const where: string[] = ["status = 'active'"];
+    const where: string[] = [query.includeArchived ? "1 = 1" : "status = 'active'"];
     const params: unknown[] = [];
 
     // Scope filter.
@@ -1284,7 +1284,7 @@ export class MemoryStore {
     // Page.
     const rows = db
       .prepare(
-        `SELECT * FROM memories WHERE ${whereSql} ORDER BY ${sortColumn} ${sortDir} LIMIT ? OFFSET ?`,
+        `SELECT * FROM memories WHERE ${whereSql} ORDER BY ${query.includeArchived ? "status = 'active' DESC, " : ""}${sortColumn} ${sortDir} LIMIT ? OFFSET ?`,
       )
       .all(...params, limit, offset) as unknown as MemoryRow[];
 

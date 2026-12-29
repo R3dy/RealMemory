@@ -2,7 +2,7 @@ import {
   VERSION,
   createMcpTools,
   startMcpServer
-} from "./chunk-L3BNA26R.js";
+} from "./chunk-SUTTJ5NY.js";
 import {
   classifyIntent,
   dynamicLimit,
@@ -15,7 +15,7 @@ import {
   loadConfig,
   scrubSecrets,
   validateConfig
-} from "./chunk-ZNZLWACA.js";
+} from "./chunk-DEBPPPFI.js";
 import {
   cosineSimilarity,
   embeddingFromBuffer,
@@ -27,10 +27,7 @@ import {
   computeWeight
 } from "./chunk-KBPDWWWR.js";
 import "./chunk-6F4PWJZI.js";
-import "./chunk-S6RQV67O.js";
-import {
-  deriveProjectId
-} from "./chunk-HMI4AK3R.js";
+import "./chunk-JMMSHKMQ.js";
 import {
   DuplicateRelationshipError,
   InvalidConfidenceError,
@@ -38,8 +35,9 @@ import {
   MemoryNotFoundError,
   MemoryStoreError,
   NotImplementedError,
-  SelfRelationshipError
-} from "./chunk-I2TEX3FE.js";
+  SelfRelationshipError,
+  deriveProjectId
+} from "./chunk-X2BYRLBS.js";
 
 // src/recall.ts
 var RecallEngine = class {

@@ -245,7 +245,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
         }
 
         if (p.task && p.task.trim()) {
-          const trace = await runRecallTrace(store, { query: p.task, scope: "all", limit: p.limit + listed.size, origin: "agent" });
+          const trace = await runRecallTrace(store, { query: p.task, scope: "all", limit: p.limit + listed.size, origin: actor(s) });
           // Everything above is already on the page; spend these lines on the rest.
           const fresh = trace.selected.filter((e) => !listed.has(e.id)).slice(0, p.limit);
           out.push("", `## Relevant to: ${p.task.trim()}`);
@@ -271,7 +271,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
       handler: async (args, s) => {
         const p = recallSchema.parse(args);
         const { store } = requireProject(s);
-        const trace = await runRecallTrace(store, { query: p.query, scope: p.scope, limit: p.limit, types: p.types as MemoryType[] | undefined, origin: "agent" });
+        const trace = await runRecallTrace(store, { query: p.query, scope: p.scope, limit: p.limit, types: p.types as MemoryType[] | undefined, origin: actor(s) });
         if (!trace.selected.length) return `No memories match "${p.query}". If you find the answer, report it.`;
         const out = recalled(db(), trace.selected, true);
         for (const e of trace.related.slice(0, 5)) out.push(`  - linked (${e.relationship ?? "related"}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
@@ -313,11 +313,11 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
         const lines = [`${before.has(m.id) ? "Already known, so reinforced instead of adding" : "Recorded"} ${p.kind} as [${m.id}] (${m.type}) in ${project.name}.`];
         if (superseded && superseded.id !== m.id) {
           try {
-            await relateMemories(store, m.id, superseded.id, "contradicts", `correction by ${actor(s)}`);
+            await relateMemories(store, m.id, superseded.id, "contradicts", `correction by ${actor(s)}`, actor(s));
           } catch {
             // already linked
           }
-          await deweightMemory(store, superseded.id, `superseded by ${m.id}`);
+          await deweightMemory(store, superseded.id, `superseded by ${m.id}`, actor(s));
           lines.push(`Weakened the superseded memory [${superseded.id}] and linked it as contradicted.`);
         }
         if (superseded && superseded.id === m.id) {
@@ -428,7 +428,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
         const { store } = requireProject(s);
         visible(s, p.sourceId);
         visible(s, p.targetId);
-        await relateMemories(store, p.sourceId, p.targetId, p.type as RelationshipType, p.reason ?? `linked by ${actor(s)}`);
+        await relateMemories(store, p.sourceId, p.targetId, p.type as RelationshipType, p.reason ?? `linked by ${actor(s)}`, actor(s));
         return `Linked [${p.sourceId}] ${p.type} [${p.targetId}].`;
       },
     },
@@ -440,7 +440,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
         const p = reinforceSchema.parse(args);
         const { store } = requireProject(s);
         visible(s, p.id);
-        const m = await reinforceMemory(store, p.id, p.reason ?? `confirmed by ${actor(s)}`);
+        const m = await reinforceMemory(store, p.id, p.reason ?? `confirmed by ${actor(s)}`, actor(s));
         return `Reinforced [${m.id}]; weight is now ${m.weight.toFixed(2)}.`;
       },
     },
@@ -452,7 +452,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
         const p = archiveSchema.parse(args);
         const { store } = requireProject(s);
         visible(s, p.id);
-        archiveMemory(store, p.id, `${p.reason} (${actor(s)})`);
+        archiveMemory(store, p.id, p.reason, actor(s));
         return `Archived [${p.id}]. It can be restored in the RealMemory app.`;
       },
     },

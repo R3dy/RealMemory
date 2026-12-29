@@ -13,7 +13,7 @@ import {
   MemoryNotFoundError,
   MemoryStoreError,
   SelfRelationshipError
-} from "./chunk-I2TEX3FE.js";
+} from "./chunk-X2BYRLBS.js";
 
 // src/scrub.ts
 var SECRET_PATTERNS = [
@@ -1542,7 +1542,7 @@ var MemoryStore = class _MemoryStore {
    */
   async search(query) {
     const db = this.requireDb();
-    const where = ["status = 'active'"];
+    const where = [query.includeArchived ? "1 = 1" : "status = 'active'"];
     const params = [];
     const scope = query.scope ?? "all";
     if (scope === "project") {
@@ -1598,7 +1598,7 @@ var MemoryStore = class _MemoryStore {
     const countRow = db.prepare(`SELECT COUNT(*) AS c FROM memories WHERE ${whereSql}`).get(...params);
     const total = countRow?.c ?? 0;
     const rows = db.prepare(
-      `SELECT * FROM memories WHERE ${whereSql} ORDER BY ${sortColumn} ${sortDir} LIMIT ? OFFSET ?`
+      `SELECT * FROM memories WHERE ${whereSql} ORDER BY ${query.includeArchived ? "status = 'active' DESC, " : ""}${sortColumn} ${sortDir} LIMIT ? OFFSET ?`
     ).all(...params, limit, offset);
     const memories = rows.map(rowToMemory);
     return { memories, total, offset, limit };
@@ -2512,6 +2512,17 @@ function validateEntry(entry) {
     tags
   };
 }
+function providerName(provider) {
+  if (!provider.apiUrl) return provider.provider;
+  let host;
+  try {
+    host = new URL(provider.apiUrl).hostname;
+  } catch {
+    return provider.provider;
+  }
+  const known = { "openrouter.ai": "openrouter", "api.openai.com": "openai", "api.anthropic.com": "anthropic" };
+  return known[host] ?? host;
+}
 async function callSummaryProvider(provider, prompt) {
   const model = provider.model;
   const apiKey = provider.apiKey;
@@ -2582,5 +2593,6 @@ export {
   formatRecallResults,
   buildSummarizationPrompt,
   parseSummarizationResponse,
+  providerName,
   callSummaryProvider
 };
