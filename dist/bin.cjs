@@ -1259,6 +1259,7 @@ var DEFAULTS = {
   archiveThreshold: 0.05,
   maxRelatedPerMemory: 3,
   autoStartBrowser: true,
+  allowedHosts: [],
   concisenessCap: 280,
   autoRelate: true,
   brainLoop: true,
@@ -1280,7 +1281,8 @@ function loadConfig(projectDir) {
   );
   if ((0, import_node_fs.existsSync)(projectPath)) {
     try {
-      config = { ...config, ...readJsonFile(projectPath) };
+      const { allowedHosts: _ignored, ...project } = readJsonFile(projectPath);
+      config = { ...config, ...project };
     } catch {
     }
   }
@@ -1310,6 +1312,9 @@ function validateConfig(config) {
   }
   if (config.autoStartBrowser !== void 0 && typeof config.autoStartBrowser !== "boolean") {
     throw new Error("autoStartBrowser must be a boolean");
+  }
+  if (config.allowedHosts !== void 0 && (!Array.isArray(config.allowedHosts) || !config.allowedHosts.every((h) => typeof h === "string"))) {
+    throw new Error("allowedHosts must be an array of host names");
   }
   if (config.concisenessCap !== void 0 && (config.concisenessCap <= 0 || !Number.isFinite(config.concisenessCap))) {
     throw new Error("concisenessCap must be > 0");
@@ -4176,9 +4181,29 @@ var recovered = false;
 function injectToken(html) {
   return html.replace(/<head>/i, '<head><base href="/">').replace("</head>", `<meta name="realmemory-token" content="${STUDIO_TOKEN}"></head>`);
 }
-function hostAllowed(req, port2) {
-  const host = req.headers.host ?? "";
-  return host === `127.0.0.1:${port2}` || host === `localhost:${port2}`;
+var DEFAULT_ALLOWED_HOSTS = ["localhost", "127.0.0.1"];
+function hostName(host) {
+  const h = host.trim().toLowerCase();
+  const v6 = h.match(/^\[([^\]]+)\]/);
+  if (v6) return v6[1];
+  return h.split(":").length === 2 ? h.split(":")[0] : h;
+}
+function isAllowedName(name, allowedHosts) {
+  return name !== "" && [...DEFAULT_ALLOWED_HOSTS, ...allowedHosts].some((h) => hostName(h) === name);
+}
+function hostAllowed(req, allowedHosts = DEFAULT_ALLOWED_HOSTS) {
+  return isAllowedName(hostName(req.headers.host ?? ""), allowedHosts);
+}
+function originAllowed(req) {
+  const { origin, host } = req.headers;
+  if (!origin || !host) return false;
+  try {
+    const u = new URL(origin);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    return u.host === new URL(`${u.protocol}//${host}`).host;
+  } catch {
+    return false;
+  }
 }
 function send(res, status, body) {
   const json = JSON.stringify(body);
@@ -4341,11 +4366,10 @@ function tokenOk(given) {
   const b = Buffer.from(STUDIO_TOKEN);
   return a.length === b.length && (0, import_node_crypto2.timingSafeEqual)(a, b);
 }
-function commandGuard(req, port2) {
+function commandGuard(req, allowedHosts = DEFAULT_ALLOWED_HOSTS) {
   if (req.method !== "POST") return "Commands must be POST.";
-  if (!hostAllowed(req, port2)) return "Host not allowed.";
-  const origin = req.headers.origin;
-  if (origin !== `http://127.0.0.1:${port2}` && origin !== `http://localhost:${port2}`) return "Origin not allowed.";
+  if (!hostAllowed(req, allowedHosts)) return "Host not allowed.";
+  if (!originAllowed(req)) return "Origin not allowed.";
   const site = req.headers["sec-fetch-site"];
   if (site && site !== "same-origin") return "Cross-site request refused.";
   if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return "Content-Type must be application/json.";
@@ -4383,8 +4407,8 @@ var id = (v) => {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(s)) throw new Error("A valid id is required.");
   return s;
 };
-async function handleCommand(name, req, res, store, port2) {
-  const refused = commandGuard(req, port2);
+async function handleCommand(name, req, res, store, allowedHosts = DEFAULT_ALLOWED_HOSTS) {
+  const refused = commandGuard(req, allowedHosts);
   if (refused) {
     send(res, 403, { error: refused });
     return;
@@ -4556,7 +4580,7 @@ function startBrowserServer(store, opts) {
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
         if (await opts.extraHandler(req, res, url, actualPort)) return;
       }
-      await handleRequest(req, res, store, uiDir, actualPort);
+      await handleRequest(req, res, store, uiDir, actualPort, opts.allowedHosts ?? DEFAULT_ALLOWED_HOSTS);
     };
     run2().catch((err) => {
       const message = err instanceof Error ? err.message : String(err);
@@ -4592,7 +4616,7 @@ function startBrowserServer(store, opts) {
   }
   return server;
 }
-async function handleRequest(req, res, store, uiDir, port2) {
+async function handleRequest(req, res, store, uiDir, port2, allowedHosts) {
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   const pathname = url.pathname;
   if (pathname.startsWith("/api/command/")) {
@@ -4601,7 +4625,7 @@ async function handleRequest(req, res, store, uiDir, port2) {
       res.end();
       return;
     }
-    await handleCommand(pathname.slice("/api/command/".length), req, res, store, port2);
+    await handleCommand(pathname.slice("/api/command/".length), req, res, store, allowedHosts);
     return;
   }
   setCorsHeaders(res);
@@ -4684,14 +4708,14 @@ async function handleRequest(req, res, store, uiDir, port2) {
       return;
     }
   }
-  serveShell(req, res, (0, import_node_path4.join)(uiDir, "index.html"), port2);
+  serveShell(req, res, (0, import_node_path4.join)(uiDir, "index.html"), port2, allowedHosts);
 }
-function serveShell(req, res, filePath, port2) {
+function serveShell(req, res, filePath, port2, allowedHosts) {
   res.removeHeader("Access-Control-Allow-Origin");
   res.removeHeader("Access-Control-Allow-Methods");
   res.removeHeader("Access-Control-Allow-Headers");
   res.removeHeader("Access-Control-Max-Age");
-  if (!hostAllowed(req, port2)) {
+  if (!hostAllowed(req, allowedHosts)) {
     sendJson(res, 421, { error: "Open RealMemory at http://127.0.0.1:" + port2 });
     return;
   }
@@ -5230,8 +5254,9 @@ async function startMcpServer(config, opts) {
     try {
       browserServer = startBrowserServer(store, {
         port: 9333,
-        ownLifecycle: false
+        ownLifecycle: false,
         // the MCP server owns the lifecycle and the shared store
+        allowedHosts: mergedConfig.allowedHosts
       });
     } catch (err) {
       console.error("[realmemory] browser side channel failed to start:", err);
@@ -7907,6 +7932,7 @@ async function runService(opts = {}) {
   }
   const root = new MemoryStore(storeConfigFrom(settings));
   await root.init();
+  const allowedHosts = root.settings.allowedHosts ?? DEFAULT_ALLOWED_HOSTS;
   localToken();
   const inhibition = () => root.settings.brain?.inhibition ?? "block";
   const mcp = new McpHttpService(root, { inhibition });
@@ -8175,19 +8201,19 @@ async function runService(opts = {}) {
         return void 0;
     }
   };
-  const extraHandler = async (req, res, url, actualPort) => {
+  const extraHandler = async (req, res, url) => {
     const pathname = url.pathname;
     if (McpHttpService.matches(pathname)) {
       await mcp.handle(req, res, "local");
       return true;
     }
     if (pathname === "/api/service/ping") {
-      if (!hostAllowed(req, actualPort)) return sendJson3(res, 421, { error: "Host not allowed." }), true;
+      if (!hostAllowed(req, allowedHosts)) return sendJson3(res, 421, { error: "Host not allowed." }), true;
       sendJson3(res, 200, { ok: true, pid: process.pid, version: VERSION, brainId: settings.brainId });
       return true;
     }
     if (pathname.startsWith("/api/service/")) {
-      if (!hostAllowed(req, actualPort)) return sendJson3(res, 421, { error: "Host not allowed." }), true;
+      if (!hostAllowed(req, allowedHosts)) return sendJson3(res, 421, { error: "Host not allowed." }), true;
       if (req.method !== "GET") return sendJson3(res, 405, { error: "Method Not Allowed" }), true;
       const site = req.headers["sec-fetch-site"];
       if (site && site !== "same-origin" && site !== "none") return sendJson3(res, 403, { error: "Cross-site request refused." }), true;
@@ -8201,7 +8227,7 @@ async function runService(opts = {}) {
       return true;
     }
     if (pathname.startsWith("/api/command/service-")) {
-      const refused = commandGuard(req, actualPort);
+      const refused = commandGuard(req, allowedHosts);
       if (refused) return sendJson3(res, 403, { error: refused }), true;
       let body;
       try {
@@ -8225,6 +8251,7 @@ async function runService(opts = {}) {
     const srv = startBrowserServer(root, {
       port: port2,
       ownLifecycle: false,
+      allowedHosts,
       extraHandler,
       onError: (err) => reject(err.code === "EADDRINUSE" ? new Error(`Port ${port2} is in use. Is another RealMemory (or an agent's old built-in UI) running? Stop it, or change "port" in ${paths.settings()}.`) : err),
       onListening: () => resolveListen(srv)
@@ -8555,7 +8582,7 @@ if (isSubcommand) {
 } else if (ui) {
   const config = loadConfig();
   const store = new MemoryStore(config);
-  store.init().then(() => startBrowserServer(store, { port })).catch((err) => {
+  store.init().then(() => startBrowserServer(store, { port, allowedHosts: config.allowedHosts })).catch((err) => {
     console.error("[realmemory] UI server failed to start:", err);
     process.exit(1);
   });

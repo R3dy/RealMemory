@@ -6,10 +6,9 @@
  *
  * Commands are `POST /api/command/<name>` and are accepted only when ALL of
  * these hold, so a web page in another tab cannot drive them:
- *  - the Host header is 127.0.0.1:<port> or localhost:<port> (blocks DNS
- *    rebinding),
- *  - the Origin header is exactly http://127.0.0.1:<port> or
- *    http://localhost:<port>,
+ *  - the Host header names this machine (localhost, 127.0.0.1) or one of
+ *    `allowedHosts` in the config, which blocks DNS rebinding,
+ *  - the Origin header is http(s) on exactly that host and port,
  *  - Sec-Fetch-Site, when the browser sends it, is same-origin,
  *  - Content-Type is application/json and the body is a JSON object under
  *    64 KB,
@@ -102,9 +101,44 @@ export function injectToken(html: string): string {
     .replace("</head>", `<meta name="realmemory-token" content="${STUDIO_TOKEN}"></head>`);
 }
 
-export function hostAllowed(req: IncomingMessage, port: number): boolean {
-  const host = req.headers.host ?? "";
-  return host === `127.0.0.1:${port}` || host === `localhost:${port}`;
+/** Host names the UI always answers to. `allowedHosts` in the config adds to these. */
+export const DEFAULT_ALLOWED_HOSTS: readonly string[] = ["localhost", "127.0.0.1"];
+
+/** Lower-case host name without port or IPv6 brackets: "Box.ts.net:8333" → "box.ts.net". */
+function hostName(host: string): string {
+  const h = host.trim().toLowerCase();
+  const v6 = h.match(/^\[([^\]]+)\]/);
+  if (v6) return v6[1];
+  return h.split(":").length === 2 ? h.split(":")[0] : h;
+}
+
+function isAllowedName(name: string, allowedHosts: readonly string[]): boolean {
+  return name !== "" && [...DEFAULT_ALLOWED_HOSTS, ...allowedHosts].some((h) => hostName(h) === name);
+}
+
+/**
+ * True when the request's Host header names this machine or one of
+ * `allowedHosts` (any port, because a forward may use another one). Anything else gets no page and no commands (DNS-rebinding guard).
+ */
+export function hostAllowed(req: IncomingMessage, allowedHosts: readonly string[] = DEFAULT_ALLOWED_HOSTS): boolean {
+  return isAllowedName(hostName(req.headers.host ?? ""), allowedHosts);
+}
+
+/**
+ * True when the Origin header is http(s) on the same host and port the request
+ * was sent to, so another server on an allowed host does not count. Call it
+ * after `hostAllowed`, which decides whether that host is trusted at all.
+ */
+export function originAllowed(req: IncomingMessage): boolean {
+  const { origin, host } = req.headers;
+  if (!origin || !host) return false;
+  try {
+    const u = new URL(origin);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    return u.host === new URL(`${u.protocol}//${host}`).host;
+  } catch {
+    return false;
+  }
 }
 
 function send(res: ServerResponse, status: number, body: unknown): void {
@@ -308,11 +342,10 @@ function tokenOk(given: string | undefined): boolean {
 }
 
 /** Returns a reason string when the request must be refused. */
-export function commandGuard(req: IncomingMessage, port: number): string | null {
+export function commandGuard(req: IncomingMessage, allowedHosts: readonly string[] = DEFAULT_ALLOWED_HOSTS): string | null {
   if (req.method !== "POST") return "Commands must be POST.";
-  if (!hostAllowed(req, port)) return "Host not allowed.";
-  const origin = req.headers.origin;
-  if (origin !== `http://127.0.0.1:${port}` && origin !== `http://localhost:${port}`) return "Origin not allowed.";
+  if (!hostAllowed(req, allowedHosts)) return "Host not allowed.";
+  if (!originAllowed(req)) return "Origin not allowed.";
   const site = req.headers["sec-fetch-site"];
   if (site && site !== "same-origin") return "Cross-site request refused.";
   if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return "Content-Type must be application/json.";
@@ -353,8 +386,14 @@ const id = (v: unknown) => {
   return s;
 };
 
-export async function handleCommand(name: string, req: IncomingMessage, res: ServerResponse, store: MemoryStore, port: number): Promise<void> {
-  const refused = commandGuard(req, port);
+export async function handleCommand(
+  name: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+  store: MemoryStore,
+  allowedHosts: readonly string[] = DEFAULT_ALLOWED_HOSTS,
+): Promise<void> {
+  const refused = commandGuard(req, allowedHosts);
   if (refused) {
     send(res, 403, { error: refused });
     return;

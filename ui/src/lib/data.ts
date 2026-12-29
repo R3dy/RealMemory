@@ -1082,8 +1082,21 @@ function readStoredImport(): NormalizedGraph | null {
 
 // ---- public API --------------------------------------------------------------
 
+/**
+ * An absolute base that names the page's own origin is the same server as the
+ * relative default. Keep it relative so the page still counts as served by
+ * RealMemory and write commands (consolidation, promote, evals) stay enabled.
+ */
+function sameOriginAsRelative(base: string): string {
+  const clean = base.replace(/\/+$/, '');
+  try {
+    if (clean && new URL(clean).origin === window.location.origin) return DEFAULT_API_BASE;
+  } catch { /* not an absolute URL */ }
+  return clean;
+}
+
 function resolveApiBase(override?: string): string {
-  if (override) return override.replace(/\/+$/, '');
+  if (override) return sameOriginAsRelative(override);
   try {
     const q = new URLSearchParams(window.location.search).get('api');
     if (q) return q.replace(/\/+$/, '');
@@ -1097,7 +1110,7 @@ function resolveApiBase(override?: string): string {
       lsRemove(LS_API_BASE);
       return DEFAULT_API_BASE;
     }
-    return stored.replace(/\/+$/, '');
+    return sameOriginAsRelative(stored);
   }
   return DEFAULT_API_BASE;
 }
@@ -1147,7 +1160,8 @@ async function initDataSourceOnce(baseOverride?: string): Promise<DataSourceInfo
       edgeCount: edges.length,
       loadedAt: iso(Date.now()),
     });
-    lsSet(LS_API_BASE, base);
+    if (base) lsSet(LS_API_BASE, base);
+    else lsRemove(LS_API_BASE);
     fetchAggregates(base);
     return sourceInfo;
   } catch {

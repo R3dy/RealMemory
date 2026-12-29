@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { MemoryStore } from "../store";
 import { VERSION } from "../version";
 import { startBrowserServer } from "../browser/server";
-import { commandGuard, readBody, hostAllowed } from "../browser/local-api";
+import { commandGuard, readBody, hostAllowed, DEFAULT_ALLOWED_HOSTS } from "../browser/local-api";
 import { callSummaryProvider } from "../summarize";
 import { McpHttpService } from "./mcp-http";
 import { loadOrInitSettings, saveSettings, storeConfigFrom, publicSettings, applySettingsPatch, processingProvider, type ServiceSettings } from "./settings";
@@ -65,6 +65,8 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
 
   const root = new MemoryStore(storeConfigFrom(settings));
   await root.init();
+  // Host names the app answers to (`allowedHosts` in realmemory.json), e.g. a `tailscale serve` name.
+  const allowedHosts = root.settings.allowedHosts ?? DEFAULT_ALLOWED_HOSTS;
   localToken(); // make sure the bridge and CLI have a token to read
 
   const inhibition = (): InhibitionLevel => (root.settings.brain?.inhibition as InhibitionLevel | undefined) ?? "block";
@@ -361,20 +363,20 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
     }
   };
 
-  const extraHandler = async (req: IncomingMessage, res: ServerResponse, url: URL, actualPort: number): Promise<boolean> => {
+  const extraHandler = async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
     const pathname = url.pathname;
     if (McpHttpService.matches(pathname)) {
       await mcp.handle(req, res, "local");
       return true;
     }
     if (pathname === "/api/service/ping") {
-      if (!hostAllowed(req, actualPort)) return sendJson(res, 421, { error: "Host not allowed." }), true;
+      if (!hostAllowed(req, allowedHosts)) return sendJson(res, 421, { error: "Host not allowed." }), true;
       sendJson(res, 200, { ok: true, pid: process.pid, version: VERSION, brainId: settings.brainId });
       return true;
     }
     if (pathname.startsWith("/api/service/")) {
-      // Never cross-origin readable (no CORS headers) and loopback Host only.
-      if (!hostAllowed(req, actualPort)) return sendJson(res, 421, { error: "Host not allowed." }), true;
+      // Never cross-origin readable (no CORS headers) and allowed Host names only.
+      if (!hostAllowed(req, allowedHosts)) return sendJson(res, 421, { error: "Host not allowed." }), true;
       if (req.method !== "GET") return sendJson(res, 405, { error: "Method Not Allowed" }), true;
       const site = req.headers["sec-fetch-site"];
       if (site && site !== "same-origin" && site !== "none") return sendJson(res, 403, { error: "Cross-site request refused." }), true;
@@ -388,7 +390,7 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
       return true;
     }
     if (pathname.startsWith("/api/command/service-")) {
-      const refused = commandGuard(req, actualPort);
+      const refused = commandGuard(req, allowedHosts);
       if (refused) return sendJson(res, 403, { error: refused }), true;
       let body: Record<string, unknown>;
       try {
@@ -413,6 +415,7 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
     const srv = startBrowserServer(root, {
       port,
       ownLifecycle: false,
+      allowedHosts,
       extraHandler,
       onError: (err) => reject(err.code === "EADDRINUSE" ? new Error(`Port ${port} is in use. Is another RealMemory (or an agent's old built-in UI) running? Stop it, or change "port" in ${paths.settings()}.`) : err),
       onListening: () => resolveListen(srv),

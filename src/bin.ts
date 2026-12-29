@@ -185,7 +185,7 @@ if (resetSelf) {
   const store = new MemoryStore(config);
   store
     .init()
-    .then(() => startBrowserServer(store, { port }))
+    .then(() => startBrowserServer(store, { port, allowedHosts: config.allowedHosts }))
     .catch((err: unknown) => {
       console.error("[realmemory] UI server failed to start:", err);
       process.exit(1);

@@ -4,7 +4,7 @@ import { dirname, join, normalize, extname } from "node:path";
 import { readFileSync, existsSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import type { MemoryStore } from "../store";
-import { handleCommand, handleStudioRead, hostAllowed, injectToken } from "./local-api";
+import { DEFAULT_ALLOWED_HOSTS, handleCommand, handleStudioRead, hostAllowed, injectToken } from "./local-api";
 import type { Memory, Relationship, MemoryType } from "../types";
 import { VERSION } from "../version";
 
@@ -45,6 +45,12 @@ export interface BrowserServerOptions {
   onError?: (err: NodeJS.ErrnoException) => void;
   /** Called once the server is listening. */
   onListening?: (port: number) => void;
+  /**
+   * Host names the UI answers to besides localhost and 127.0.0.1 (any port),
+   * e.g. a Tailscale MagicDNS name when `tailscale serve` forwards to this
+   * port. The server still listens on 127.0.0.1 only.
+   */
+  allowedHosts?: readonly string[];
 }
 
 const DEFAULT_GRAPH_LIMIT = 500;
@@ -156,7 +162,7 @@ export function startBrowserServer(
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
         if (await opts.extraHandler(req, res, url, actualPort)) return;
       }
-      await handleRequest(req, res, store, uiDir, actualPort);
+      await handleRequest(req, res, store, uiDir, actualPort, opts.allowedHosts ?? DEFAULT_ALLOWED_HOSTS);
     };
     run().catch((err) => {
       const message = err instanceof Error ? err.message : String(err);
@@ -212,6 +218,7 @@ async function handleRequest(
   store: MemoryStore,
   uiDir: string,
   port: number,
+  allowedHosts: readonly string[],
 ): Promise<void> {
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   const pathname = url.pathname;
@@ -225,7 +232,7 @@ async function handleRequest(
       res.end();
       return;
     }
-    await handleCommand(pathname.slice("/api/command/".length), req, res, store, port);
+    await handleCommand(pathname.slice("/api/command/".length), req, res, store, allowedHosts);
     return;
   }
 
@@ -352,16 +359,22 @@ async function handleRequest(
 
   // Root and every client-side route → the SPA shell (index.html), with the
   // per-process command token written in. Never cross-origin readable, and
-  // only served under the loopback Host names (DNS-rebinding guard).
-  serveShell(req, res, join(uiDir, "index.html"), port);
+  // only served under the allowed Host names (DNS-rebinding guard).
+  serveShell(req, res, join(uiDir, "index.html"), port, allowedHosts);
 }
 
-function serveShell(req: IncomingMessage, res: ServerResponse, filePath: string, port: number): void {
+function serveShell(
+  req: IncomingMessage,
+  res: ServerResponse,
+  filePath: string,
+  port: number,
+  allowedHosts: readonly string[],
+): void {
   res.removeHeader("Access-Control-Allow-Origin");
   res.removeHeader("Access-Control-Allow-Methods");
   res.removeHeader("Access-Control-Allow-Headers");
   res.removeHeader("Access-Control-Max-Age");
-  if (!hostAllowed(req, port)) {
+  if (!hostAllowed(req, allowedHosts)) {
     sendJson(res, 421, { error: "Open RealMemory at http://127.0.0.1:" + port });
     return;
   }

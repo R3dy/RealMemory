@@ -341,6 +341,14 @@ interface MemoryStoreConfig {
      */
     autoStartBrowser?: boolean;
     /**
+     * Extra host names the local UI answers to (any port). Add one when
+     * something forwards to the UI under another name, e.g. `tailscale serve` →
+     * "my-box.tail1234.ts.net". localhost and 127.0.0.1 always work. Read from
+     * the global config only, so a cloned project cannot widen it. The UI still
+     * listens on 127.0.0.1 only.
+     */
+    allowedHosts?: string[];
+    /**
      * Maximum content length (chars) for auto-stored memories (auto-capture,
      * evaluateDelta, auto-summarize). Content exceeding this is truncated.
      * Explicit MCP store_memory calls are NOT capped. Defaults to 280.

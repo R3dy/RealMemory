@@ -3,6 +3,7 @@ import {
   consolidatePass
 } from "./chunk-YL3I7AVZ.js";
 import {
+  DEFAULT_ALLOWED_HOSTS,
   VERSION,
   commandGuard,
   hostAllowed,
@@ -12,13 +13,13 @@ import {
   runRecallTrace,
   startBrowserServer,
   startMcpServer
-} from "./chunk-XCT45BXQ.js";
+} from "./chunk-ANULEXVB.js";
 import {
   buildReflexCache,
   decideAction,
   matchCall,
   printDoctorTable
-} from "./chunk-5PDEXVEI.js";
+} from "./chunk-2MF7U4UE.js";
 import {
   resetAffect
 } from "./chunk-UJBYGW3C.js";
@@ -28,7 +29,7 @@ import {
   generateUlid,
   loadConfig,
   parseSummarizationResponse
-} from "./chunk-JQL6F3ZV.js";
+} from "./chunk-ZNZLWACA.js";
 import "./chunk-B5S5KXU7.js";
 import "./chunk-KBPDWWWR.js";
 import {
@@ -2168,6 +2169,7 @@ async function runService(opts = {}) {
   }
   const root = new MemoryStore(storeConfigFrom(settings));
   await root.init();
+  const allowedHosts = root.settings.allowedHosts ?? DEFAULT_ALLOWED_HOSTS;
   localToken();
   const inhibition = () => root.settings.brain?.inhibition ?? "block";
   const mcp = new McpHttpService(root, { inhibition });
@@ -2436,19 +2438,19 @@ async function runService(opts = {}) {
         return void 0;
     }
   };
-  const extraHandler = async (req, res, url, actualPort) => {
+  const extraHandler = async (req, res, url) => {
     const pathname = url.pathname;
     if (McpHttpService.matches(pathname)) {
       await mcp.handle(req, res, "local");
       return true;
     }
     if (pathname === "/api/service/ping") {
-      if (!hostAllowed(req, actualPort)) return sendJson2(res, 421, { error: "Host not allowed." }), true;
+      if (!hostAllowed(req, allowedHosts)) return sendJson2(res, 421, { error: "Host not allowed." }), true;
       sendJson2(res, 200, { ok: true, pid: process.pid, version: VERSION, brainId: settings.brainId });
       return true;
     }
     if (pathname.startsWith("/api/service/")) {
-      if (!hostAllowed(req, actualPort)) return sendJson2(res, 421, { error: "Host not allowed." }), true;
+      if (!hostAllowed(req, allowedHosts)) return sendJson2(res, 421, { error: "Host not allowed." }), true;
       if (req.method !== "GET") return sendJson2(res, 405, { error: "Method Not Allowed" }), true;
       const site = req.headers["sec-fetch-site"];
       if (site && site !== "same-origin" && site !== "none") return sendJson2(res, 403, { error: "Cross-site request refused." }), true;
@@ -2462,7 +2464,7 @@ async function runService(opts = {}) {
       return true;
     }
     if (pathname.startsWith("/api/command/service-")) {
-      const refused = commandGuard(req, actualPort);
+      const refused = commandGuard(req, allowedHosts);
       if (refused) return sendJson2(res, 403, { error: refused }), true;
       let body;
       try {
@@ -2486,6 +2488,7 @@ async function runService(opts = {}) {
     const srv = startBrowserServer(root, {
       port: port2,
       ownLifecycle: false,
+      allowedHosts,
       extraHandler,
       onError: (err) => reject(err.code === "EADDRINUSE" ? new Error(`Port ${port2} is in use. Is another RealMemory (or an agent's old built-in UI) running? Stop it, or change "port" in ${paths.settings()}.`) : err),
       onListening: () => resolveListen(srv)
@@ -2815,7 +2818,7 @@ if (isSubcommand) {
 } else if (ui) {
   const config = loadConfig();
   const store = new MemoryStore(config);
-  store.init().then(() => startBrowserServer(store, { port })).catch((err) => {
+  store.init().then(() => startBrowserServer(store, { port, allowedHosts: config.allowedHosts })).catch((err) => {
     console.error("[realmemory] UI server failed to start:", err);
     process.exit(1);
   });

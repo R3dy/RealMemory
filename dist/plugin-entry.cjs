@@ -762,6 +762,7 @@ var DEFAULTS = {
   archiveThreshold: 0.05,
   maxRelatedPerMemory: 3,
   autoStartBrowser: true,
+  allowedHosts: [],
   concisenessCap: 280,
   autoRelate: true,
   brainLoop: true,
@@ -783,7 +784,8 @@ function loadConfig(projectDir) {
   );
   if ((0, import_node_fs.existsSync)(projectPath)) {
     try {
-      config = { ...config, ...readJsonFile(projectPath) };
+      const { allowedHosts: _ignored, ...project } = readJsonFile(projectPath);
+      config = { ...config, ...project };
     } catch {
     }
   }
@@ -813,6 +815,9 @@ function validateConfig(config) {
   }
   if (config.autoStartBrowser !== void 0 && typeof config.autoStartBrowser !== "boolean") {
     throw new Error("autoStartBrowser must be a boolean");
+  }
+  if (config.allowedHosts !== void 0 && (!Array.isArray(config.allowedHosts) || !config.allowedHosts.every((h) => typeof h === "string"))) {
+    throw new Error("allowedHosts must be an array of host names");
   }
   if (config.concisenessCap !== void 0 && (config.concisenessCap <= 0 || !Number.isFinite(config.concisenessCap))) {
     throw new Error("concisenessCap must be > 0");

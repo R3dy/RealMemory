@@ -79,11 +79,12 @@ Commit the rebuilt output with the source change.
    `tests/deps-cap.test.ts`. UI libraries are devDependencies compiled into
    static assets.
 2. **The UI server binds to 127.0.0.1 only.** Requests whose `Host` is not
-   loopback get no page (DNS-rebinding guard).
+   loopback or listed in `allowedHosts` get no page (DNS-rebinding guard).
+   `allowedHosts` is read from the global config only, never from a project.
 3. **Reads never change data.** `GET /api/*` is read-only. Never mutate on GET
    and never add permissive CORS to anything that writes.
-4. **Writes go through `POST /api/command/<name>` only**, which checks loopback
-   `Host`, the exact studio `Origin`, a JSON body (64 KB max) and the
+4. **Writes go through `POST /api/command/<name>` only**, which checks an
+   allowed `Host`, an `Origin` on that same host and port, a JSON body (64 KB max) and the
    per-process token injected into the studio page. Keep every new command
    behind `commandGuard` in `local-api.ts`.
 5. **Every lifecycle change is recorded** in `memory_events` with a reason.
@@ -274,6 +275,12 @@ Files may use JSONC (`//` comments are stripped). Missing files and invalid JSON
   // Auto-start the localhost brain browser inside the MCP server process.
   // Default: true
   "autoStartBrowser": true,
+
+  // Extra host names the UI answers to, for when you forward it under another
+  // name, e.g. with `tailscale serve`. localhost and 127.0.0.1 always work, and
+  // the server still listens on 127.0.0.1 only. Global config only.
+  // Default: []
+  "allowedHosts": [],
 
   // Synthetic-brain switches. The reflex layer blocks/rewrites tool calls
   // from stored rules; prediction-error records bash/read outcome surprise;
