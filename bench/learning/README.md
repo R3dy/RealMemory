@@ -85,6 +85,16 @@ Secondary: H3 and H4 as in round 1. If H5 fails, this release's claim to teach
 agents better than the last one is withdrawn, whatever the development runs
 said.
 
+### Deviation, recorded before any round 2 outcome was looked at
+
+A network outage hit the change phase: 7 of its sessions never reached the
+model, so those brains were never told about a rule change. The run was stopped.
+All 192 training and 192 test sessions had finished without a broken one and
+stand. The change phase and everything after it (68 sessions) was discarded in
+**every** arm and replicate, broken or not, and rerun from the saved trained
+brains. The discarded sessions are in `results/round2-discarded.jsonl`. The
+runner now waits out an outage. The product code did not change.
+
 ## Run it
 
 ```bash

@@ -157,13 +157,21 @@ async function session({ arm, rep, phase, order, task, state, learn }) {
       await stop();
     }
     const broken = s.error || !/realmemory:connected/.test(s.mcp ?? "") || graded.length < (learn ? 2 : 1);
+    // An outage is not an attempt: wait until the API answers, then redo it.
+    const offline = /reach the API|EAI_AGAIN|ECONN|ENOTFOUND|fetch failed/i.test(s.error ?? "");
+    if (offline || (s.error === "timeout" && !(await online()))) {
+      appendFileSync(join(out, "retries.jsonl"), JSON.stringify({ name, outage: true, error: s.error }) + "\n");
+      while (!(await online())) await sleep(15_000);
+      attempt--;
+      continue;
+    }
     if (broken && attempt < 3) {
       appendFileSync(join(out, "retries.jsonl"), JSON.stringify({ name, attempt, error: s.error, mcp: s.mcp, graded: graded.length }) + "\n");
       await sleep(5000);
       continue;
     }
     // Commit what the session left in its brain, then record it.
-    if (learn && arm !== "amnesia") {
+    if (learn && arm !== "amnesia" && !broken) {
       rmSync(state, { recursive: true, force: true });
       cpSync(home, state, { recursive: true });
     }
@@ -174,6 +182,8 @@ async function session({ arm, rep, phase, order, task, state, learn }) {
     return;
   }
 }
+
+const online = () => fetch("https://api.anthropic.com/", { signal: AbortSignal.timeout(10_000) }).then(() => true, () => false);
 
 /** Same training order in every arm of a replicate, different between replicates. */
 function shuffled(list, seed) {
