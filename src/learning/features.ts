@@ -25,14 +25,17 @@ export const EVERYDAY = new Set(
   "ls cat head tail grep egrep rg sed awk find echo printf cd pwd wc sort uniq cut tr which type test [ : source sleep true false date ps env export set unset read jq tee xargs dirname basename stat file du df mkdir cp mv rm ln touch chmod chown umask mktemp wait kill pkill pgrep diff cmp tar gzip zstd readlink realpath seq nproc uptime free id whoami uname break continue exit shift trap eval alias local return done for while printf column tac nl paste comm md5sum sha256sum base64 xxd ss command .".split(" "),
 );
 /** Everyday tools that change what the next step runs with. */
-const LOADS = new Set([".", "source", "alias"]);
+const LOADS = new Set(["source", "alias"]);
 const MAX_EARLIER = 8;
 
 const WORD = /^[a-z][a-z0-9:_-]{1,24}$/;
 /** Programs whose first word is a file or pattern, not a subcommand. */
 const NO_SUBCOMMAND = new Set(
-  "ls cat head tail grep egrep rg sed awk find python python3 node bash sh zsh echo printf cp mv rm mkdir ln wc sort uniq cut tr diff cmp test which chmod chown touch stat du df sleep kill pkill pgrep jq tee xargs curl wget tar basename dirname date".split(" "),
+  "source ls cat head tail grep egrep rg sed awk find python python3 node bash sh zsh echo printf cp mv rm mkdir ln wc sort uniq cut tr diff cmp test which chmod chown touch stat du df sleep kill pkill pgrep jq tee xargs curl wget tar basename dirname date".split(" "),
 );
+const INLINE = new Set(["python", "python3", "node", "bash", "sh", "zsh", "ruby", "perl"]);
+/** Names an agent makes up to type less, and those that are always set. Programs read capitals. */
+const OWN_SHORTHAND = /^(?:\w{1,2}|(?!(?:https?|no|all)_proxy|npm_config)[a-z]\w*|PATH|HOME|PWD|TMPDIR|LANG|LC_\w+)(?:=|$)/;
 const EXTENSION = /\.([a-z][a-z0-9]{0,5})$/i;
 
 function describe(step: ShellStep, earlier: Set<string>): DescribedStep {
@@ -67,17 +70,20 @@ function describe(step: ShellStep, earlier: Set<string>): DescribedStep {
       facts.add("option:-#");
       continue;
     }
+    // Already said by "inline script".
+    if (INLINE.has(step.program) && /^-[ce]$/.test(a)) continue;
     const name = a.startsWith("--") ? a.split("=")[0] : a.slice(0, 12);
     facts.add(`option:${name}`);
     // `-c safe.directory=*`: the setting's name says more than "-c".
     const setting = /^([A-Za-z][\w.-]{2,40})=/.exec(step.args[i + 1] ?? "");
     if (setting && a.length === 2) facts.add(`option:${name} ${setting[1]}`);
   }
-  for (const e of step.env.slice(-12)) facts.add(`env:${e}`);
+  for (const e of step.env.slice(-12)) if (!OWN_SHORTHAND.test(e)) facts.add(`env:${e}`);
   for (const w of step.wrappers) facts.add(`through:${w}`);
   if (step.fromVariable) facts.add("shape:command kept in a variable");
   if (step.globs) facts.add("shape:unquoted wildcard");
-  if (plain.length > 1) facts.add("shape:several arguments");
+  if (step.globs || plain.filter((a) => !/^\d+$/.test(a)).length > 1) facts.add("shape:several arguments");
+  if (NO_SUBCOMMAND.has(step.program) && plain[0] && /^\w[\w.-]*$/.test(plain[0]) && /[a-z]/i.test(plain[0])) facts.add("shape:file named without a folder");
   if (step.script) facts.add("shape:inline script");
   if (step.silenced) facts.add("shape:hidden error output");
   if (step.programFolder) facts.add(`from:${step.programFolder}`);

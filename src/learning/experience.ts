@@ -37,6 +37,8 @@ export class Experience {
   private readonly byCause = new Map<number, number[]>();
   private readonly bySession = new Map<string, number[]>();
   private readonly byThread = new Map<string, number[]>();
+  /** Steps of actions that worked, by conversation and kind of step. */
+  private readonly worked = new Map<string, Map<number, number[]>>();
   private readonly rates = new Map<string, { n: number; bad: number }>();
   private readonly all = { n: 0, bad: 0 };
 
@@ -84,6 +86,15 @@ export class Experience {
       }
     }
     this.actions.push({ ...action, firstStep, lastStep: this.stepAction.length });
+    if (action.verdict !== "mistake" && action.verdict !== "refused" && action.causes.length === 0) {
+      const own = this.worked.get(action.thread) ?? this.worked.set(action.thread, new Map()).get(action.thread)!;
+      for (let i = 0; i < steps.length; i++) {
+        for (const run of steps[i].runs) {
+          const id = this.ids.get(run)!;
+          (own.get(id) ?? own.set(id, []).get(id)!).push(firstStep + i);
+        }
+      }
+    }
     for (const c of action.causes) this.causeList(c).push(index);
     (this.bySession.get(action.session) ?? this.bySession.set(action.session, []).get(action.session)!).push(index);
     (this.byThread.get(action.thread) ?? this.byThread.set(action.thread, []).get(action.thread)!).push(index);
@@ -102,6 +113,10 @@ export class Experience {
   }
   inThread(thread: string): number[] {
     return this.byThread.get(thread) ?? [];
+  }
+  /** Steps of this kind that worked in a conversation. */
+  workedIn(thread: string, run: number): number[] {
+    return this.worked.get(thread)?.get(run) ?? [];
   }
   stepsWith(fact: number): number[] {
     return this.byFact[fact] ?? [];
@@ -129,6 +144,11 @@ export class Experience {
   /** Facts of a step other than its free words. */
   traitsOf(step: number): Int32Array {
     return this.stepTraits[step];
+  }
+  /** Its errors were thrown away, so nobody can say whether it worked. */
+  isMuted(step: number): boolean {
+    const muted = this.factId("shape:hidden error output");
+    return muted !== undefined && this.has(step, muted);
   }
   has(step: number, fact: number): boolean {
     const f = this.stepFacts[step];

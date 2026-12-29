@@ -50,16 +50,31 @@ const MIN_SPARED = 2;
 /** And make the lesson right this much more often. */
 const MIN_CLEARER = 0.03;
 
-/** Hiding errors or an earlier step in the same command does not make something fail. */
-const NEVER_A_CAUSE = /^(?:after:|shape:hidden error output)/;
+/** Hiding errors, a setting or an earlier step in the same command rarely makes something fail. */
+const NEVER_A_CAUSE = /^(?:after:|env:|shape:hidden error output)/;
 
 /** Things an agent can add on purpose. Only these can be what a failing step lacked. */
 export const ADDABLE = /^(?:option|env|through|from|after):/;
 
+/** Settings named after a tool only matter to that tool: GIT_DIR means nothing to python. */
+const BELONGS_TO: [RegExp, RegExp][] = [
+  [/^GIT_/, /^(?:git|gh|glab)$/],
+  [/^(?:PYTHON|PIP_|UV_|VIRTUAL_ENV)/, /^(?:python|pip|uv|pytest|poetry)/],
+  [/^(?:NODE|NPM)_/i, /^(?:node|npm|npx|pnpm|yarn|bun|tsx?|tsc|vitest|jest|next|vite)$/],
+  [/^(?:GH|GITHUB)_/, /^gh$/],
+  [/^DOCKER_/, /^docker/],
+  [/^KUBE/, /^(?:kubectl|helm)$/],
+  [/^(?:CARGO|RUST)/, /^(?:cargo|rustc)$/],
+];
+/** A setting made for this very tool, such as PYTHONPATH for python3. */
+export const madeFor = (setting: string, program: string) => BELONGS_TO.some(([name, tool]) => name.test(setting) && tool.test(program));
+const concerns = (setting: string, program: string) => BELONGS_TO.every(([name, tool]) => !name.test(setting) || tool.test(program));
+
 /** Facts that may narrow a trigger. Free words only when the error named them. */
-function usable(name: string, o: TriggerOptions): boolean {
+function usable(name: string, o: TriggerOptions & { program: string }): boolean {
   if (name.startsWith("word:")) return o.subjects.has(name.slice(5));
   if (o.beforeStart && name.startsWith("option:")) return false;
+  if (name.startsWith("env:") && !concerns(name.slice(4), o.program)) return false;
   return !name.startsWith("run:");
 }
 
@@ -150,7 +165,7 @@ export function findTrigger(exp: Experience, o: TriggerOptions): Trigger | null 
     const t = refine(exp, c.run, failed, o);
     if (!t || t.sessions < o.minSessions) continue;
     // Between equals, the more general statement wins.
-    const general = 1 - 0.07 * (exp.factName(c.run).split(" ").length - 1);
+    const general = 1 - 0.07 * (exp.factName(c.run).split(" ").length - 1) - 0.05 * (t.present.length + t.absent.length);
     const score = t.precision * Math.sqrt(t.sessions) * (c.blame / mostBlamed) * general;
     if (score > bestScore + 1e-9) {
       best = t;
@@ -205,6 +220,7 @@ function refine(exp: Experience, run: number, failed: Set<number>, o: TriggerOpt
     const isFailed = failed.has(a);
     if (!isFailed && taken > MAX_STEPS_PER_RUN) continue;
     if (!o.inScope(a)) continue;
+    if (!isFailed && exp.isMuted(step)) continue;
     const info = exp.actions[a];
     // It never ran, or something else broke first: this says nothing either way.
     if (!isFailed && (info.verdict === "refused" || info.verdict === "mistake")) continue;
@@ -213,11 +229,13 @@ function refine(exp: Experience, run: number, failed: Set<number>, o: TriggerOpt
     if (g) g.steps.push(step);
     else groups.set(a, { action: a, failed: isFailed, weight: exp.weight(a, o.now), session: info.session, thread: info.thread, steps: [step] });
   }
-  let all = [...groups.values()].sort((a, b) => a.action - b.action);
+  const everything = [...groups.values()].sort((a, b) => a.action - b.action);
+  let all = everything;
   let live = attempts(all);
   const words = [...o.subjects].map((w) => exp.factId(`word:${w}`)).filter((f) => f !== undefined);
   const present: number[] = [];
   const absent: number[] = [];
+  const scope = { ...o, program: exp.factName(run).slice(4).split(" ")[0] };
   const enough = Math.min(o.minSessions, failingSessions(live));
   // The error names something ("No module named X") and the failing steps
   // mention it: that is the first condition to look at.
@@ -269,12 +287,12 @@ function refine(exp: Experience, run: number, failed: Set<number>, o: TriggerOpt
     };
     for (const [f, w] of withFact) {
       const name = exp.factName(f);
-      if (!usable(name, o)) continue;
+      if (!usable(name, scope)) continue;
       if (present.length < MAX_PRESENT && w.right >= now.right * (name.startsWith("option:") ? 0.8 : 0.6) && !NEVER_A_CAUSE.test(name) && wrongs - w.worked >= MIN_SPARED) {
         offer(f, true, w);
       }
       const u = without.get(f);
-      if (u && absent.length < MAX_ABSENT && ADDABLE.test(name) && u.worked >= MIN_SPARED) {
+      if (u && absent.length < MAX_ABSENT && ADDABLE.test(name) && !name.startsWith("after:") && u.worked >= MIN_SPARED) {
         const after = { right: now.right - u.right, wrong: now.wrong - u.wrong };
         if (after.right >= now.right * 0.85) offer(f, false, after);
       }
@@ -294,6 +312,21 @@ function refine(exp: Experience, run: number, failed: Set<number>, o: TriggerOpt
     all = next.kept;
     live = next.live;
     now = sharesOf(live);
+  }
+  // A later condition can make an earlier one pointless. Fewer say it better.
+  const fit = (p: number[], n: number[]) =>
+    attempts(everything.map((g) => ({ ...g, steps: g.steps.filter((s) => p.every((f) => exp.has(s, f)) && !n.some((f) => exp.has(s, f))) })).filter((g) => g.steps.length > 0));
+  for (const list of [absent, present]) {
+    for (const f of [...list]) {
+      if (present.length + absent.length < 2) break;
+      if (words.includes(f)) continue;
+      const rest = fit(present.filter((x) => x !== f), absent.filter((x) => x !== f));
+      const then = sharesOf(rest);
+      if (belief(then) < belief(now) - 0.01) continue;
+      list.splice(list.indexOf(f), 1);
+      live = rest;
+      now = then;
+    }
   }
   // Scored the way it would have been used: one warning, before the first try.
   const first = live.filter((g) => g.first);

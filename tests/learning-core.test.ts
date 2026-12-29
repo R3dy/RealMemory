@@ -79,6 +79,16 @@ describe("reading shell commands", () => {
     expect(describeAction({ tool: "bash", command: "node /tmp/x.mjs", folder: "/home/sam/shop" }).described[0].facts).toContain("shape:file from another folder");
   });
 
+  it("hands a program the words that braces stand for, and leaves out names made up to type less", () => {
+    expect(steps("tail -2 logs/{api,web}.log")[0].args).toEqual(["-2", "logs/api.log", "logs/web.log"]);
+    expect(steps("echo '{a,b}'")[0].args).toEqual(["{a,b}"]);
+    const facts = (c: string) => describeAction({ tool: "bash", command: c, folder: "/home/sam/shop" }).described.at(-1)!.facts;
+    const f = facts("export W=/srv/x repo=/srv/y SHOP_MODE=test; cd $W; acme run");
+    expect([...f].filter((x) => x.startsWith("env:"))).toEqual(["env:SHOP_MODE=test"]);
+    expect(facts("source vars").has("shape:file named without a folder")).toBe(true);
+    expect(facts(". ./vars").has("shape:file named without a folder")).toBe(false);
+  });
+
   it("survives commands it cannot make sense of", () => {
     for (const c of ["", "((", "echo 'open", 'echo "open', "cat <<EOF", "a() {", "$(", "| | &&", "x".repeat(20_000)]) expect(() => steps(c)).not.toThrow();
   });
@@ -133,6 +143,21 @@ describe("telling mistakes from everything else", () => {
   it("ignores code and prose that merely mention errors", () => {
     for (const l of ['  error: "The order failed",', "const { data, error } = await load();", "The build failed last week.", "error ? <Alert /> : null"]) expect(mayComplain(l.trim())).toBe(false);
     expect(mayComplain("bash: line 3: acme: command not found")).toBe(true);
+  });
+
+  it("takes a look at a file that is not there for an answer", () => {
+    expect(verdict(did("s", "cat notes/todo.md", "cat: notes/todo.md: No such file or directory"))).toBe("noise");
+    expect(verdict(did("s", "ls /srv/x; pwd", "ls: cannot access '/srv/x': No such file or directory", { report: "ok", exitCode: 0 }))).toBe("worked");
+    expect(verdict(did("s", "acme deploy", "acme: config.yml: No such file or directory"))).toBe("mistake");
+  });
+
+  it("only takes advice from the tool, not from what the agent typed", () => {
+    const own = errorLines("acme: unknown option --fast\nrun `acme run` slowly", "acme run --fast # run `acme run` slowly", new Set(["acme"]));
+    expect(own[0].advice).toBeNull();
+    const [e] = errorLines("fatal: the vault is locked\nTo add a key, call:\n\nacme vault open", "acme sync", new Set(["acme"]));
+    expect(e.advice).toBe("To add a key, call: acme vault open");
+    const [cut] = errorLines("fatal: the vault is locked\nTo add a key, call:\nfatal: the vault is locked", "acme sync", new Set(["acme"]));
+    expect(cut.advice).toBeNull();
   });
 
   it("gives one mistake one name, whatever the path, number or shell", () => {
@@ -249,6 +274,55 @@ describe("learning", () => {
     expect(warn(l, "e", "acme order view 1 --json shipDate", other)).toEqual([]);
     l.observe(did("e", "acme order view 1 --json shipDate", NO_FIELD, other));
     expect(warn(l, "f", "acme order view 1 --json shipDate", other)).toHaveLength(1);
+  });
+
+  it("makes no lesson of files that were not there or bugs in throwaway scripts", () => {
+    const l = new Learner();
+    background(l);
+    for (const [i, s] of ["a", "b", "c", "d", "e"].entries()) {
+      l.observe(did(s, `cat part-${i}.md`, `cat: part-${i}.md: No such file or directory`));
+      l.observe(did(s, `node tools/step${i}.mjs`, `Error: Cannot find module '/home/sam/shop/tools/step${i}.mjs'`));
+      l.observe(did(s, `python3 - <<'PY'\nprint(row['k${i}'])\nPY`, `KeyError: 'k${i}'`));
+    }
+    expect(l.lessons().filter((x) => x.stage === "confirmed")).toEqual([]);
+  });
+
+  it("names the program to use when one is not installed", () => {
+    const l = new Learner();
+    background(l);
+    for (const s of ["a", "b", "c", "d"]) {
+      l.observe(did(s, `shopctl report sales.csv week${s}.csv`, "bash: line 1: shopctl: command not found"));
+      l.observe(did(s, `shopctl3 report sales.csv week${s}.csv`));
+    }
+    const [w] = warn(l, "e", "shopctl report sales.csv other.csv");
+    expect(w.text).toContain("`shopctl3");
+  });
+
+  it("does not offer looking at something in place of changing it", () => {
+    const l = new Learner();
+    background(l);
+    for (let i = 0; i < 4; i++) l.observe(did(`calm-${i}`, "acme order list"));
+    for (const s of ["a", "b", "c", "d"]) {
+      l.observe(did(s, "acme order edit 7 --note late", "GraphQL: notes are retired"));
+      l.observe(did(s, "acme order view 7 --note"));
+    }
+    const lesson = l.lessons().find((x) => x.stage === "confirmed")!;
+    expect(lesson.fix.kind).toBe("unknown");
+  });
+
+  it("draws nothing from a command that threw its errors away", () => {
+    const l = new Learner();
+    background(l);
+    const NO = "acme: cannot merge several files";
+    for (const s of ["a", "b", "c"]) l.observe(did(s, "acme merge a.csv b.csv", NO));
+    const [w] = warn(l, "d", "acme merge x.csv y.csv");
+    expect(w).toBeDefined();
+    for (let i = 0; i < 5; i++) {
+      const a = did(`quiet-${i}`, "acme merge x.csv y.csv 2>/dev/null");
+      expect(l.advise(a)).toHaveLength(1);
+      l.observe(a);
+    }
+    expect(l.lesson(w.lessonId)).toMatchObject({ stage: "confirmed", wrong: 0 });
   });
 
   it("never blames the innocent command next to it", () => {

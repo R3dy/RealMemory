@@ -17,7 +17,7 @@ export interface ShellStep {
   globs: boolean;
   /** The program came from a variable that holds several words (`$G status`). */
   fromVariable: boolean;
-  /** Variables set for this step, by prefix or an earlier export. */
+  /** Variables set for this step, by prefix or an earlier export. Shorthand the command uses itself is left out. */
   env: string[];
   /** Folder it runs in, as far as the command tells. Null when unclear. */
   folder: string | null;
@@ -256,9 +256,17 @@ interface Scope {
   functions: Map<string, Token[]>;
 }
 
+/** `{before,after}.log` is two words to the program that gets it. */
+function braces<T extends { text: string; quoted: boolean }>(t: T): T[] {
+  const m = t.quoted ? null : /^([^{}]*)\{([^{}$]*,[^{}$]*)\}([^{}]*)$/.exec(t.text);
+  return m ? m[2].split(",").slice(0, 12).map((x) => ({ ...t, text: m[1] + x + m[3] })) : [t];
+}
+
 /** Every program a command runs, in order, nested ones included. */
 export function shellSteps(command: string, folder: string | null, home: string | null = null): ShellStep[] {
   const steps: ShellStep[] = [];
+  // `W=/tmp/x; cat $W/log`: W is the agent's own shorthand, not a setting.
+  const shorthand = new Set([...command.matchAll(/\$\{?(\w+)/g)].map((m) => m[1]));
   /** Files written earlier in this command, by path. */
   const written = new Map<string, string>();
   const inner = (s: Scope): Scope => ({ vars: new Map(s.vars), exported: [...s.exported], functions: new Map(s.functions) });
@@ -335,7 +343,7 @@ export function shellSteps(command: string, folder: string | null, home: string 
           rest = [...parts.slice(1).map((text) => ({ text, kind: "word" as const, quoted: true, glob: false })), ...rest];
         }
       }
-      const program = head.replace(/^.*\//, "");
+      const program = head === "." ? "source" : head.replace(/^.*\//, "");
       if (!program || KEYWORDS.has(program)) return;
       if (program === "cd" || program === "pushd") {
         const to = rest.find((t) => !t.text.startsWith("-"));
@@ -343,6 +351,7 @@ export function shellSteps(command: string, folder: string | null, home: string 
         at = path === null ? null : joinPath(at, path, home);
       }
       let here = at;
+      rest = rest.flatMap(braces);
       const args = rest.map((t) => expand(t.text, vars, at) ?? t.text);
       const dir = program === "git" ? args.indexOf("-C") : -1;
       if (dir >= 0 && args[dir + 1]) here = args[dir + 1].includes("$") ? null : joinPath(at, args[dir + 1], home);
@@ -353,7 +362,7 @@ export function shellSteps(command: string, folder: string | null, home: string 
         args,
         globs: rest.some((t) => t.glob && !t.quoted),
         fromVariable,
-        env: [...new Set([...exported, ...env])],
+        env: [...new Set([...exported, ...env])].filter((e) => !shorthand.has(e.split("=")[0])),
         folder: here,
         wrappers,
         programFolder: head.includes("/") ? head.slice(0, head.lastIndexOf("/")) || "/" : null,

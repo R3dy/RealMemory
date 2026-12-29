@@ -1,6 +1,6 @@
 import type { Experience } from "./experience";
 import { EVERYDAY } from "./features";
-import { ADDABLE, matches, type Trigger } from "./triggers";
+import { ADDABLE, madeFor, matches, type Trigger } from "./triggers";
 
 /** What to do instead, and how well that is known. */
 export interface Fix {
@@ -13,10 +13,23 @@ export interface Fix {
 
 export const UNKNOWN_FIX: Fix = { kind: "unknown", facts: [], sessions: 0 };
 
+/** `gh pr view`, `git status`: steps that only look. */
+const LOOKS = /^run:\S+(?: \S+)? (?:view|list|ls|status|show|get|diff|log|info|describe|search|check|checks|rev-parse|version|help)$/;
 const LOOK_AHEAD = 15;
 const LOOK_AHEAD_MS = 45 * 60_000;
 /** Things it can leave out. */
 const DROPPABLE = /^(?:option|env|through|from|shape):(?!hidden error output)/;
+/** Shapes that go wrong by themselves, so the contrast alone is enough. */
+const SHAPES_THAT_FAIL = new Set(["shape:command kept in a variable", "shape:file from another folder", "shape:unquoted wildcard", "shape:file named without a folder", "shape:several arguments"]);
+
+/** What the error itself gives away about the way out. */
+export interface Said {
+  /** Something it does not accept ("unknown field X"): leave that out. */
+  rejected: string | null;
+  /** The program is not installed, so no option can help: use another. */
+  isMissing: boolean;
+}
+
 interface Recovery {
   session: string;
   failed: number;
@@ -60,10 +73,9 @@ function recoveries(exp: Experience, failures: number[], trigger: Trigger, cause
  *
  * A change only counts when it shows up after the failure in at least two
  * sessions, or when working steps of this kind generally have it. Otherwise the
- * honest answer is that the fix is not known. `rejected` is what the error said
- * it does not accept ("unknown field X"), so leaving it out is the way.
+ * honest answer is that the fix is not known.
  */
-export function findFix(exp: Experience, failures: number[], trigger: Trigger, causes: Set<number>, advice: string | null, rejected: string | null = null): Fix {
+export function findFix(exp: Experience, failures: number[], trigger: Trigger, causes: Set<number>, advice: string | null, said: Said = { rejected: null, isMissing: false }): Fix {
   const { found, after } = recoveries(exp, failures, trigger, causes);
   const added = new Map<string, Set<string>>();
   const dropped = new Map<string, Set<string>>();
@@ -90,9 +102,22 @@ export function findFix(exp: Experience, failures: number[], trigger: Trigger, c
     if (!changed) unchanged.push(r);
   }
 
+  const rejected = trigger.present.map((f) => exp.factName(f)).find((n) => said.rejected !== null && (n === `word:${said.rejected}` || n === `option:${said.rejected}`));
+  if (rejected) return { kind: "without", facts: [rejected], sessions: dropped.get(rejected)?.size ?? 0 };
+  const instead = () => findInstead(exp, failures, trigger, causes, after);
+  if (said.isMissing) {
+    const other = instead();
+    if (other) return other;
+  }
+
   // Working steps of this kind have it, failing ones do not: the clearest sign.
-  // An earlier step only counts when agents really added it after failing.
-  const contrast = trigger.absent.map((f) => exp.factName(f)).filter((n) => !n.startsWith("after:") || (added.get(n)?.size ?? 0) >= 2);
+  // Other settings and earlier steps are often there for another reason, so they
+  // only count when agents really added them after failing.
+  const program = exp.factName(trigger.run).slice(4).split(" ")[0];
+  const meant = (n: string) => n.startsWith("option:") || (n.startsWith("env:") && madeFor(n.slice(4), program));
+  const contrast = trigger.absent
+    .map((f) => exp.factName(f))
+    .filter((n) => (added.get(n)?.size ?? 0) >= 2 || (meant(n) && howOftenFails(exp, trigger, n, causes).agents >= 3));
   const enough = Math.max(2, Math.ceil(found.length * 0.3));
   const strong = [...added.entries()]
     .map(([name, s]) => ({ name, sessions: s.size, fails: howOftenFails(exp, trigger, name, causes) }))
@@ -104,7 +129,7 @@ export function findFix(exp: Experience, failures: number[], trigger: Trigger, c
   if (contrast.length) return withFacts([...new Set([...contrast, ...strong])]);
 
   // The other way round: failing steps have it and those that work do not.
-  const culprits = trigger.present.map((f) => exp.factName(f)).filter((n) => DROPPABLE.test(n) || n === `word:${rejected}`);
+  const culprits = trigger.present.map((f) => exp.factName(f)).filter((n) => DROPPABLE.test(n) && ((dropped.get(n)?.size ?? 0) >= 2 || SHAPES_THAT_FAIL.has(n)));
   if (culprits.length) return { kind: "without", facts: culprits.slice(0, 1), sessions: dropped.get(culprits[0])?.size ?? 0 };
   if (strong.length) return withFacts(strong);
 
@@ -122,8 +147,15 @@ export function findFix(exp: Experience, failures: number[], trigger: Trigger, c
     if (step) return { kind: "first", facts: [step.name], sessions: step.sessions };
   }
 
-  // What agents switched to instead: the same program used another way, or
-  // another one given the same things to work on.
+  if (advice) return { kind: "advice", facts: [advice], sessions: 0 };
+  return instead() ?? UNKNOWN_FIX;
+}
+
+/**
+ * What agents switched to: the same program used another way, or another one
+ * given the same things to work on.
+ */
+function findInstead(exp: Experience, failures: number[], trigger: Trigger, causes: Set<number>, after: Map<string, number[]>): Fix | null {
   const program = exp.factName(trigger.run).split(" ")[0];
   const words = (step: number) => [...exp.factsOf(step)].filter((f) => exp.factName(f).startsWith("word:"));
   const workedOn = new Map<string, Set<number>>();
@@ -142,10 +174,8 @@ export function findFix(exp: Experience, failures: number[], trigger: Trigger, c
       }
     }
   }
-  if (advice) return { kind: "advice", facts: [advice], sessions: 0 };
-  const other = standsOut(exp, switched, after.size, trigger, usual);
-  if (other) return { kind: "instead", facts: [other.name], sessions: other.sessions };
-  return UNKNOWN_FIX;
+  const other = standsOut(exp, switched, after.size, trigger, usuallyFollows(exp, trigger, causes));
+  return other && { kind: "instead", facts: [other.name], sessions: other.sessions };
 }
 
 function addRun(exp: Experience, step: number, into: Map<string, Set<string>>, session: string): void {
@@ -178,26 +208,31 @@ function usuallyFollows(exp: Experience, trigger: Trigger, causes: Set<number>):
 /** A step that follows these failures far more often than it follows the same thing working. */
 function standsOut(exp: Experience, seen: Map<string, Set<string>>, sessions: number, trigger: Trigger, usual: (name: string) => number): { name: string; sessions: number } | null {
   const own = exp.factName(trigger.run);
+  const changes = !LOOKS.test(own);
   let best: { name: string; sessions: number } | null = null;
   for (const [name, s] of seen) {
-    if (s.size < 3 || s.size < sessions * 0.5 || own.startsWith(name) || name.startsWith(own)) continue;
+    if (s.size < 3 || s.size < sessions * 0.5 || `${own} `.startsWith(`${name} `) || `${name} `.startsWith(`${own} `)) continue;
     if (s.size / sessions < 2 * usual(name)) continue;
+    // Looking at something is how agents check a change, not how they make it.
+    if (changes && LOOKS.test(name)) continue;
     if (!best || s.size > best.sessions || (s.size === best.sessions && name.length > best.name.length)) best = { name, sessions: s.size };
   }
   return best;
 }
 
-/** How often steps of this kind that have a fact still fail this way. */
-function howOftenFails(exp: Experience, trigger: Trigger, name: string, causes: Set<number>): { failed: number; total: number } {
+/** How often steps of this kind that have a fact still fail this way, and for how many agents they worked. */
+function howOftenFails(exp: Experience, trigger: Trigger, name: string, causes: Set<number>): { failed: number; total: number; agents: number } {
   const id = exp.factId(name);
-  if (id === undefined) return { failed: 0, total: 0 };
-  const run = exp.stepsWith(trigger.run);
+  const agents = new Set<string>();
   let failed = 0;
   let total = 0;
+  const run = id === undefined ? [] : exp.stepsWith(trigger.run);
   for (let i = run.length - 1; i >= 0 && total < 400; i--) {
-    if (!exp.has(run[i], id)) continue;
+    if (!exp.has(run[i], id!)) continue;
     total++;
-    if (exp.actions[exp.actionOf(run[i])].causes.some((c) => causes.has(c))) failed++;
+    const a = exp.actions[exp.actionOf(run[i])];
+    if (a.causes.some((c) => causes.has(c))) failed++;
+    else agents.add(a.thread);
   }
-  return { failed, total };
+  return { failed, total, agents: agents.size };
 }

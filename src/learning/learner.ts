@@ -1,5 +1,5 @@
 import type { AgentAction } from "./action";
-import { errorLines, judge, type ErrorLine, type Verdict } from "./errors";
+import { errorLines, isNotThere, judge, type ErrorLine, type Verdict } from "./errors";
 import { Experience } from "./experience";
 import { describeAction, type DescribedStep } from "./features";
 import { findFix, UNKNOWN_FIX, type Fix } from "./fixes";
@@ -67,6 +67,11 @@ interface Cause {
   advice: Map<string, number>;
   /** The program that put its name in front of the complaint, or "shell". */
   named: string | null;
+  /** The different things it was about, up to a point. */
+  about: Set<string>;
+  /** Conversations it hit, and how often. */
+  threads: Set<string>;
+  hits: number;
   /** The same complaint about one particular thing ("No module named PIL"). */
   special: Set<number>;
   /** This cause and others that turned out to be the same mistake in other words. */
@@ -153,10 +158,10 @@ export class Learner {
     for (const step of described) {
       for (const run of step.runs) {
         for (const rule of this.byRun.get(run) ?? []) {
-          if (seen.has(rule) || !this.speaks(rule, action.project, thread, action.startedAt)) continue;
-          if (!wouldMatch(this.experience, step.facts, rule.lesson.trigger!)) continue;
+          if (seen.has(rule) || !rule.lesson.trigger || !wouldMatch(this.experience, step.facts, rule.lesson.trigger)) continue;
+          if (!this.speaks(rule, action.project, thread, action.startedAt)) continue;
           seen.add(rule);
-          hits.push({ rule, confidence: rule.lesson.trigger!.precision });
+          hits.push({ rule, confidence: rule.lesson.trigger.precision });
         }
       }
     }
@@ -191,11 +196,19 @@ export class Learner {
   }
 
   private workedFor(thread: string, trigger: Trigger): boolean {
-    const exp = this.experience;
-    return exp.inThread(thread).some((a) => {
-      const { verdict, causes } = exp.actions[a];
-      return verdict !== "mistake" && verdict !== "refused" && causes.length === 0 && this.triggerMatches(a, trigger);
-    });
+    return this.experience.workedIn(thread, trigger.run).some((s) => !this.experience.isMuted(s) && matches(this.experience, s, trigger));
+  }
+
+  /** Whether an action threw away the errors of every step a lesson is about. */
+  private isUnknown(action: number, trigger: Trigger): boolean {
+    const { firstStep, lastStep } = this.experience.actions[action];
+    let some = false;
+    for (let s = firstStep; s < lastStep; s++) {
+      if (!matches(this.experience, s, trigger)) continue;
+      if (!this.experience.isMuted(s)) return false;
+      some = true;
+    }
+    return some;
   }
 
   private triggerMatches(action: number, trigger: Trigger): boolean {
@@ -214,7 +227,7 @@ export class Learner {
 
     const causes = new Set<number>();
     if (verdict === "mistake" || verdict === "unsure") {
-      for (const l of lines) for (const c of this.causesOf(l).map((id) => this.causes[id].joined)) {
+      for (const l of lines) if (l.kind === "tool") for (const c of this.causesOf(l).map((id) => this.causes[id].joined)) {
         causes.add(c);
         const advice = this.causes[c].advice;
         if (l.advice) advice.set(l.advice, (advice.get(l.advice) ?? 0) + 1);
@@ -239,9 +252,22 @@ export class Learner {
     const learned: string[] = [];
     for (const c of causes) {
       // Learning about one cause can join another one to it.
-      if (this.causes[c].joined === c && this.causes[c].failures > 0) learned.push(...this.learn(c, action.endedAt));
+      if (this.causes[c].joined === c && this.causes[c].failures > 0 && this.saysMore(c, index)) learned.push(...this.learn(c, action.endedAt));
     }
     return { verdict, hidden: verdict === "unsure" && [...causes].some((c) => this.causes[c].failures > 0), surprise, causedBy: this.lessonsFor(this.experience.actions[index].causes), learned };
+  }
+
+  /**
+   * Whether one more failure can change a lesson. An agent that fails the same
+   * way for the tenth time tells nothing new; another agent does.
+   */
+  private saysMore(causeId: number, action: number): boolean {
+    const cause = this.causes[causeId];
+    const { thread } = this.experience.actions[action];
+    const isNew = !cause.threads.has(thread);
+    cause.threads.add(thread);
+    cause.hits++;
+    return isNew || cause.hits <= 8 || cause.hits % 25 === 0;
   }
 
   /** Lessons about any of these causes. */
@@ -262,6 +288,8 @@ export class Learner {
   /** The general cause of a line and, when it names something, the specific one. */
   private causesOf(line: ErrorLine): number[] {
     const out = [this.generalCause(line)];
+    const { about } = this.causes[out[0]];
+    if (line.subject && about.size < 50) about.add(line.subject);
     if (line.subject && /^[^\s/]{2,}$/.test(line.subject)) {
       const key = `${line.cause}\u0000${line.subject}`;
       let id = this.bySpecific.get(key);
@@ -307,6 +335,9 @@ export class Learner {
       failures: 0,
       advice: new Map(),
       named: line.program,
+      about: new Set(),
+      threads: new Set(),
+      hits: 0,
       special: new Set(),
       members: [id],
       joined: id,
@@ -330,6 +361,8 @@ export class Learner {
       if (causes.has(rule.cause)) {
         rule.lesson.right = ++state.right;
         state.missed = 0;
+      } else if (rule.lesson.trigger && this.isUnknown(index, rule.lesson.trigger)) {
+        continue;
       } else {
         rule.lesson.wrong = ++state.wrong;
         state.missed++;
@@ -357,6 +390,7 @@ export class Learner {
       causes: [...cause.forms.entries()].sort((a, b) => b[1] - a[1]).map(([f]) => f).slice(0, 4),
       subject: cause.subject,
     };
+    const isMissing = /command not found: <word>/.test(base.causes[0]);
     const rejected = /\b(?:unknown|unrecognized|invalid|illegal|unsupported|unexpected)\b/i.test(base.causes[0]) ? cause.subject : null;
     const changed: string[] = [];
     const had = new Set([...this.rules.values()].filter((r) => r.cause === causeId).map((r) => r.lesson.id));
@@ -367,14 +401,19 @@ export class Learner {
       return [seed];
     };
     if (sessions.size < 2) return noteOnly();
-    // Nearly always about one particular thing: that lesson says it better.
-    if ([...cause.special].some((c) => exp.withCause(c).length >= all.length * 0.8)) {
+    const about = new Set([...cause.about].map((s) => s.replace(/^.*\//, "")));
+    // "X was not there", about many an X, needs to say when before it says anything.
+    const varied = cause.subject === null && about.size >= 2 && isNotThere(base.causes[0]);
+    // "X was not there", with another X each time, is no pattern. Each X has its own lesson.
+    if (cause.subject === null && isNotThere(base.causes[0]) && !base.causes[0].includes("<words>") && cause.about.size >= 3 && cause.about.size >= Math.min(all.length, 50) * 0.3) return noteOnly();
+    // Mostly about one particular thing: that lesson says it better.
+    if ([...cause.special].some((c) => exp.withCause(c).length >= all.length * (varied ? 0.5 : 0.8))) {
       for (const id of had) this.drop(id);
       return [];
     }
     let left = all;
     const skip = new Set<string>();
-    const subjects = new Set(cause.subject ? [cause.subject] : []);
+    const subjects = new Set(cause.subject ? [cause.subject] : about.size === 1 ? about : []);
     const verb = /(?:failed|unable) to (\w+)|(?:could not|cannot|can't) (\w+)/i.exec([...cause.forms.keys()][0])?.slice(1).find(Boolean) ?? null;
     for (let n = 0; n < MAX_TRIGGERS; n++) {
       const trigger = findTrigger(exp, {
@@ -399,7 +438,8 @@ export class Learner {
       const covered = left.filter((a) => this.triggerMatches(a, trigger));
       const known = this.states.get(id);
       const before = known?.confirmed;
-      const speaks = trigger.precision >= this.speakAt && (known?.missed ?? 0) < MAX_MISSED;
+      const vague = varied && !trigger.present.length && !trigger.absent.length;
+      const speaks = !vague && trigger.precision >= this.speakAt && (known?.missed ?? 0) < MAX_MISSED;
       if (!speaks) skip.add(program);
       // A leftover without a clear pattern is not worth a lesson of its own.
       if (!speaks && !before && changed.length) continue;
@@ -407,7 +447,7 @@ export class Learner {
         ...base,
         stage: speaks ? "confirmed" : before ? "quiet" : "tentative",
         trigger,
-        fix: speaks || before ? findFix(exp, covered, trigger, same, advice, rejected) : UNKNOWN_FIX,
+        fix: speaks || before ? findFix(exp, covered, trigger, same, advice, { rejected, isMissing }) : UNKNOWN_FIX,
         evidence: covered,
         sessions: trigger.sessions,
       });

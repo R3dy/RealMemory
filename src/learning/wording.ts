@@ -46,6 +46,7 @@ const WITHOUT: Record<string, string> = {
   "shape:file from another folder": "keep the file inside the project folder and run it from there",
   "shape:unquoted wildcard": "put quotes around the wildcard",
   "shape:several arguments": "run it once per argument",
+  "shape:file named without a folder": "say which folder the file is in, such as `./name`",
   "shape:inline script": "put the script in a file and run that",
 };
 

@@ -21,6 +21,12 @@ export interface ErrorLine {
   subject: string | null;
   /** What the tool itself suggests, right next to the complaint. */
   advice: string | null;
+  /**
+   * "tool": something about how a tool was used, which can be learned from.
+   * "code": a bug inside a script, which is as different each time as the script.
+   * "look": a look at a file that was not there, which is an answer.
+   */
+  kind: "tool" | "code" | "look";
 }
 
 /** What an action's outcome means for learning. */
@@ -39,6 +45,8 @@ export type Verdict =
   | "unsure";
 
 const SHELL = /^(?:\(eval\)|\/?(?:[\w./-]*\/)?(?:zsh|bash|sh|dash)|zsh)(?::\s*(?:line )?\d+)?:\s*(?:\d+:\s*)?(?:line \d+:\s*)?(.+)$/;
+/** What the shell runs itself, so a complaint in its name is about that step. */
+const BUILTIN = /^(source|\.|cd|export|read|eval|trap|unset|declare): /;
 const EXCEPTION = /^(?:\w+\.)*(\w*(?:Error|Exception|Interrupt|Warning|Exit|NotFound|Timeout))(?: \[(\w+)\])?: (.+)$/;
 const FATAL = /^(?:\[?(?:error|fatal|err!?|failed|failure|panic)\]?:|npm (?:ERR!|error)|error(?:\[[\w-]+\]| TS\d+)?:|E: |GraphQL: |HTTP \d{3}\b|✘ \[ERROR\]|X )\s*(.+)$/i;
 const SHOUTED = /^(?:ERROR|FATAL)[: ]\s*(.{6,})$/;
@@ -58,13 +66,25 @@ const CHECKERS =
 const SETUP =
   /cannot find (?:module|package)|no module named|err_module_not_found|command not found|not found: |unknown (?:option|flag|argument|command)|no such file|enoent|eacces|permission denied|eaddrinuse|address already in use|not installed|missing script|invalid name|could not determine executable|no test files|dubious ownership|out of memory|enospc|no space left/i;
 
+const LOOKERS = new Set("ls cat head tail wc grep egrep rg sed awk stat file du find diff cmp less more jq tree readlink realpath md5sum sha256sum nl".split(" "));
+const NOT_THERE = /no such file|cannot (?:access|open|find)|does not exist|not found|enoent|no module named|unknown revision|not a valid/i;
+const CODE_BUG = /^(?:Key|Type|Attribute|Index|Name|Value|Reference|Syntax|Range|ZeroDivision|UnboundLocal|Indentation|JSONDecode|Unicode\w*|Assertion)Error\b/;
+
+/** Whether a cause says that something was not there. */
+export const isNotThere = (cause: string) => NOT_THERE.test(cause);
+
+function kindOf(text: string, program: string | null): ErrorLine["kind"] {
+  if (program && LOOKERS.has(program) && NOT_THERE.test(text)) return "look";
+  return CODE_BUG.test(text) ? "code" : "tool";
+}
+
 const KILLED = new Set([124, 129, 130, 137, 143, 144]);
 
 /** Mask what differs between two runs of the same mistake. */
 export function maskCause(line: string, command: string): { cause: string; subject: string | null } {
   let subject: string | null = null;
   const keep = (s: string) => {
-    const t = s.trim();
+    const t = s.trim().replace(/[:,]+$/, "");
     if (!subject && t && t.length <= 60 && !/^[\d\s.:]+$/.test(t)) subject = t;
   };
   let s = line
@@ -138,7 +158,7 @@ export function errorLines(output: string, command: string, programs: Set<string
     const { cause, subject } = maskCause(text, command);
     if (cause.length < 6 || seen.has(cause) || found.length >= 8) return;
     seen.add(cause);
-    found.push({ text: text.slice(0, 240), cause, program, subject, advice: findAdvice(all, at) });
+    found.push({ text: text.slice(0, 240), cause, program, subject, advice: findAdvice(all, at, command), kind: kindOf(text, program) });
   };
   for (at = 0; at < all.length; at++) {
     const line = all[at];
@@ -146,7 +166,8 @@ export function errorLines(output: string, command: string, programs: Set<string
     const text = plain(line);
     const shell = SHELL.exec(text);
     if (shell && COMPLAINT.test(shell[1])) {
-      add(shell[1], "shell");
+      const own = BUILTIN.exec(shell[1])?.[1].replace(/^\.$/, "source");
+      add(shell[1], own && programs.has(own) ? own : "shell");
       continue;
     }
     const exception = EXCEPTION.exec(text);
@@ -178,15 +199,17 @@ export function errorLines(output: string, command: string, programs: Set<string
 }
 
 const ADVICE =
-  /^(?:to (?:add|fix|allow|resolve|use|install|run)\b.{5,}|(?:please )?(?:use|try|run|install|add|set|pass|specify)\b.{8,}|did you mean\b.{4,}|(?:hint|next step): .{8,}|.*\bis not available\b.{0,30}[\u2014-].{8,}|.*\b(?:try|run|use) [`'"].{4,})/i;
+  /^(?:to (?:add|fix|allow|resolve|use|install|run)\b.{5,}|(?:please )?(?:use|try|run|install|add|set|pass|specify) (?![-(=]).{8,}|did you mean\b.{4,}|(?:hint|next step): .{8,}|.*\bis not available\b.{0,30}[\u2014-].{8,}|.*\b(?:try|run|use) [`'"].{4,})/i;
 
 /** The tool's own suggestion on the complaint's line or just below it. */
-function findAdvice(lines: string[], from: number): string | null {
+function findAdvice(lines: string[], from: number, command: string): string | null {
   for (let i = from; i < Math.min(lines.length, from + 5); i++) {
     const l = lines[i].replace(/^<tool_use_error>|<\/tool_use_error>$/g, "").replace(/^Error: /, "");
-    if (l.length > 300 || !ADVICE.test(l)) continue;
+    // What the agent typed itself is not the tool talking.
+    if (l.length > 300 || !ADVICE.test(l) || command.includes(l)) continue;
     // "To add an exception, call:" is followed by the command itself.
     const next = l.endsWith(":") ? lines.slice(i + 1, i + 3).find((x) => x.length > 0) : undefined;
+    if (l.endsWith(":") && (!next || mayComplain(next))) continue;
     const text = (next ? `${l} ${next}` : l).replace(/(?:~|\.{1,2})?(?:\/[\w.@~+-]+){2,}\/?/g, "<path>").replace(/https?:\/\/\S+/g, "<url>");
     return text.slice(0, 220);
   }
@@ -208,13 +231,13 @@ export function judge(action: AgentAction, steps: ShellStep[], lines: ErrorLine[
   const found = lines.length > 0 && (lines.every((l) => ASSERTION.test(l.text)) || (checkerRan(steps) && !crashed && !lines.some((l) => SETUP.test(l.text))));
   if (action.report === "ok") {
     if (action.hiddenFailure) return lines.length ? "mistake" : "unsure";
-    return !lines.length ? "worked" : found ? "finding" : "unsure";
+    return lines.every((l) => l.kind === "look") ? "worked" : found ? "finding" : "unsure";
   }
   if (action.benign) return "noise";
   if (action.exitCode && KILLED.has(action.exitCode)) return "noise";
   // Only a shell's exit code is ambiguous. Other tools say plainly that they failed.
   if (action.command === undefined) return "mistake";
-  if (!lines.length) return checkerRan(steps) ? "finding" : "noise";
+  if (lines.every((l) => l.kind === "look")) return checkerRan(steps) ? "finding" : "noise";
   if (found) return "finding";
   return "mistake";
 }
