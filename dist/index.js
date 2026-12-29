@@ -2,7 +2,7 @@ import {
   VERSION,
   createMcpTools,
   startMcpServer
-} from "./chunk-SUTTJ5NY.js";
+} from "./chunk-5HQKMM4D.js";
 import {
   classifyIntent,
   dynamicLimit,
@@ -15,7 +15,7 @@ import {
   loadConfig,
   scrubSecrets,
   validateConfig
-} from "./chunk-DEBPPPFI.js";
+} from "./chunk-TPCMJFWZ.js";
 import {
   cosineSimilarity,
   embeddingFromBuffer,

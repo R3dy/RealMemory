@@ -1777,7 +1777,8 @@ export class MemoryStore {
    * Recompute every active memory's composite weight and archive any whose
    * weight has dropped below the configured `archiveThreshold`. Age counts from
    * the last use (recall or reinforcement), or from creation when a memory was
-   * never used, so knowledge in regular use does not expire. Call this on a
+   * never used, so knowledge in regular use does not expire. What the user asked
+   * for ({@link askedFor}) has no age and is never archived here. Call this on a
    * timer in a long-lived app to keep the store from accumulating stale,
    * low-weight memories.
    */
@@ -1798,6 +1799,8 @@ export class MemoryStore {
         confidence: number;
       }>;
 
+    const asked = this.askedFor();
+    const now = new Date().toISOString();
     const archiveThreshold = this.archiveThreshold;
     const halfLifeDays = this.decayHalfLifeDays;
     const archiveStmt = db.prepare(
@@ -1806,9 +1809,10 @@ export class MemoryStore {
     const updateStmt = db.prepare(`UPDATE memories SET weight = ? WHERE id = ?`);
 
     for (const row of rows) {
+      const ageless = asked.has(row.id);
       const weight = computeWeight(
         {
-          createdAt: row.last_used_at ?? row.created_at,
+          createdAt: ageless ? now : row.last_used_at ?? row.created_at,
           accessCount: row.access_count,
           reinforcementCount: row.reinforcement_count,
           confidence: row.confidence,
@@ -1816,12 +1820,32 @@ export class MemoryStore {
         1.0,
         { decayHalfLifeDays: halfLifeDays },
       );
-      if (weight < archiveThreshold) {
+      if (weight < archiveThreshold && !ageless) {
         archiveStmt.run(weight, row.id);
       } else {
         updateStmt.run(weight, row.id);
       }
     }
+  }
+
+  /**
+   * Ids of what the user asked for, in every project: each preference, and
+   * whatever replaced it, whatever kind that is. RealMemory exists so people
+   * never have to tell an agent the same thing twice, so these hold until the
+   * user changes them. The replacement must last as long as the preference:
+   * if it wore off first, the old wish would come back into force.
+   */
+  askedFor(): Set<string> {
+    const rows = this.requireDb()
+      .prepare(
+        `WITH RECURSIVE asked(id) AS (
+           SELECT id FROM memories WHERE type = 'user_preference'
+           UNION
+           SELECT r.source_id FROM relationships r JOIN asked ON r.target_id = asked.id WHERE r.type = 'contradicts'
+         ) SELECT id FROM asked`,
+      )
+      .all() as Array<{ id: string }>;
+    return new Set(rows.map((r) => r.id));
   }
 
   /**

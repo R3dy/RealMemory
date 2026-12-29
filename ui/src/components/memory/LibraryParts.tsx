@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown } from 'lucide-react';
 import { FIRST_DIR, PAGE_SIZES, excerpt, pageNumbers, type FilterChoice, type LibraryRow, type PageInfo, type Sort, type SortCol } from '@/lib/library';
-import { STRENGTH_LABEL, daysUntilArchive, relativeTime } from '@/lib/memory-model';
+import { STRENGTH_LABEL, daysUntilArchive, neverFades, relativeTime } from '@/lib/memory-model';
 import { cn } from '@/lib/utils';
 import { TypeTag, WeightBar } from './parts';
 import './library.css';
@@ -25,7 +25,8 @@ function RowText({ text, terms }: { text: string; terms: string[] }) {
 /** Strength as a bar and a word, so it never depends on color alone. */
 function StrengthCell({ row }: { row: LibraryRow }) {
   const days = daysUntilArchive(row.m);
-  const hint = days === null ? 'Archived' : `Weight ${row.m.weight.toFixed(2)}. Archives in about ${Math.round(days)} days if nobody uses it again.`;
+  const next = days !== null ? `Archives in about ${Math.round(days)} days if nobody uses it again.` : neverFades(row.m) ? 'You asked for this, so it stays until you change it.' : '';
+  const hint = row.m.status === 'archived' ? 'Archived' : `Weight ${row.m.weight.toFixed(2)}. ${next}`;
   return (
     <span className={cn('rm-lib-strength', row.strength === 'weak' && 'is-weak')} title={hint}>
       <WeightBar weight={row.m.weight} archived={row.strength === 'archived'} className="w-11 shrink-0" />

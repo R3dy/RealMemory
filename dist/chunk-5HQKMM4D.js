@@ -5,7 +5,7 @@ import {
   generateUlid,
   loadConfig,
   providerName
-} from "./chunk-DEBPPPFI.js";
+} from "./chunk-TPCMJFWZ.js";
 import {
   archiveMemory,
   deweightMemory,
@@ -1638,7 +1638,7 @@ async function handleGraph(url, res, store) {
     store.connection().prepare("SELECT id, project_id FROM memories").all().map((r) => [r.id, r.project_id])
   );
   const slim = nodes.map((n) => ({ ...n, embedding: void 0, projectId: projectIds.get(n.id) ?? null }));
-  const decay = { days: store.settings.decayHalfLifeDays ?? 30, archiveBelow: store.settings.archiveThreshold ?? 0.05 };
+  const decay = { days: store.settings.decayHalfLifeDays ?? 30, archiveBelow: store.settings.archiveThreshold ?? 0.05, ageless: [...store.askedFor()] };
   sendJson(res, 200, { nodes: slim, edges, total, decay });
 }
 function applyStructuralFilters(nodes, f) {

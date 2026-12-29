@@ -1,4 +1,4 @@
-import { MemoryStoreConfig, StoreInput, Memory, MemoryWithRelations, ListQuery, ListResult, ForgetResult, MemoryType, RecallQuery, RecallResult, SearchQuery, SearchResult, RelationshipType, Relationship, UpdatePatch } from './types.cjs';
+import { MemoryStoreConfig, StoreInput, Memory, MemoryWithRelations, ListQuery, ListResult, ForgetResult, MemoryType, RecallQuery, RecallResult, SearchQuery, SearchResult, RelationshipType, Relationship, UpdatePatch } from './types.js';
 
 /**
  * Unified database connection interface — the common shape returned by
@@ -286,11 +286,20 @@ declare class MemoryStore {
      * Recompute every active memory's composite weight and archive any whose
      * weight has dropped below the configured `archiveThreshold`. Age counts from
      * the last use (recall or reinforcement), or from creation when a memory was
-     * never used, so knowledge in regular use does not expire. Call this on a
+     * never used, so knowledge in regular use does not expire. What the user asked
+     * for ({@link askedFor}) has no age and is never archived here. Call this on a
      * timer in a long-lived app to keep the store from accumulating stale,
      * low-weight memories.
      */
     decay(): Promise<void>;
+    /**
+     * Ids of what the user asked for, in every project: each preference, and
+     * whatever replaced it, whatever kind that is. RealMemory exists so people
+     * never have to tell an agent the same thing twice, so these hold until the
+     * user changes them. The replacement must last as long as the preference:
+     * if it wore off first, the old wish would come back into force.
+     */
+    askedFor(): Set<string>;
     /**
      * Record that memories were put to use without a recall (for example, listed
      * as rules in force), so their age restarts. Counts and weights are left

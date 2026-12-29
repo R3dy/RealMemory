@@ -330,7 +330,7 @@ export default function Home() {
           ) : (
             <>
               Each column is one thing your agents remember, on one island per {groupedBy === 'project' ? 'project' : 'kind'}. Taller is stronger.{' '}
-              <span className="text-red-soft">Red tops</span> were recalled, added or changed in the last few hours. What goes unused sinks and archives itself.
+              <span className="text-red-soft">Red tops</span> were recalled, added or changed in the last few hours. What goes unused sinks and archives itself, except your preferences.
             </>
           )}
         </p>
@@ -509,6 +509,7 @@ function Summary({
       memories
         .filter((m) => m.status === 'active')
         .map((m) => ({ m, d: daysUntilArchive(m) ?? Infinity }))
+        .filter((x) => x.d < Infinity)
         .sort((a, b) => a.d - b.d)
         .slice(0, 4),
     [memories],
@@ -961,7 +962,7 @@ function PhoneMap({
             {groupedBy === 'project'
               ? `Memories from the same project sit together, labelled with the project's name. Pick one project in Display to see only its memories, grouped by kind.`
               : 'Memories of the same kind sit together, labelled with the kind.'}{' '}
-            What nobody uses gets weaker and is archived in the end.
+            What nobody uses gets weaker and is archived in the end. Your preferences stay until you change them.
           </p>
           <section>
             <h3 className="rm-label mb-3">Colours</h3>

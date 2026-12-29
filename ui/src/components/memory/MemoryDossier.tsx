@@ -15,6 +15,7 @@ import {
   daysUntilArchive,
   formatDate,
   halfLifeDays,
+  neverFades,
   projectedWeight,
   relativeTime,
 } from "@/lib/memory-model";
@@ -118,7 +119,11 @@ export default function MemoryDossier({
         <Stat label="Reinforced" value={String(m.reinforcementCount)} />
       </div>
 
-      <Lifecycle m={m} />
+      <Lifecycle
+        m={m}
+        newer={links.find((l) => l.type === "contradicts" && l.direction === "in" && l.other.status === "active")?.other}
+        onOpenMemory={onOpenMemory}
+      />
 
       {links.length > 0 && (
         <section>
@@ -326,7 +331,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 /** Weight today and where it goes if the agent never uses this memory again. */
-function Lifecycle({ m }: { m: Memory }) {
+function Lifecycle({ m, newer, onOpenMemory }: { m: Memory; newer?: Memory; onOpenMemory?: (id: string) => void }) {
   const [now] = useState(() => Date.now());
   const archived = m.status === "archived";
   const days = daysUntilArchive(m);
@@ -361,6 +366,19 @@ function Lifecycle({ m }: { m: Memory }) {
         {archived ? (
           <p className="text-[13.5px] text-dim">
             This memory is archived, so agents no longer get it.
+          </p>
+        ) : neverFades(m) && newer ? (
+          <div className="flex flex-col items-start gap-3 text-[13.5px] text-dim">
+            <p>Nothing changes. A newer memory replaced this one, and agents follow that instead.</p>
+            {onOpenMemory && (
+              <button type="button" className="rm-btn min-h-[44px]" onClick={() => onOpenMemory(newer.id)}>
+                Open the newer one
+              </button>
+            )}
+          </div>
+        ) : neverFades(m) ? (
+          <p className="text-[13.5px] text-dim">
+            Nothing changes. {m.type === "user_preference" ? "It's a preference" : "It replaced a preference"}, so it stays until you change it. Agents in {m.projectId ? "its" : "every"} project get it when they start a task.
           </p>
         ) : (
           <>

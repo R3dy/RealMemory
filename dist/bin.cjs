@@ -2693,7 +2693,8 @@ var MemoryStore = class _MemoryStore {
    * Recompute every active memory's composite weight and archive any whose
    * weight has dropped below the configured `archiveThreshold`. Age counts from
    * the last use (recall or reinforcement), or from creation when a memory was
-   * never used, so knowledge in regular use does not expire. Call this on a
+   * never used, so knowledge in regular use does not expire. What the user asked
+   * for ({@link askedFor}) has no age and is never archived here. Call this on a
    * timer in a long-lived app to keep the store from accumulating stale,
    * low-weight memories.
    */
@@ -2703,6 +2704,8 @@ var MemoryStore = class _MemoryStore {
       `SELECT id, created_at, last_used_at, access_count, reinforcement_count, confidence
          FROM memories WHERE status = 'active'`
     ).all();
+    const asked = this.askedFor();
+    const now4 = (/* @__PURE__ */ new Date()).toISOString();
     const archiveThreshold = this.archiveThreshold;
     const halfLifeDays = this.decayHalfLifeDays;
     const archiveStmt = db.prepare(
@@ -2710,9 +2713,10 @@ var MemoryStore = class _MemoryStore {
     );
     const updateStmt = db.prepare(`UPDATE memories SET weight = ? WHERE id = ?`);
     for (const row of rows) {
+      const ageless = asked.has(row.id);
       const weight = computeWeight(
         {
-          createdAt: row.last_used_at ?? row.created_at,
+          createdAt: ageless ? now4 : row.last_used_at ?? row.created_at,
           accessCount: row.access_count,
           reinforcementCount: row.reinforcement_count,
           confidence: row.confidence
@@ -2720,12 +2724,29 @@ var MemoryStore = class _MemoryStore {
         1,
         { decayHalfLifeDays: halfLifeDays }
       );
-      if (weight < archiveThreshold) {
+      if (weight < archiveThreshold && !ageless) {
         archiveStmt.run(weight, row.id);
       } else {
         updateStmt.run(weight, row.id);
       }
     }
+  }
+  /**
+   * Ids of what the user asked for, in every project: each preference, and
+   * whatever replaced it, whatever kind that is. RealMemory exists so people
+   * never have to tell an agent the same thing twice, so these hold until the
+   * user changes them. The replacement must last as long as the preference:
+   * if it wore off first, the old wish would come back into force.
+   */
+  askedFor() {
+    const rows = this.requireDb().prepare(
+      `WITH RECURSIVE asked(id) AS (
+           SELECT id FROM memories WHERE type = 'user_preference'
+           UNION
+           SELECT r.source_id FROM relationships r JOIN asked ON r.target_id = asked.id WHERE r.type = 'contradicts'
+         ) SELECT id FROM asked`
+    ).all();
+    return new Set(rows.map((r) => r.id));
   }
   /**
    * Record that memories were put to use without a recall (for example, listed
@@ -4911,7 +4932,7 @@ async function handleGraph(url, res, store) {
     store.connection().prepare("SELECT id, project_id FROM memories").all().map((r) => [r.id, r.project_id])
   );
   const slim = nodes.map((n) => ({ ...n, embedding: void 0, projectId: projectIds.get(n.id) ?? null }));
-  const decay = { days: store.settings.decayHalfLifeDays ?? 30, archiveBelow: store.settings.archiveThreshold ?? 0.05 };
+  const decay = { days: store.settings.decayHalfLifeDays ?? 30, archiveBelow: store.settings.archiveThreshold ?? 0.05, ageless: [...store.askedFor()] };
   sendJson(res, 200, { nodes: slim, edges, total, decay });
 }
 function applyStructuralFilters(nodes, f) {
@@ -6727,6 +6748,8 @@ var REPORT_KINDS = {
 };
 var STANDING = /* @__PURE__ */ new Set(["correction", "safety", "cost"]);
 var MAX_CORRECTIONS = 15;
+var PREFERENCES_ROOM = 12e3;
+var MAX_PATTERNS = 5;
 var getContextSchema = import_zod2.z.object({
   task: import_zod2.z.string().optional().describe("One line: what you are about to work on. Used to pull the relevant memories."),
   limit: import_zod2.z.number().int().min(1).max(20).optional().default(8)
@@ -6776,8 +6799,8 @@ var relateSchema2 = import_zod2.z.object({
 });
 var reinforceSchema = import_zod2.z.object({ id: import_zod2.z.string(), reason: import_zod2.z.string().optional() });
 var archiveSchema = import_zod2.z.object({ id: import_zod2.z.string(), reason: import_zod2.z.string().describe("Why it should stop surfacing.") });
-function short(m, extra = "") {
-  const text = m.content.length > 500 ? `${m.content.slice(0, 497)}...` : m.content;
+function short(m, extra = "", max = 500) {
+  const text = m.content.length > max ? `${m.content.slice(0, max - 3)}...` : m.content;
   return `- [${m.id}] (${m.type}${m.scope === "global" ? ", global" : ""}${extra}) ${text.replace(/\s+/g, " ")}`;
 }
 function supersededBy(db, ids) {
@@ -6836,27 +6859,43 @@ function createAgentTools(root, opts = {}) {
         if (project.purpose) out.push(project.purpose);
         out.push("", "## You", ...profileBlock(profile));
         const listed = /* @__PURE__ */ new Set();
-        const list = (m, extra = "") => {
+        const list = (m, extra = "", max) => {
           listed.add(m.id);
-          out.push(short(m, extra));
+          out.push(short(m, extra, max));
         };
         const withoutOutdated = (ms) => {
           const old = supersededBy(db(), ms.map((m) => m.id));
           return ms.filter((m) => !old.has(m.id));
         };
+        const asked = store.askedFor();
         const lessons = await store.search({ types: ["lesson_learned"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: 200 });
-        const corrections = withoutOutdated(lessons.memories.filter((m) => STANDING.has(m.category ?? ""))).slice(0, MAX_CORRECTIONS);
+        const corrections = withoutOutdated(lessons.memories.filter((m) => STANDING.has(m.category ?? "") && !asked.has(m.id))).slice(0, MAX_CORRECTIONS);
         if (corrections.length) {
           out.push("", "## Corrections in force", "Earlier work here was rejected or had to be fixed because of these. They apply to new work too, also where the code at hand does not show them yet. The user's own instructions win if they conflict.");
           for (const m of corrections) list(m);
         }
         const rules = listKnowledge(db(), { status: "active" }).filter((k) => k.projectId === project.id || k.scope === "global");
-        const prefs = await store.search({ types: ["user_preference", "task_pattern"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: 8 });
-        const current = withoutOutdated(prefs.memories);
-        if (rules.length || current.length) {
-          out.push("", "## Rules and preferences in force");
+        const reachable = db().prepare("SELECT id FROM memories WHERE status = 'active' AND (project_id IS NULL OR project_id = ?)").all(project.id);
+        const wishes = await Promise.all(reachable.filter((r) => asked.has(r.id)).map(async (r) => (await store.get(r.id, false)).memory));
+        const prefs = withoutOutdated(wishes).sort((a, b) => b.weight - a.weight);
+        if (prefs.length) {
+          out.push("", "## What the user asked for", "In force until the user changes it. Before you ask the user something, see whether this or the project's purpose already answers it.");
+          let room = PREFERENCES_ROOM;
+          let left = 0;
+          for (const m of prefs) {
+            if (m.content.length > room) left++;
+            else {
+              room -= m.content.length;
+              list(m, "", PREFERENCES_ROOM);
+            }
+          }
+          if (left) out.push(`- ${left} more did not fit here. Read them with search, types ["user_preference"].`);
+        }
+        const patterns = withoutOutdated((await store.search({ types: ["task_pattern"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: MAX_PATTERNS })).memories);
+        if (rules.length || patterns.length) {
+          out.push("", "## Rules and ways of working");
           for (const k of rules.slice(0, 6)) out.push(`- [${k.code}] ${ruleText(k).replace(/\s+/g, " ")}`);
-          for (const m of current) list(m);
+          for (const m of patterns) list(m);
         }
         store.markUsed([...listed]);
         const recent = await store.search({ types: ["session_summary", "codebase_fact"], scope: "project", sortBy: "created", sortOrder: "desc", limit: 12 });

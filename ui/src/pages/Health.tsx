@@ -42,6 +42,7 @@ export default function Health() {
       bins,
       next: active
         .map((m) => ({ m, d: daysUntilArchive(m) ?? Infinity }))
+        .filter((x) => x.d < Infinity)
         .sort((a, b) => a.d - b.d)
         .slice(0, 5),
     };
@@ -100,7 +101,7 @@ export default function Health() {
       <section className="mt-14">
         <h2 className="text-[20px] font-semibold text-hi">What gets archived next</h2>
         <p className="mt-2 max-w-[620px] text-[14px] leading-[1.6] text-dim">
-          A memory nobody uses loses half its strength about every {Math.round(halfLifeDays())} days. Below {archiveLine()} it is archived: agents stop getting it, and you can restore it.
+          A memory nobody uses loses half its strength about every {Math.round(halfLifeDays())} days. Below {archiveLine()} it is archived: agents stop getting it, and you can restore it. Your preferences are the exception: they stay until you change them.
         </p>
         <div className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
           <div className="rm-card p-6">
