@@ -19,6 +19,8 @@ const SLICE_MS = 20;
 const DAY = 86_400_000;
 /** What agents did longer ago than this is dropped, with the evidence it held. */
 const KEEP_DAYS = 90;
+/** Two that did something within this time of each other are working side by side. */
+const TOGETHER_MS = 5 * 60_000;
 const ACTOR = "brain";
 /** The numbers at the end of a lesson change all the time. They are kept beside its text. */
 const COUNTS = / (?:Seen|Looked for) \d+ times in \d+ sessions\.$/;
@@ -136,6 +138,10 @@ export class LearningService {
   private readonly forgotten: Set<string>[] = [];
   private readonly reported: { evidence: string[]; memoryId: string }[] = [];
   private readonly questions = new Map<string, string>();
+  /** The conversation behind each connection, and the calls its log has not shown yet. */
+  private readonly connections = new Map<string, { conversation: string | null; waiting: string[] }>();
+  /** When each conversation, and each subagent in it, last did something. */
+  private readonly active = new Map<string, Map<string, number>>();
   /** Calls by agents whose session it reads, and how many it could place in their conversation. */
   private readonly calls = { all: 0, placed: 0 };
   private answered = 0;
@@ -208,7 +214,7 @@ export class LearningService {
     this.reader = this.newReader();
     this.logs = new SessionLogs(this.logs.dir);
     Object.assign(this.live, { actions: 0, mistakes: 0, repeats: 0, caught: 0, right: 0, wrong: 0, told: 0 });
-    for (const c of [this.known, this.sessions, this.projects, this.folders, this.traces, this.confirmedAt, this.links, this.questions]) c.clear();
+    for (const c of [this.known, this.sessions, this.projects, this.folders, this.traces, this.confirmedAt, this.links, this.questions, this.connections, this.active]) c.clear();
     this.forgotten.length = 0;
     this.reported.length = 0;
     this.answered = 0;
@@ -357,6 +363,7 @@ export class LearningService {
       const action = { ...a, project: this.keyOf(a.project) };
       const { result, surprise } = this.goThrough(action);
       this.count(result);
+      this.noteActive(a);
       entries.push({ t: "action", at: a.endedAt, action, live: result });
       if (result.mistake) {
         const payload = { tool: programOf(action), willSucceed: true, actualSuccess: false, surprise, bin: surprise >= 0.7 ? "high" : surprise >= 0.4 ? "medium" : "low", repeat: result.repeat, foreseen: result.right > 0 };
@@ -395,7 +402,8 @@ export class LearningService {
   }
 
   private projectOf(key: string): { id: string; name: string } | null {
-    return key.startsWith("folder:") ? null : getProject(this.root.connection(), key);
+    const p = key.startsWith("folder:") ? null : getProject(this.root.connection(), key);
+    return p ? { id: p.id, name: p.name } : null;
   }
 
   // ------------------------------------------------------ lessons as memories
@@ -565,14 +573,18 @@ export class LearningService {
    * A question for the agent that is calling a tool right now, about a failure
    * in its own conversation. Null when there is none or it is not clear which
    * conversation is calling.
+   *
+   * `callId` is the id Claude Code gives the call. Its log shows that id only
+   * after the call, so a connection is placed by its earlier calls. Someone who
+   * asks for the context is just starting, so has nothing to explain.
    */
-  async question(session: AgentSession, tool: string, input: Record<string, unknown>): Promise<string | null> {
+  async question(session: AgentSession, tool: string, callId: string | null): Promise<string | null> {
     if (this.state !== "watching" || session.via !== "local" || !/^claude/i.test(session.client ?? "")) return null;
     await this.poll();
-    const thread = this.reader.caller(tool, input);
+    const thread = this.whoCalls(session.id, callId);
     this.calls.all++;
     if (thread) this.calls.placed++;
-    const q = thread && this.learner.ask(thread, this.now());
+    const q = thread && tool !== "get_context" && this.learner.ask(thread, this.now());
     if (!q) return null;
     this.questions.set(q.id, session.id);
     await this.root.insertBrainEvents([{ kind: "learn.asked", payload: { note: oneLine(q.error, 160) }, emittedAt: new Date(this.now()).toISOString(), sessionId: session.id }]);
@@ -582,6 +594,29 @@ export class LearningService {
       q.text,
       `To answer, call report with kind "lesson", content = the why in one sentence, and explains = { question: "${q.id}", command, has, without, here, fix, example } or { question: "${q.id}", oneOff: true }.`,
     ].join("\n");
+  }
+
+  /** The one that acts behind a connection. Null while more than one does: a subagent shares the connection. */
+  private whoCalls(connection: string, callId: string | null): string | null {
+    const known = this.connections.get(connection) ?? { conversation: null, waiting: [] };
+    this.connections.set(connection, known);
+    if (this.connections.size > 200) this.connections.delete(this.connections.keys().next().value!);
+    known.waiting = known.waiting.filter((id) => {
+      const caller = this.reader.caller(id);
+      if (caller) known.conversation = caller.conversation;
+      return !caller;
+    });
+    if (callId) known.waiting = [...known.waiting, callId].slice(-20);
+    const [last, other] = [...(this.active.get(known.conversation ?? "") ?? [])].sort(([, a], [, b]) => b - a);
+    return last && !(other && last[1] - other[1] < TOGETHER_MS) ? last[0] : null;
+  }
+
+  private noteActive(a: AgentAction): void {
+    const threads = this.active.get(a.session) ?? new Map<string, number>();
+    // Back in as the newest, so the one let go is the one that was quiet longest.
+    this.active.delete(a.session);
+    this.active.set(a.session, threads.set(a.thread ?? a.session, a.endedAt));
+    if (this.active.size > 200) this.active.delete(this.active.keys().next().value!);
   }
 
   /** An agent's answer. Returns what to tell it. */

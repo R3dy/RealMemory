@@ -55,15 +55,12 @@ afterEach(async () => {
 const logOf = (session: string) => join(dir, "logs", "shop", `${session}.jsonl`);
 let serial = 0;
 const at = () => new Date((clock += 1000)).toISOString();
-const line = (session: string, block: object, folder = shop) => `${JSON.stringify({ sessionId: session, cwd: folder, timestamp: at(), message: { content: [block] } })}\n`;
-const call = (session: string, name: string, input: object, id = `t${++serial}`) => {
-  appendFileSync(logOf(session), line(session, { type: "tool_use", id, name, input }));
-  return id;
-};
-const ran = (session: string, command: string, error = "", folder = shop) => {
+/** A subagent writes the session id of the conversation it works for, and its own beside it. */
+const line = (session: string, block: object, folder = shop, agentId?: string) => `${JSON.stringify({ sessionId: session, agentId, cwd: folder, timestamp: at(), message: { content: [block] } })}\n`;
+const ran = (session: string, command: string, error = "", folder = shop, agentId?: string) => {
   const id = `t${++serial}`;
-  appendFileSync(logOf(session), line(session, { type: "tool_use", id, name: "Bash", input: { command } }, folder));
-  appendFileSync(logOf(session), line(session, { type: "tool_result", tool_use_id: id, content: error ? `Exit code 1\n${error}` : "done", is_error: !!error }, folder));
+  appendFileSync(logOf(session), line(session, { type: "tool_use", id, name: "Bash", input: { command } }, folder, agentId));
+  appendFileSync(logOf(session), line(session, { type: "tool_result", tool_use_id: id, content: error ? `Exit code 1\n${error}` : "done", is_error: !!error }, folder, agentId));
 };
 const everyday = (session: string) => {
   for (const c of ["acme order view 1 --json id", "acme order list", "git status", "node build.js", "npm test"]) ran(session, c);
@@ -226,10 +223,11 @@ describe("the brain and connected agents", () => {
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   };
-  /** An agent calls one of our tools: its log shows the call before it is answered. */
+  /** An agent calls one of our tools. Claude Code logs the call only when it is over. */
   const use = async (c: Client, session: string, name: string, input: Record<string, unknown>) => {
-    const id = call(session, `mcp__realmemory__${name}`, input);
-    const out = text(await c.callTool({ name, arguments: input }));
+    const id = `t${++serial}`;
+    const out = text(await c.callTool({ name, arguments: input, _meta: { "claudecode/toolUseId": id } }));
+    appendFileSync(logOf(session), line(session, { type: "tool_use", id, name: `mcp__realmemory__${name}`, input }));
     appendFileSync(logOf(session), line(session, { type: "tool_result", tool_use_id: id, content: "ok" }));
     return out;
   };
@@ -265,9 +263,17 @@ describe("the brain and connected agents", () => {
     expect(await use(other, "c", "recall", { query: "orders" })).not.toContain("question from RealMemory");
     const c = await connect();
     everyday("d");
+    // Its first call tells whose connection this is, once the log shows it.
+    expect(await use(c, "d", "get_context", {})).not.toContain("question from RealMemory");
     ran("d", "ssh depot.test df", NO_HOST);
     everyday("d");
+    // A subagent shares the connection and was not there.
+    ran("d", "acme order list", "", shop, "helper");
+    expect(await use(c, "d", "recall", { query: "depot" })).not.toContain("question from RealMemory");
+    clock += 6 * 60_000;
+    everyday("d");
     const asked = await use(c, "d", "recall", { query: "depot" });
+    expect(brain.status().calls).toEqual({ all: 4, placed: 1 });
     expect(asked).toContain("Connection refused");
     const question = /question: "(q\d+)"/.exec(asked)![1];
     const explains = { question, command: "ssh", has: ["depot.test"], fix: "Name the port", example: "ssh -p 2222 depot.test" };

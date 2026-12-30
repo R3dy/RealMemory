@@ -7299,7 +7299,7 @@ var McpHttpService = class {
       try {
         const input = request2.params.arguments ?? {};
         const answer = await tool.handler(input, session);
-        const question = await this.opts.learning?.question(session, tool.name, input).catch(() => null);
+        const question = await this.opts.learning?.question(session, tool.name, callIdOf(request2.params._meta)).catch(() => null);
         const text = question ? `${answer}
 
 ${question}` : answer;
@@ -7327,6 +7327,10 @@ ${question}` : answer;
     this.sessions.clear();
   }
 };
+function callIdOf(meta) {
+  const id2 = meta?.["claudecode/toolUseId"];
+  return typeof id2 === "string" ? id2 : null;
+}
 function samePrincipal(a, b) {
   if (a.kind !== b.kind) return false;
   return a.kind === "local" || b.kind === "token" && a.tokenId === b.tokenId;
@@ -9661,6 +9665,7 @@ function asText(content) {
 }
 
 // src/learning/readers/claude-code.ts
+var CALLERS = 2e3;
 var ClaudeCodeReader = class {
   constructor(projectOf) {
     this.projectOf = projectOf;
@@ -9668,8 +9673,8 @@ var ClaudeCodeReader = class {
   projectOf;
   open = /* @__PURE__ */ new Map();
   done = /* @__PURE__ */ new Set();
-  /** What connected tools were asked, only while they run. */
-  asked = /* @__PURE__ */ new Map();
+  /** Who made the latest calls to connected tools, by the id of the call. */
+  callers = /* @__PURE__ */ new Map();
   /** Feed one line. Returns the actions it completed. */
   push(line) {
     if (!line.includes('"tool_')) return [];
@@ -9700,11 +9705,13 @@ var ClaudeCodeReader = class {
           filePath: typeof input.file_path === "string" ? input.file_path : void 0,
           startedAt: at
         });
-        if (String(b.name).startsWith("mcp__")) this.asked.set(b.id, inOrder(input));
+        if (String(b.name).startsWith("mcp__")) {
+          this.callers.set(b.id, { conversation: String(d.sessionId ?? ""), thread: String(d.agentId ?? d.sessionId ?? "") });
+          if (this.callers.size > CALLERS) this.callers.delete(this.callers.keys().next().value);
+        }
       } else if (b.type === "tool_result" && this.open.has(b.tool_use_id)) {
         const call = this.open.get(b.tool_use_id);
         this.open.delete(b.tool_use_id);
-        this.asked.delete(b.tool_use_id);
         this.done.add(b.tool_use_id);
         const text = asText(b.content);
         const extra = d.toolUseResult && typeof d.toolUseResult === "object" ? d.toolUseResult : {};
@@ -9724,17 +9731,14 @@ var ClaudeCodeReader = class {
     }
     return out;
   }
-  /** The conversation that is calling this connected tool with this input right now. */
-  caller(tool, input) {
-    const wanted = inOrder(input);
-    const hits = [...this.asked].filter(([id2, given]) => given === wanted && this.open.get(id2).tool.endsWith(`__${tool}`));
-    const threads = new Set(hits.map(([id2]) => this.open.get(id2).thread));
-    return threads.size === 1 ? [...threads][0] : null;
+  /**
+   * Who made this call to a connected tool. Claude Code writes a call to its log
+   * only when it is over, so this is not known while the call runs.
+   */
+  caller(callId) {
+    return this.callers.get(callId) ?? null;
   }
 };
-function inOrder(v) {
-  return JSON.stringify(v, (_k, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a < b ? -1 : 1)) : x);
-}
 function whyRefused(text) {
   const head = text.slice(0, 300);
   if (/PreToolUse|denied by a built-in|safety check denied|denied by the .{0,40}classifier|hook (?:blocked|error)/i.test(head)) return "blocked";
@@ -9902,6 +9906,7 @@ var EVERY_MS = 5e3;
 var SLICE_MS = 20;
 var DAY3 = 864e5;
 var KEEP_DAYS = 90;
+var TOGETHER_MS = 5 * 6e4;
 var ACTOR = "brain";
 var COUNTS = / (?:Seen|Looked for) \d+ times in \d+ sessions\.$/;
 var LearningService = class {
@@ -9937,6 +9942,10 @@ var LearningService = class {
   forgotten = [];
   reported = [];
   questions = /* @__PURE__ */ new Map();
+  /** The conversation behind each connection, and the calls its log has not shown yet. */
+  connections = /* @__PURE__ */ new Map();
+  /** When each conversation, and each subagent in it, last did something. */
+  active = /* @__PURE__ */ new Map();
   /** Calls by agents whose session it reads, and how many it could place in their conversation. */
   calls = { all: 0, placed: 0 };
   answered = 0;
@@ -9993,7 +10002,7 @@ var LearningService = class {
     this.reader = this.newReader();
     this.logs = new SessionLogs(this.logs.dir);
     Object.assign(this.live, { actions: 0, mistakes: 0, repeats: 0, caught: 0, right: 0, wrong: 0, told: 0 });
-    for (const c of [this.known, this.sessions, this.projects, this.folders, this.traces, this.confirmedAt, this.links, this.questions]) c.clear();
+    for (const c of [this.known, this.sessions, this.projects, this.folders, this.traces, this.confirmedAt, this.links, this.questions, this.connections, this.active]) c.clear();
     this.forgotten.length = 0;
     this.reported.length = 0;
     this.answered = 0;
@@ -10130,6 +10139,7 @@ var LearningService = class {
       const action = { ...a, project: this.keyOf(a.project) };
       const { result, surprise } = this.goThrough(action);
       this.count(result);
+      this.noteActive(a);
       entries.push({ t: "action", at: a.endedAt, action, live: result });
       if (result.mistake) {
         const payload = { tool: programOf(action), willSucceed: true, actualSuccess: false, surprise, bin: surprise >= 0.7 ? "high" : surprise >= 0.4 ? "medium" : "low", repeat: result.repeat, foreseen: result.right > 0 };
@@ -10165,7 +10175,8 @@ var LearningService = class {
     return key;
   }
   projectOf(key) {
-    return key.startsWith("folder:") ? null : getProject(this.root.connection(), key);
+    const p = key.startsWith("folder:") ? null : getProject(this.root.connection(), key);
+    return p ? { id: p.id, name: p.name } : null;
   }
   // ------------------------------------------------------ lessons as memories
   isForgotten(lessonId) {
@@ -10311,14 +10322,18 @@ var LearningService = class {
    * A question for the agent that is calling a tool right now, about a failure
    * in its own conversation. Null when there is none or it is not clear which
    * conversation is calling.
+   *
+   * `callId` is the id Claude Code gives the call. Its log shows that id only
+   * after the call, so a connection is placed by its earlier calls. Someone who
+   * asks for the context is just starting, so has nothing to explain.
    */
-  async question(session, tool, input) {
+  async question(session, tool, callId) {
     if (this.state !== "watching" || session.via !== "local" || !/^claude/i.test(session.client ?? "")) return null;
     await this.poll();
-    const thread = this.reader.caller(tool, input);
+    const thread = this.whoCalls(session.id, callId);
     this.calls.all++;
     if (thread) this.calls.placed++;
-    const q2 = thread && this.learner.ask(thread, this.now());
+    const q2 = thread && tool !== "get_context" && this.learner.ask(thread, this.now());
     if (!q2) return null;
     this.questions.set(q2.id, session.id);
     await this.root.insertBrainEvents([{ kind: "learn.asked", payload: { note: oneLine(q2.error, 160) }, emittedAt: new Date(this.now()).toISOString(), sessionId: session.id }]);
@@ -10328,6 +10343,26 @@ var LearningService = class {
       q2.text,
       `To answer, call report with kind "lesson", content = the why in one sentence, and explains = { question: "${q2.id}", command, has, without, here, fix, example } or { question: "${q2.id}", oneOff: true }.`
     ].join("\n");
+  }
+  /** The one that acts behind a connection. Null while more than one does: a subagent shares the connection. */
+  whoCalls(connection, callId) {
+    const known = this.connections.get(connection) ?? { conversation: null, waiting: [] };
+    this.connections.set(connection, known);
+    if (this.connections.size > 200) this.connections.delete(this.connections.keys().next().value);
+    known.waiting = known.waiting.filter((id2) => {
+      const caller = this.reader.caller(id2);
+      if (caller) known.conversation = caller.conversation;
+      return !caller;
+    });
+    if (callId) known.waiting = [...known.waiting, callId].slice(-20);
+    const [last, other] = [...this.active.get(known.conversation ?? "") ?? []].sort(([, a], [, b]) => b - a);
+    return last && !(other && last[1] - other[1] < TOGETHER_MS) ? last[0] : null;
+  }
+  noteActive(a) {
+    const threads = this.active.get(a.session) ?? /* @__PURE__ */ new Map();
+    this.active.delete(a.session);
+    this.active.set(a.session, threads.set(a.thread ?? a.session, a.endedAt));
+    if (this.active.size > 200) this.active.delete(this.active.keys().next().value);
   }
   /** An agent's answer. Returns what to tell it. */
   answer(session, questionId, explanation) {

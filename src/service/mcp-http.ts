@@ -200,7 +200,7 @@ export class McpHttpService {
         const input = (request.params.arguments ?? {}) as Record<string, unknown>;
         const answer = await tool.handler(input, session);
         // The brain may have a question about something this agent just went through.
-        const question = await this.opts.learning?.question(session, tool.name, input).catch(() => null);
+        const question = await this.opts.learning?.question(session, tool.name, callIdOf(request.params._meta)).catch(() => null);
         const text = question ? `${answer}\n\n${question}` : answer;
         if (session.id) {
           const now = new Date().toISOString();
@@ -230,6 +230,12 @@ export class McpHttpService {
     }
     this.sessions.clear();
   }
+}
+
+/** The id Claude Code gives a tool call. Its session log carries the same one. */
+function callIdOf(meta: Record<string, unknown> | undefined): string | null {
+  const id = meta?.["claudecode/toolUseId"];
+  return typeof id === "string" ? id : null;
 }
 
 function samePrincipal(a: Principal, b: Principal): boolean {
