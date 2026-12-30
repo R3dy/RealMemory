@@ -258,6 +258,25 @@ describe("MCP over HTTP", () => {
     expect(res.status).toBe(403);
   });
 
+  it("puts the note that fits first in check_action, however often others were used", async () => {
+    const store = root.forProject(appId);
+    const add = (content: string, category?: string) => store.store({ content, type: "lesson_learned", scope: "project", category });
+    const fits = await add("Restart the search worker after a schema change, or search answers with old rows.");
+    const used = [await add("The nightly export needs the worker machine awake."), await add("Ask before a change to the invoice layout."), await add("Search the archive folder first.")];
+    const own = await add("`worker restart` after a schema change fails.", "learned");
+    const weigh = root.connection().prepare("UPDATE memories SET weight = ? WHERE id = ?");
+    for (const m of used) weigh.run(1, m.id);
+    weigh.run(0.1, fits.id);
+    const a = await connect(`${localUrl}/mcp/${appId}`, localToken());
+    const out = text(await a.callTool({ name: "check_action", arguments: { action: "restart the search worker after the schema change", command: "worker restart search" } }));
+    const ids = [...out.matchAll(/\[([0-9A-Z]{26})\]/g)].map((m) => m[1]);
+    expect(ids[0]).toBe(fits.id);
+    expect(ids.length).toBeLessThanOrEqual(2);
+    // The brain matches its own lessons exactly; they are no hint.
+    expect(ids).not.toContain(own.id);
+    await a.close();
+  });
+
   it("reads a memory without its embedding", async () => {
     const m = await root.forProject(appId).store({ type: "codebase_fact", content: "The API listens on port 8080.", scope: "project" });
     root.connection().prepare("UPDATE memories SET embedding = ? WHERE id = ?").run(Buffer.from(new Float32Array([0.5, 0.25]).buffer), m.id);

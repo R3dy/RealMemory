@@ -193,6 +193,14 @@ export interface RecallQuery {
   tags?: string[];
   /** Filter by domain (e.g. "aws", "testing"). */
   domain?: string;
+  /** Leave out memories of this category. */
+  withoutCategory?: string;
+  /**
+   * What comes first: `score` (relevance times weight, the default) or
+   * `relevance` alone, for when a much-used memory must not push aside the one
+   * that fits.
+   */
+  rankBy?: "score" | "relevance";
   traverse?: boolean;
   /**
    * Optional collector: when present, recall fills it with how it ranked the

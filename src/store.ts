@@ -927,6 +927,10 @@ export class MemoryStore {
       where.push(`${prefix}domain = ?`);
       params.push(query.domain);
     }
+    if (query.withoutCategory) {
+      where.push(`${prefix}category IS NOT ?`);
+      params.push(query.withoutCategory);
+    }
 
     return { whereSql: where.join(" AND "), params };
   }
@@ -983,11 +987,8 @@ export class MemoryStore {
     // Rank by finalScore = relevance * storedWeight (equivalent to
     // computeWeight(memory, relevance, config) since storedWeight uses
     // relevance=1.0).
-    scored.sort((a, b) => {
-      const fa = a.relevance * a.row.weight;
-      const fb = b.relevance * b.row.weight;
-      return fb - fa;
-    });
+    const rank = (c: Scored) => (query.rankBy === "relevance" ? c.relevance : c.relevance * c.row.weight);
+    scored.sort((a, b) => rank(b) - rank(a));
 
     if (query.trace) {
       query.trace.candidates = scored.slice(0, 25).map((c) => ({
@@ -1058,11 +1059,8 @@ export class MemoryStore {
       scored.push({ row: rows[i], relevance, matchedBy: "keyword" });
     }
 
-    scored.sort((a, b) => {
-      const fa = a.relevance * a.row.weight;
-      const fb = b.relevance * b.row.weight;
-      return fb - fa;
-    });
+    const rank = (c: Scored) => (query.rankBy === "relevance" ? c.relevance : c.relevance * c.row.weight);
+    scored.sort((a, b) => rank(b) - rank(a));
 
     if (query.trace) {
       query.trace.candidates = scored.slice(0, 25).map((c) => ({

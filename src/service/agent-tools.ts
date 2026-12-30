@@ -403,7 +403,9 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
         const noticed = (await opts.learning?.check(s, { tool: p.tool, command: p.command, filePath: p.filePath })) ?? [];
         for (const w of noticed) out.push(`WARN, learned from earlier failures: ${w}`);
         const query = [p.action, p.command, p.filePath].filter(Boolean).join(" ");
-        const related = await store.recall({ query, scope: "all", limit: 4, types: ["lesson_learned", "user_preference", "task_pattern"], traverse: false });
+        // What the brain learned was matched above, exactly. The rest is a hint, so few and by fit:
+        // ranked by weight, the notes shown most would be shown for everything.
+        const related = await store.recall({ query, scope: "all", limit: 2, types: ["lesson_learned", "user_preference", "task_pattern"], withoutCategory: "learned", rankBy: "relevance", traverse: false });
         const oldRelated = supersededBy(db(), related.map((x) => x.memory.id));
         const extra = related.filter((r) => r.memory.id !== rule?.memoryId && !oldRelated.has(r.memory.id));
         if (extra.length) {
