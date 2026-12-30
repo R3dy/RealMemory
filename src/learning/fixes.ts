@@ -126,7 +126,11 @@ export function findFix(exp: Experience, failures: number[], trigger: Trigger, c
     .slice(0, 1)
     .map((x) => x.name);
   const withFacts = (names: string[]): Fix => ({ kind: "with", facts: names, sessions: Math.max(0, ...names.map((n) => added.get(n)?.size ?? 0)) });
-  if (contrast.length) return withFacts([...new Set([...contrast, ...strong])]);
+  if (contrast.length) {
+    const fix = withFacts([...new Set([...contrast, ...strong])]);
+    // Commands that work often have something these lack. It is the way out only when somebody took it.
+    if (fix.sessions > 0) return fix;
+  }
 
   // The other way round: failing steps have it and those that work do not.
   const culprits = trigger.present.map((f) => exp.factName(f)).filter((n) => DROPPABLE.test(n) && ((dropped.get(n)?.size ?? 0) >= 2 || SHAPES_THAT_FAIL.has(n)));

@@ -12,7 +12,10 @@ export function writeLesson(l: Pick<Lesson, "causes" | "subject" | "trigger" | "
   const run = `\`${exp.factName(l.trigger.run).slice(4)}\``;
   const text = (t: string) => `with \`${t}\` in it`;
   const when = [...l.trigger.present.map((f) => sayFact(exp.factName(f), true)), ...(l.trigger.has ?? []).map(text)];
-  const unless = [...l.trigger.absent.map((f) => sayFact(exp.factName(f), true)), ...(l.trigger.lacks ?? []).map(text)];
+  const lacks = l.trigger.lacks ?? [];
+  // A setting or an earlier command an agent named is kept as fact and as text. Say it once.
+  const said = (f: string) => lacks.some((t) => t.split(/[ =]/)[0] === f.slice(f.indexOf(":") + 1));
+  const unless = [...l.trigger.absent.map((f) => exp.factName(f)).filter((f) => !said(f)).map((f) => sayFact(f, true)), ...lacks.map(text)];
   const cond = `${when.length ? ` ${when.join(" and ")}` : ""}${unless.length ? `, unless it runs ${unless.join(" or ")}` : ""}`;
   const seen = `Seen ${l.evidence.length} times in ${l.sessions} sessions.`;
   return `${run}${cond} fails: "${what}". ${l.why ? `${sentence(l.why)} ` : ""}${sayFix(l, exp)} ${seen}`;

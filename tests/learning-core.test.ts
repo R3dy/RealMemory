@@ -252,7 +252,11 @@ describe("learning", () => {
     const l = new Learner();
     background(l);
     const slow = "Error: cannot lock the ledger";
-    for (const s of ["a", "b", "c", "d", "e", "f"]) l.observe(did(s, "ledger close", slow));
+    // The program works. Closing is what fails, so the lesson has a moment.
+    for (const s of ["a", "b", "c", "d", "e", "f"]) {
+      l.observe(did(s, "ledger list"));
+      l.observe(did(s, "ledger close", slow));
+    }
     const next = (session: string, output = "") => {
       const a = did(session, "ledger close", output);
       const spoke = l.advise(a).length > 0;
@@ -483,6 +487,34 @@ describe("asking the agent that was there", () => {
     expect(warn(l, "c", "jq '.orders' out.json")[0]?.text ?? "").not.toContain("plain list");
   });
 
+  it("keeps a lesson that says neither when nor what to do to itself, and asks", () => {
+    const l = new Learner();
+    background(l);
+    const REFUSED = "ssh: connect to host shop.test port 22: Connection refused";
+    for (const s of ["a", "b"]) {
+      l.observe(did(s, "ssh shop.test uptime", REFUSED));
+      for (let i = 0; i < 5; i++) l.observe(did(s, "node build.js"));
+    }
+    expect(warn(l, "c", "ssh depot.test uptime")).toEqual([]);
+    const q = l.ask("b", clock)!;
+    l.explain(q.id, { command: "ssh", has: ["shop.test"], why: "That host only listens on port 2222", fix: "Name the port", example: "ssh -p 2222 shop.test" }, clock);
+    expect(warn(l, "c", "ssh shop.test uptime")[0].text).toContain("port 2222");
+    expect(warn(l, "c", "ssh depot.test uptime")).toEqual([]);
+  });
+
+  it("warns by name alone only while the program hardly ever works", () => {
+    const l = new Learner();
+    background(l);
+    for (const s of ["a", "b", "c", "d"]) l.observe(did(s, "depot sync", "Error: licence expired"));
+    expect(warn(l, "e", "depot sync")).toHaveLength(1);
+    for (const s of ["e", "f"]) {
+      const works = did(s, "depot sync");
+      l.advise(works);
+      l.observe(works);
+    }
+    expect(warn(l, "g", "depot sync")).toEqual([]);
+  });
+
   it("lets the agent confirm what the brain guessed", () => {
     const l = new Learner();
     background(l);
@@ -585,6 +617,8 @@ describe("reading session logs", () => {
     expect(r.push(result("t2", "a.txt\nb.txt"))[0]).toMatchObject({ session: "s1", thread: "helper", report: "ok", output: "" });
     r.push(call("t3", { command: "rm -r x" }));
     expect(r.push(result("t3", "PreToolUse hook error: not allowed", true))[0].report).toBe("blocked");
+    r.push(call("t9", { command: "acme wipe" }));
+    expect(r.push(result("t9", "Permission for this action was denied by the Claude Code auto mode classifier.", true))[0].report).toBe("blocked");
     // A connected tool's answer stays private; why it failed does not.
     const mcp = (id: string) => call(id, {}).replace('"Bash"', '"mcp__shop__find_order"');
     r.push(mcp("t4"));

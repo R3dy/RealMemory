@@ -125,6 +125,8 @@ const VIEWERS = new Set("cat head tail grep egrep rg sed awk less more jq echo p
 const MAX_TRIGGERS = 5;
 /** Wrong this often in a row, a lesson goes quiet until it is proved right. */
 const MAX_MISSED = 3;
+/** A program that fails at least this often is worth a warning by its name alone. */
+const HOPELESS = 0.75;
 
 /**
  * The brain's learning core: watches what agents do and turns failures nobody
@@ -599,7 +601,12 @@ export class Learner {
       const known = this.states.get(id);
       const before = known?.confirmed;
       const vague = varied && !trigger.present.length && !trigger.absent.length;
-      const speaks = !vague && trigger.precision >= this.speakAt && (known?.missed ?? 0) < MAX_MISSED;
+      const fix = findFix(exp, covered, trigger, same, advice, { rejected, isMissing });
+      // "ssh fails" helps nobody: no moment, no way out. That is a question, not a lesson,
+      // unless it hardly ever works: then not trying it is the way out.
+      const hopeless = trigger.precision >= HOPELESS && trigger.sessions >= 3;
+      const empty = !hopeless && fix.kind === "unknown" && !isMissing && exp.factName(trigger.run) === `run:${program}` && !trigger.present.length && !trigger.absent.length;
+      const speaks = !vague && !empty && trigger.precision >= this.speakAt && (known?.missed ?? 0) < MAX_MISSED;
       if (!speaks) skip.add(program);
       // A leftover without a clear pattern is not worth a lesson of its own.
       if (!speaks && !before && changed.length) continue;
@@ -610,7 +617,7 @@ export class Learner {
         project: from.size === 1 ? [...from][0] : null,
         stage: speaks ? "confirmed" : before ? "quiet" : "tentative",
         trigger,
-        fix: speaks || before ? findFix(exp, covered, trigger, same, advice, { rejected, isMissing }) : UNKNOWN_FIX,
+        fix: speaks || before ? fix : UNKNOWN_FIX,
         evidence: covered,
         sessions: trigger.sessions,
       });

@@ -72,7 +72,7 @@ export class ClaudeCodeReader {
 /** An error result can be a real failure, a guard that said no, or a person. */
 function whyRefused(text: string): AgentAction["report"] {
   const head = text.slice(0, 300);
-  if (/PreToolUse|denied by a built-in|safety check denied|hook (?:blocked|error)/i.test(head)) return "blocked";
+  if (/PreToolUse|denied by a built-in|safety check denied|denied by the .{0,40}classifier|hook (?:blocked|error)/i.test(head)) return "blocked";
   if (/doesn't want|user rejected|rejected by the user|interrupted/i.test(head)) return "declined";
   return "failed";
 }
