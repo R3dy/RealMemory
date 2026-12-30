@@ -87,6 +87,7 @@ function describe(step: ShellStep, earlier: Set<string>): DescribedStep {
   for (const e of step.env.slice(-12)) if (!OWN_SHORTHAND.test(e)) facts.add(`env:${e}`);
   for (const w of step.wrappers) facts.add(`through:${w}`);
   if (step.fromVariable) facts.add("shape:command kept in a variable");
+  if (step.argsFromVariable) facts.add("shape:several arguments kept in one variable");
   if (step.globs) facts.add("shape:unquoted wildcard");
   if (step.globs || plain.filter((a) => !/^\d+$/.test(a)).length > 1) facts.add("shape:several arguments");
   if (NO_SUBCOMMAND.has(step.program) && plain[0] && /^\w[\w.-]*$/.test(plain[0]) && /[a-z]/i.test(plain[0])) facts.add("shape:file named without a folder");

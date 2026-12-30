@@ -69,6 +69,9 @@ describe("reading shell commands", () => {
     expect(node).toMatchObject({ program: "node", wrappers: ["timeout"], env: ["MODE=fast"], script: "run()", silenced: true });
     const [viaVar] = steps('G="git -C /srv/app"; $G log').filter((x) => x.program === "git");
     expect(viaVar).toMatchObject({ fromVariable: true, folder: "/srv/app" });
+    const [viaArgs] = steps('OPTS="--store main --lang en"; acme $OPTS order list').filter((x) => x.program === "acme");
+    expect(viaArgs).toMatchObject({ args: ["--store", "main", "--lang", "en", "order", "list"], argsFromVariable: true, fromVariable: false });
+    expect(steps('ONE=main; acme --store $ONE; acme "$TWO"').every((x) => !x.argsFromVariable)).toBe(true);
     const viaFunction = steps('g(){ git -c color.ui=never "$@"; }; g fetch -q');
     expect(viaFunction).toHaveLength(1);
     expect(viaFunction[0]).toMatchObject({ program: "git", args: ["-c", "color.ui=never", "fetch", "-q"], fromVariable: false });
@@ -306,6 +309,18 @@ describe("learning", () => {
     expect(from("`bolt")?.project).toBe(blog.project);
     expect(warn(l, "g", "acme order list")).toHaveLength(1);
     expect(warn(l, "h", "acme order list", blog)).toEqual([]);
+  });
+
+  it("blames the variable that kept several arguments, not what else was different", () => {
+    const l = new Learner();
+    background(l);
+    const kept = (rest: string) => `OPTS="--store main --lang en"; acme $OPTS order ${rest}`;
+    for (const s of ["a", "b"]) {
+      l.observe(did(s, kept("track --parcel 7"), "acme: unknown command '--store main --lang en'"));
+      l.observe(did(s, "export ACME_STORE=main; acme order track --parcel 7"));
+    }
+    expect(warn(l, "c", kept("list"))[0].text).toMatch(/with several arguments kept in one variable fails.*What works: write the arguments out/);
+    expect(warn(l, "c", "acme --store main order track --parcel 7")).toEqual([]);
   });
 
   it("says that a file is not there once two sessions looked for it, whatever they looked with", () => {

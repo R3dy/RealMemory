@@ -67,6 +67,7 @@ function sayFix(l: Pick<Lesson, "fix" | "trigger">, exp: Experience): string {
 /** What to do instead of each shape. */
 const WITHOUT: Record<string, string> = {
   "shape:command kept in a variable": "write the command out, or use a function instead of a variable",
+  "shape:several arguments kept in one variable": "write the arguments out where they are used",
   "shape:file from another folder": "keep the file inside the project folder and run it from there",
   "shape:unquoted wildcard": "put quotes around the wildcard",
   "shape:several arguments": "run it once per argument",

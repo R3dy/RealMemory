@@ -17,6 +17,8 @@ export interface ShellStep {
   globs: boolean;
   /** The program came from a variable that holds several words (`$G status`). */
   fromVariable: boolean;
+  /** An argument came from a variable that holds several words (`aws $OPTS s3 ls`). Some shells pass it on as one. */
+  argsFromVariable: boolean;
   /** Variables set for this step, by prefix or an earlier export. Shorthand the command uses itself is left out. */
   env: string[];
   /** Folder it runs in, as far as the command tells. Null when unclear. */
@@ -351,7 +353,14 @@ export function shellSteps(command: string, folder: string | null, home: string 
         at = path === null ? null : joinPath(at, path, home);
       }
       let here = at;
-      rest = rest.flatMap(braces);
+      let argsFromVariable = false;
+      rest = rest.flatMap((t) => {
+        const name = t.quoted ? null : /^\$\{?(\w+)\}?$/.exec(t.text);
+        const parts = (name && vars.get(name[1])?.trim().split(/\s+/)) || [];
+        if (parts.length < 2) return braces(t);
+        argsFromVariable = true;
+        return parts.map((text) => ({ ...t, text, quoted: true }));
+      });
       const args = rest.map((t) => expand(t.text, vars, at) ?? t.text);
       const dir = program === "git" ? args.indexOf("-C") : -1;
       if (dir >= 0 && args[dir + 1]) here = args[dir + 1].includes("$") ? null : joinPath(at, args[dir + 1], home);
@@ -362,6 +371,7 @@ export function shellSteps(command: string, folder: string | null, home: string 
         args,
         globs: rest.some((t) => t.glob && !t.quoted),
         fromVariable,
+        argsFromVariable,
         env: [...new Set([...exported, ...env])].filter((e) => !shorthand.has(e.split("=")[0])),
         folder: here,
         wrappers,

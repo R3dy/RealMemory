@@ -20,7 +20,7 @@ const LOOK_AHEAD_MS = 45 * 60_000;
 /** Things it can leave out. */
 const DROPPABLE = /^(?:option|env|through|from|shape):(?!hidden error output)/;
 /** Shapes that go wrong by themselves, so the contrast alone is enough. */
-const SHAPES_THAT_FAIL = new Set(["shape:command kept in a variable", "shape:file from another folder", "shape:unquoted wildcard", "shape:file named without a folder", "shape:several arguments"]);
+const SHAPES_THAT_FAIL = new Set(["shape:command kept in a variable", "shape:several arguments kept in one variable", "shape:file from another folder", "shape:unquoted wildcard", "shape:file named without a folder", "shape:several arguments"]);
 
 /** What the error itself gives away about the way out. */
 export interface Said {
