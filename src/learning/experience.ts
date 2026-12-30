@@ -33,6 +33,7 @@ export class Experience {
   private readonly stepFacts: Int32Array[] = [];
   /** The same without free words, which only matter when an error names one. */
   private readonly stepTraits: Int32Array[] = [];
+  private readonly stepText: string[] = [];
   private readonly byFact: number[][] = [];
   private readonly byCause = new Map<number, number[]>();
   private readonly bySession = new Map<string, number[]>();
@@ -52,6 +53,18 @@ export class Experience {
     return this.names[id];
   }
 
+  /** The id of a fact, also when no step has had it yet. */
+  intern(name: string): number {
+    let id = this.ids.get(name);
+    if (id === undefined) {
+      id = this.names.length;
+      this.ids.set(name, id);
+      this.names.push(name);
+      this.byFact.push([]);
+    }
+    return id;
+  }
+
   /** Remember an action. Returns its index. */
   add(action: Omit<Experienced, "firstStep" | "lastStep">, steps: DescribedStep[]): number {
     const index = this.actions.length;
@@ -59,20 +72,12 @@ export class Experience {
     for (const s of steps) {
       const facts = new Int32Array(s.facts.size);
       let k = 0;
-      for (const f of s.facts) {
-        let id = this.ids.get(f);
-        if (id === undefined) {
-          id = this.names.length;
-          this.ids.set(f, id);
-          this.names.push(f);
-          this.byFact.push([]);
-        }
-        facts[k++] = id;
-      }
+      for (const f of s.facts) facts[k++] = this.intern(f);
       facts.sort();
       const step = this.stepAction.length;
       this.stepAction.push(index);
       this.stepFacts.push(facts);
+      this.stepText.push(s.text);
       this.stepTraits.push(facts.filter((f) => !this.names[f].startsWith("word:")));
       for (const f of facts) this.byFact[f].push(step);
       const bad = action.verdict === "mistake" ? 1 : 0;
@@ -114,6 +119,18 @@ export class Experience {
   inThread(thread: string): number[] {
     return this.byThread.get(thread) ?? [];
   }
+  /** What the same conversation did after an action. */
+  after(action: number): number[] {
+    const all = this.inThread(this.actions[action].thread);
+    let lo = 0;
+    let hi = all.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (all[mid] <= action) lo = mid + 1;
+      else hi = mid;
+    }
+    return all.slice(lo, lo + 60);
+  }
   /** Steps of this kind that worked in a conversation. */
   workedIn(thread: string, run: number): number[] {
     return this.worked.get(thread)?.get(run) ?? [];
@@ -140,6 +157,10 @@ export class Experience {
   }
   factsOf(step: number): Int32Array {
     return this.stepFacts[step];
+  }
+  /** What a step was given, masked by the sense and cut short. */
+  textOf(step: number): string {
+    return this.stepText[step];
   }
   /** Facts of a step other than its free words. */
   traitsOf(step: number): Int32Array {

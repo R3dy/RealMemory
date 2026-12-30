@@ -14,7 +14,13 @@ export interface DescribedStep {
   /** `run:` facts from general to specific: "git", "git log". */
   runs: string[];
   facts: Set<string>;
+  /** What it was given, quotes removed and cut short, for conditions that name exact text. */
+  text: string;
 }
+
+const MAX_TEXT = 800;
+/** One spelling of the space between words. */
+export const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /**
  * Everyday tools for looking around and moving files. They put their own name
@@ -100,7 +106,7 @@ function describe(step: ShellStep, earlier: Set<string>): DescribedStep {
     words.add(w.replace(/[./-]+$/, ""));
   }
   for (const w of words) facts.add(`word:${w}`);
-  return { runs, facts };
+  return { runs, facts, text: flat(`${step.args.join(" ")} ${step.script}`).slice(0, MAX_TEXT) };
 }
 
 /** Folders nearly everything is in say nothing about why something failed. */
@@ -133,5 +139,5 @@ export function describeAction(action: Pick<AgentAction, "tool" | "command" | "f
     if (ext) facts.add(`file:.${ext[1].toLowerCase()}`);
     facts.add(`word:${action.filePath}`);
   }
-  return { steps: [], described: [{ runs: [`run:${action.tool}`], facts }] };
+  return { steps: [], described: [{ runs: [`run:${action.tool}`], facts, text: action.filePath ?? "" }] };
 }

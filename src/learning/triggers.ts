@@ -1,12 +1,19 @@
 import type { Experience } from "./experience";
-import { EVERYDAY } from "./features";
+import { EVERYDAY, type DescribedStep } from "./features";
 
-/** "When does this go wrong?": a kind of step plus what must or must not be there. */
-export interface Trigger {
+/** A kind of step plus what must or must not be there, as fact ids. */
+export interface Condition {
   /** The step, as a `run:` fact id. */
   run: number;
   present: number[];
   absent: number[];
+  /** Exact text it was given, or must not have been. Only an agent can come up with these. */
+  has?: string[];
+  lacks?: string[];
+}
+
+/** "When does this go wrong?", and how often that was true. */
+export interface Trigger extends Condition {
   /** How often an agent's first try at this failed this way, recent tries counting more. */
   precision: number;
   /** Agents whose first try failed this way. */
@@ -83,14 +90,16 @@ function usable(name: string, o: TriggerOptions & { program: string }): boolean 
 }
 
 /** Does a step match a trigger? */
-export function matches(exp: Experience, step: number, t: Pick<Trigger, "run" | "present" | "absent">): boolean {
-  return exp.has(step, t.run) && t.present.every((f) => exp.has(step, f)) && !t.absent.some((f) => exp.has(step, f));
+export function matches(exp: Experience, step: number, t: Condition): boolean {
+  return exp.has(step, t.run) && t.present.every((f) => exp.has(step, f)) && !t.absent.some((f) => exp.has(step, f)) && fitsText(exp.textOf(step), t);
 }
 
+const fitsText = (text: string, t: Condition) => !(t.has?.some((x) => !text.includes(x)) || t.lacks?.some((x) => text.includes(x)));
+
 /** Same check for a step that has not run yet. */
-export function wouldMatch(exp: Experience, facts: Set<string>, t: Pick<Trigger, "run" | "present" | "absent">): boolean {
-  const has = (f: number) => facts.has(exp.factName(f));
-  return has(t.run) && t.present.every(has) && !t.absent.some(has);
+export function wouldMatch(exp: Experience, step: DescribedStep, t: Condition): boolean {
+  const has = (f: number) => step.facts.has(exp.factName(f));
+  return has(t.run) && t.present.every(has) && !t.absent.some(has) && fitsText(step.text, t);
 }
 
 interface Group {
@@ -214,7 +223,8 @@ const sharesOf = (gs: Attempt[]) => {
 const belief = (t: { right: number; wrong: number }) => (t.right + PRIOR_RIGHT) / (t.right + t.wrong + PRIOR_RIGHT + PRIOR_WRONG);
 const failingSessions = (gs: Attempt[]) => new Set(gs.filter((g) => g.failed).map((g) => g.session)).size;
 
-function refine(exp: Experience, run: number, failed: Set<number>, o: TriggerOptions): Trigger | null {
+/** Every remembered action with this kind of step that says something about it, in order. */
+function gather(exp: Experience, run: number, failed: Set<number>, o: Pick<TriggerOptions, "inScope" | "now">): Group[] {
   const steps = exp.stepsWith(run);
   const groups = new Map<number, Group>();
   let taken = 0;
@@ -233,7 +243,17 @@ function refine(exp: Experience, run: number, failed: Set<number>, o: TriggerOpt
     if (g) g.steps.push(step);
     else groups.set(a, { action: a, failed: isFailed, weight: exp.weight(a, o.now), session: info.session, thread: info.thread, steps: [step] });
   }
-  const everything = [...groups.values()].sort((a, b) => a.action - b.action);
+  return [...groups.values()].sort((a, b) => a.action - b.action);
+}
+
+/** Score a condition somebody else came up with against everything remembered. */
+export function measure(exp: Experience, c: Condition, failures: number[], o: Pick<TriggerOptions, "inScope" | "now">): Trigger {
+  const groups = gather(exp, c.run, new Set(failures), o).map((g) => ({ ...g, steps: g.steps.filter((s) => matches(exp, s, c)) }));
+  return scored(exp, c, attempts(groups.filter((g) => g.steps.length > 0)));
+}
+
+function refine(exp: Experience, run: number, failed: Set<number>, o: TriggerOptions): Trigger | null {
+  const everything = gather(exp, run, failed, o);
   let all = everything;
   let live = attempts(all);
   const words = [...o.subjects].map((w) => exp.factId(`word:${w}`)).filter((f) => f !== undefined);
@@ -332,7 +352,11 @@ function refine(exp: Experience, run: number, failed: Set<number>, o: TriggerOpt
       now = then;
     }
   }
-  // Scored the way it would have been used: one warning, before the first try.
+  return scored(exp, { run, present, absent }, live);
+}
+
+/** Scored the way it would have been used: one warning, before the first try. */
+function scored(exp: Experience, c: Condition, live: Attempt[]): Trigger {
   const first = live.filter((g) => g.first);
   const score = { right: 0, wrong: 0 };
   const byProject = new Map<string, { right: number; wrong: number }>();
@@ -343,10 +367,12 @@ function refine(exp: Experience, run: number, failed: Set<number>, o: TriggerOpt
     score[g.failed ? "right" : "wrong"] += g.weight;
   }
   return {
+    run: c.run,
+    present: c.present,
+    absent: c.absent,
+    has: c.has,
+    lacks: c.lacks,
     byProject,
-    run,
-    present,
-    absent,
     precision: belief(score),
     right: first.filter((g) => g.failed).length,
     wrong: first.filter((g) => !g.failed).length,

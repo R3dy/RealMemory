@@ -6,16 +6,19 @@ import type { Lesson } from "./learner";
  * general form are used, never the original command, so nothing private from one
  * project can surface in another.
  */
-export function writeLesson(l: Pick<Lesson, "causes" | "subject" | "trigger" | "fix" | "sessions" | "evidence" | "project">, exp: Experience): string {
+export function writeLesson(l: Pick<Lesson, "causes" | "subject" | "trigger" | "fix" | "sessions" | "evidence" | "project" | "why">, exp: Experience): string {
   const what = l.subject ? l.causes[0].replace(/<(?:x|word|words)>/, l.subject) : l.causes[0];
   if (!l.trigger) return `Failed with "${what}". Not yet clear when it happens.`;
   const run = `\`${exp.factName(l.trigger.run).slice(4)}\``;
-  const when = l.trigger.present.map((f) => sayFact(exp.factName(f), true));
-  const unless = l.trigger.absent.map((f) => sayFact(exp.factName(f), true));
+  const text = (t: string) => `with \`${t}\` in it`;
+  const when = [...l.trigger.present.map((f) => sayFact(exp.factName(f), true)), ...(l.trigger.has ?? []).map(text)];
+  const unless = [...l.trigger.absent.map((f) => sayFact(exp.factName(f), true)), ...(l.trigger.lacks ?? []).map(text)];
   const cond = `${when.length ? ` ${when.join(" and ")}` : ""}${unless.length ? `, unless it runs ${unless.join(" or ")}` : ""}`;
   const seen = `Seen ${l.evidence.length} times in ${l.sessions} sessions.`;
-  return `${run}${cond} fails: "${what}". ${sayFix(l, exp)} ${seen}`;
+  return `${run}${cond} fails: "${what}". ${l.why ? `${sentence(l.why)} ` : ""}${sayFix(l, exp)} ${seen}`;
 }
+
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
 function sayFix(l: Pick<Lesson, "fix" | "trigger">, exp: Experience): string {
   const { fix } = l;
@@ -33,6 +36,11 @@ function sayFix(l: Pick<Lesson, "fix" | "trigger">, exp: Experience): string {
       return `What works: run \`${fix.facts[0].slice(4)}\` first, then repeat it${worked}.`;
     case "instead":
       return `Agents then used \`${fix.facts[0].slice(4)}\` instead of \`${run}\`${worked}.`;
+    case "told": {
+      const [what, example] = fix.facts;
+      const how = `${sentence(what)}${example ? ` Example: \`${example}\`.` : ""}`;
+      return fix.sessions ? `What works: ${how} Seen to work in ${fix.sessions} session${fix.sessions > 1 ? "s" : ""}.` : `An agent's advice, not proven yet: ${how}`;
+    }
     case "advice":
       return `The tool itself says: "${fix.facts[0]}".`;
     default:

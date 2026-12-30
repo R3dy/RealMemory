@@ -400,6 +400,134 @@ describe("learning", () => {
   });
 });
 
+describe("asking the agent that was there", () => {
+  const LIST = 'jq: error (at <stdin>:0): Cannot index array with string "orders"';
+  const ANSWER = { command: "jq", has: [".orders"], why: "The shop answers with a plain list", fix: "Use .[] on the answer", example: "jq '.[].id'" };
+  /** One session that asks for `.orders`, fails, finds out and goes on. */
+  const stumble = (l: Learner, session: string, over: Partial<AgentAction> = {}) => {
+    const failed = did(session, "curl -s http://shop.test/api/orders | jq '.orders | length'", LIST, over);
+    l.observe(failed);
+    l.observe(did(session, "curl -s http://shop.test/api/orders | jq '.[].id'", "", over));
+    return failed;
+  };
+  const twice = () => {
+    const l = new Learner();
+    background(l);
+    for (let i = 0; i < 4; i++) l.observe(did(`reader-${i}`, "cat order.json | jq '.id'"));
+    stumble(l, "a");
+    const failed = stumble(l, "b");
+    return { l, failed };
+  };
+
+  it("asks only about a repeat, only the agent that had it, and only once", () => {
+    const l = new Learner();
+    background(l);
+    stumble(l, "a");
+    expect(l.ask("a", clock)).toBeNull();
+    const failed = did("b", "curl -s http://shop.test/api/orders | jq '.orders | length'", LIST);
+    l.observe(failed);
+    // It is still working on it.
+    expect(l.ask("b", clock)).toBeNull();
+    l.observe(did("b", "curl -s http://shop.test/api/orders | jq '.[].id'"));
+    expect(l.ask("c", clock)).toBeNull();
+    const q = l.ask("b", clock)!;
+    expect(q).toMatchObject({ thread: "b", action: failed.id });
+    expect(q.text).toContain("Cannot index array");
+    expect(l.ask("b", clock)).toBeNull();
+    expect(l.ask("b", clock + 30 * MINUTE)).toBeNull();
+  });
+
+  it("warns the next agent with what it was told, and says whether the fix was seen to work", () => {
+    const { l } = twice();
+    const reply = l.explain(l.ask("b", clock)!.id, ANSWER, clock);
+    expect(reply.accepted).toBe(true);
+    const [w] = warn(l, "c", "curl -s http://shop.test/api/orders | jq '.orders[0]'");
+    expect(w.lessonId).toBe(reply.lessonId);
+    expect(w.text).toContain("The shop answers with a plain list. What works: Use .[] on the answer.");
+    expect(w.text).toContain("Seen to work in 2 sessions");
+    expect(warn(l, "c", "curl -s http://shop.test/api/orders | jq '.[0]'")).toEqual([]);
+    // Now it can explain it, so nobody else is asked.
+    stumble(l, "d");
+    expect(l.ask("d", clock)).toBeNull();
+  });
+
+  it("calls a fix nobody was seen to follow advice, not proven", () => {
+    const { l } = twice();
+    l.explain(l.ask("b", clock)!.id, { ...ANSWER, example: "shopctl orders --count" }, clock);
+    expect(warn(l, "c", "jq '.orders' out.json")[0].text).toContain("An agent's advice, not proven yet: Use .[] on the answer.");
+  });
+
+  it("turns down an answer that does not fit what happened", () => {
+    const { l } = twice();
+    const q = l.ask("b", clock)!;
+    const wrong = l.explain(q.id, { ...ANSWER, has: [".refunds"] }, clock);
+    expect(wrong).toMatchObject({ accepted: false, again: true });
+    expect(wrong.reason).toContain("did not contain `.refunds`");
+    // Too broad: other agents run jq all day without this error.
+    const broad = l.explain(q.id, { ...ANSWER, has: [] }, clock);
+    expect(broad).toMatchObject({ accepted: false, again: false });
+    expect(broad.reason).toContain("ran without this error");
+    expect(l.explain(q.id, ANSWER, clock)).toMatchObject({ accepted: false });
+    expect(warn(l, "c", "jq '.orders' out.json")[0]?.text ?? "").not.toContain("plain list");
+  });
+
+  it("stops asking about slips", () => {
+    const { l } = twice();
+    expect(l.explain(l.ask("b", clock)!.id, { oneOff: true }, clock)).toEqual({ accepted: true });
+    stumble(l, "d");
+    expect(l.ask("d", clock)).toBeNull();
+    stumble(l, "e");
+    expect(l.ask("e", clock)).not.toBeNull();
+  });
+
+  it("goes quiet when an explanation keeps being wrong", () => {
+    const { l } = twice();
+    const id = l.explain(l.ask("b", clock)!.id, ANSWER, clock).lessonId!;
+    for (const s of ["c", "d", "e"]) {
+      const fine = did(s, "jq '.orders | length' fine.json");
+      const warned = l.advise(fine).some((w) => w.lessonId === id);
+      if (s === "c") expect(warned).toBe(true);
+      l.observe(fine);
+    }
+    expect(warn(l, "f", "jq '.orders | length' fine.json").some((w) => w.lessonId === id)).toBe(false);
+  });
+
+  it("masks what it is told and keeps names from one project there", () => {
+    const { l } = twice();
+    const other = { project: "git:example.test/acme/depot", folder: "/home/sam/depot" };
+    stumble(l, "z", other);
+    const secret = "sk-" + "a1B2c3D4e5F6g7H8i9J0";
+    l.explain(l.ask("b", clock)!.id, { ...ANSWER, why: `The blue_heron service answers with a list (key ${secret})` }, clock);
+    const text = warn(l, "c", "jq '.orders' out.json")[0].text;
+    expect(text).toContain("blue_heron");
+    expect(text).not.toContain(secret);
+    expect(warn(l, "y", "jq '.orders' out.json", other).some((w) => w.text.includes("blue_heron"))).toBe(false);
+  });
+
+  it("understands conditions about the folder and an earlier step", () => {
+    const l = new Learner();
+    background(l);
+    const NO_AGENT = "Could not open a connection to your authentication agent.";
+    for (const s of ["a", "b"]) {
+      l.observe(did(s, "ssh-add ~/.ssh/shop", NO_AGENT, { folder: `/home/sam/${s}` }));
+      l.observe(did(s, "eval $(ssh-agent -s) && ssh-add ~/.ssh/shop"));
+    }
+    l.explain(l.ask("b", clock)!.id, { command: "ssh-add", without: ["ssh-agent -s"], why: "No agent runs yet", fix: "Start one first", example: "eval $(ssh-agent -s) && ssh-add ~/.ssh/shop" }, clock);
+    expect(warn(l, "c", "ssh-add ~/.ssh/depot")[0].text).toContain("Seen to work in 2 sessions");
+    expect(warn(l, "d", "eval $(ssh-agent -s) && ssh-add ~/.ssh/depot")).toEqual([]);
+
+    const NO_REPO = "fatal: not a git repository (or any of the parent directories): .git";
+    const drop = { folder: "/home/sam/drop" };
+    for (const s of ["e", "f"]) {
+      l.observe(did(s, "git status", NO_REPO, drop));
+      for (let i = 0; i < 5; i++) l.observe(did(s, "node build.js", "", drop));
+    }
+    l.explain(l.ask("f", clock)!.id, { command: "git", here: true, why: "This folder is only a drop box", fix: "Do not use git here" }, clock);
+    expect(warn(l, "g", "git log", drop)[0].text).toContain("only a drop box");
+    expect(warn(l, "h", "git log")).toEqual([]);
+  });
+});
+
 describe("reading session logs", () => {
   const call = (id: string, input: object, extra: object = {}) =>
     JSON.stringify({ sessionId: "s1", cwd: "/home/sam/shop", timestamp: "2026-03-02T09:00:00Z", message: { content: [{ type: "tool_use", id, name: "Bash", input }] }, ...extra });

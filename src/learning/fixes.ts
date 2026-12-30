@@ -4,8 +4,8 @@ import { ADDABLE, madeFor, matches, type Trigger } from "./triggers";
 
 /** What to do instead, and how well that is known. */
 export interface Fix {
-  kind: "with" | "without" | "first" | "instead" | "advice" | "unknown";
-  /** The facts it is about, or the tool's own words for "advice". */
+  kind: "with" | "without" | "first" | "instead" | "advice" | "told" | "unknown";
+  /** The facts it is about, the tool's own words for "advice", or what an agent said and its example for "told". */
   facts: string[];
   /** Sessions in which this worked after the failure. */
   sessions: number;
