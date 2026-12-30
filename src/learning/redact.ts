@@ -27,6 +27,8 @@ const RULES: [RegExp, string][] = [
     /((?:[A-Za-z0-9]+[_-])*(?:passw(?:or)?d|passwd|pwd|secret|token|api[_-]?key|apikey|private[_-]?key|access[_-]?key|credentials?)(?:[_-][A-Za-z0-9]+)*)(["']?\s*[:=]\s*["']?)(?!\$|\[|<)[^\s"'&;|)]{4,}/gi,
     "$1$2[secret]",
   ],
+  // Settings such as SHOP_ANON_KEY=, whatever their value looks like.
+  [/\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:KEY|PASS|PWD|DSN|SALT|PIN))(["']?\s*[:=]\s*["']?)(?!\$|\[|<)[^\s"'&;|)]{4,}/g, "$1$2[secret]"],
   [/(--(?:password|passwd|token|secret|api-key|apikey|key)[ =]["']?)(?!\$|\[|<)[^\s"'&;|)]{4,}/gi, "$1[secret]"],
   [/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "[email]"],
   [/\b(?!127\.0\.0\.1\b|0\.0\.0\.0\b)(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]"],

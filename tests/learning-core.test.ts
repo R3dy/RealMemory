@@ -113,6 +113,8 @@ describe("masking logs", () => {
     for (const p of planted) expect(out).not.toContain(p);
     expect(out).toContain("/home/sam/shop/src/cart/total.test.ts");
     expect(redactLog(out)).toBe(out);
+    // A key made of plain words is still a key. Names that only refer to one stay.
+    expect(redactLog("SHOP_ANON_KEY=correct-horse-battery node a.js; echo $SHOP_ANON_KEY")).toBe("SHOP_ANON_KEY=[secret] node a.js; echo $SHOP_ANON_KEY");
   });
 });
 
