@@ -357,6 +357,9 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
       case "service-learning-erase":
         await learning.erase();
         return { erased: true };
+      case "service-learning-forget":
+        if (!(await learning.forget(str(b.id), str(b.text)))) throw new Error("This lesson changed or is gone. Look at the list again.");
+        return { forgotten: true };
       case "service-maintenance-run":
         return runMaintenance(root);
       case "service-autostart":

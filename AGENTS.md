@@ -214,7 +214,8 @@ user turns on `learning.readSessionLogs`.
   `lifecycle.ts` with actor `brain`. `get_context` lists the strongest,
   `check_action` knows them all. A lesson finds its memory again by the
   failures it came from (`metadata.learnedFrom`), because lesson ids change.
-- **Rejecting:** archive, purge or correct the memory and the brain never
+- **Rejecting:** "Forget" on the Learning page (`service-learning-forget`, id
+  and text must match), or archive, purge or correct the memory, and the brain never
   brings that lesson back.
 - **Asking:** after a failure it cannot explain, the brain adds a question to
   the next tool answer of the conversation that had it, and takes the answer

@@ -166,6 +166,28 @@ describe("the brain in the service", () => {
     expect(brain.status().lessons).toEqual([]);
   });
 
+  it("forgets a lesson when told to, also one that has no memory", async () => {
+    for (const s of ["a", "b"]) {
+      everyday(s);
+      ran(s, "acme order view 1 --json shipDate", NO_FIELD);
+      ran(s, "cat /home/sam/handbook/plan.md", "cat: /home/sam/handbook/plan.md: No such file or directory");
+    }
+    await wake();
+    const [field, file] = ["shipDate", "plan.md"].map((x) => brain.status().lessons.find((l) => l.text.includes(x))!);
+    expect(file.memoryId).toBeNull();
+    // After a restart the same id can be another lesson.
+    expect(await brain.forget(field.id, file.text)).toBe(false);
+    expect(await brain.forget(field.id, field.text)).toBe(true);
+    expect(await brain.forget(file.id, file.text)).toBe(true);
+    expect(learned().map((m) => m.status)).toEqual(["archived"]);
+    ran("c", "acme order view 1 --json shipDate", NO_FIELD);
+    await brain.poll();
+    await brain.stop();
+    await wake();
+    expect(brain.status().lessons).toEqual([]);
+    expect(learned().map((m) => m.status)).toEqual(["archived"]);
+  });
+
   it("keeps secrets out of everything it stores, in files only the owner can read", async () => {
     const SECRET = "hunter2hunter2";
     for (const s of ["a", "b"]) {

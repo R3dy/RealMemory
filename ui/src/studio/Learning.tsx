@@ -31,7 +31,7 @@ function LearningPage() {
           <>
             <SourceCard d={d} refresh={r.refresh} />
             {d.enabled && d.state === 'watching' && <ScoreCard d={d} />}
-            {d.enabled && <Lessons d={d} />}
+            {d.enabled && <Lessons d={d} refresh={r.refresh} />}
           </>
         )}
       </div>
@@ -102,7 +102,7 @@ function ScoreCard({ d }: { d: LearningStatus }) {
   );
 }
 
-function Lessons({ d }: { d: LearningStatus }) {
+function Lessons({ d, refresh }: { d: LearningStatus; refresh: () => void }) {
   const [shown, setShown] = useState(PAGE);
   const active = d.lessons.filter((l) => l.stage === 'confirmed').sort((a, b) => (b.lastSeen ?? '').localeCompare(a.lastSeen ?? ''));
   const quiet = d.lessons.filter((l) => l.stage === 'quiet');
@@ -116,22 +116,24 @@ function Lessons({ d }: { d: LearningStatus }) {
   }
   return (
     <>
-      <Card title={`Lessons (${active.length})`} description="Each was made by at least two sessions. To make it forget one, open its memory and archive it.">
+      <Card title={`Lessons (${active.length})`} description="Each was made by at least two sessions. Agents are warned before they make it again.">
         <ul className="ui-list">
-          {active.slice(0, shown).map((l) => <LessonRow key={l.id} l={l} />)}
+          {active.slice(0, shown).map((l) => <LessonRow key={l.id} l={l} refresh={refresh} />)}
         </ul>
         {active.length > shown && <Button block onClick={() => setShown((n) => n + PAGE)}>Show {Math.min(PAGE, active.length - shown)} more</Button>}
       </Card>
       {quiet.length > 0 && (
         <Card title={`Gone quiet (${quiet.length})`} description="Their warnings were wrong too often. They come back only when they prove right again.">
-          <ul className="ui-list">{quiet.map((l) => <LessonRow key={l.id} l={l} />)}</ul>
+          <ul className="ui-list">{quiet.map((l) => <LessonRow key={l.id} l={l} refresh={refresh} />)}</ul>
         </Card>
       )}
     </>
   );
 }
 
-function LessonRow({ l }: { l: LearnedLesson }) {
+function LessonRow({ l, refresh }: { l: LearnedLesson; refresh: () => void }) {
+  const act = useAction();
+  const [asking, setAsking] = useState(false);
   const judged = l.right + l.wrong;
   return (
     <li>
@@ -165,7 +167,23 @@ function LessonRow({ l }: { l: LearnedLesson }) {
           </ul>
           {l.times > l.evidence.length && <p className="ui-small ui-muted">The latest {l.evidence.length} of {l.times}.</p>}
         </Details>
-        {l.memoryId && <Link className="ui-small" to={`/memories/${l.memoryId}`}>Open its memory</Link>}
+        <div className="ui-row">
+          {l.memoryId && <Link className="ui-small" to={`/memories/${l.memoryId}`}>Open its memory</Link>}
+          <Button size="sm" onClick={() => setAsking(true)}>Forget</Button>
+          {act.state !== 'idle' && <InlineStatus state={act.state} text={act.message} />}
+        </div>
+        <ConfirmDialog
+          open={asking}
+          danger
+          busy={act.busy}
+          title="Forget this lesson?"
+          confirmLabel="Forget"
+          onCancel={() => setAsking(false)}
+          onConfirm={() => void act.run(() => command('service-learning-forget', { id: l.id, text: l.text }), { success: 'Forgotten.' }).then(() => { setAsking(false); refresh(); })}
+        >
+          <p style={{ overflowWrap: 'anywhere' }}>{inCode(l.text)}</p>
+          <p>It stops warning about this, and these failures never bring it back.{l.memoryId ? ' The memory it made is archived.' : ''}</p>
+        </ConfirmDialog>
       </div>
     </li>
   );

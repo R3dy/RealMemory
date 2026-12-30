@@ -4409,15 +4409,33 @@ var LearningService = class {
       const lesson = this.learner.lesson(id);
       if (this.wasRejected(link.memoryId)) {
         this.links.delete(id);
-        if (!lesson) continue;
-        this.forgotten.push(new Set(lesson.evidence));
-        this.journal.append([{ t: "forget", at: this.now(), evidence: lesson.evidence }]);
+        if (lesson) this.neverAgain(lesson);
       } else if (!lesson) {
         this.links.delete(id);
         const m = readAnyMemory(this.root, link.memoryId);
         if (m?.status === "active" && !link.isReported) archiveMemory(this.root, m.id, "It no longer holds, by what happened since.", ACTOR);
       }
     }
+  }
+  neverAgain(lesson) {
+    this.forgotten.push(new Set(lesson.evidence));
+    this.journal.append([{ t: "forget", at: this.now(), evidence: lesson.evidence }]);
+  }
+  /**
+   * Somebody does not want this lesson. The brain never comes back with it, and
+   * the memory it made is archived. Ids change when the service restarts, so
+   * the text has to match too.
+   */
+  forget(lessonId, text) {
+    return this.inTurn(async () => {
+      const lesson = this.learner.lesson(lessonId);
+      if (!lesson || lesson.text.replace(COUNTS, "") !== text || this.isForgotten(lessonId)) return false;
+      const link = this.links.get(lessonId);
+      this.links.delete(lessonId);
+      this.neverAgain(lesson);
+      if (link && !link.isReported && readAnyMemory(this.root, link.memoryId)?.status === "active") archiveMemory(this.root, link.memoryId, "You told the brain to forget this lesson.");
+      return true;
+    });
   }
   /** Bring the memories in line with what the brain believes now. */
   async save() {
@@ -5630,6 +5648,9 @@ async function runService(opts = {}) {
       case "service-learning-erase":
         await learning.erase();
         return { erased: true };
+      case "service-learning-forget":
+        if (!await learning.forget(str(b.id), str(b.text))) throw new Error("This lesson changed or is gone. Look at the list again.");
+        return { forgotten: true };
       case "service-maintenance-run":
         return runMaintenance(root);
       case "service-autostart":
