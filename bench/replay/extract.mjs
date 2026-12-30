@@ -1,18 +1,20 @@
 // Reads this machine's session logs through the real senses into one private
 // file of masked actions, in time order. Prints counts only.
 //
-//   node bench/replay/extract.mjs <claude-code|codex> <private output file>
+//   node bench/replay/extract.mjs <claude-code|codex|opencode> <private output file>
 /* global console, process */
 import { createReadStream, existsSync, globSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname } from "node:path";
 import { createInterface } from "node:readline";
+import Database from "better-sqlite3";
 import { loadCore } from "./load.mjs";
 
 const [agent, out] = process.argv.slice(2);
 const core = await loadCore({
   claude: "learning/readers/claude-code.ts",
   codex: "learning/readers/codex.ts",
+  opencode: "learning/readers/opencode.ts",
   projects: "service/projects.ts",
 });
 
@@ -47,7 +49,19 @@ const readFile = async (file) => {
     for (const a of reader.push(line)) if (!actions.has(a.id)) actions.set(a.id, a);
   }
 };
-for (const f of files) await readFile(f);
+/** OpenCode keeps everything in one database. Only shell commands are used here, like the count the pass mark was set on. */
+const readDatabase = () => {
+  const db = new Database(`${homedir()}/.local/share/opencode/opencode.db`, { readonly: true, fileMustExist: true });
+  const sessions = new Map(db.prepare("SELECT id, parent_id, directory FROM session").all().map((s) => [s.id, s]));
+  for (const s of sessions.values()) rootOf(s.id, s.parent_id);
+  for (const row of db.prepare(`SELECT session_id, data FROM part WHERE data LIKE '%"tool":"bash"%'`).iterate()) {
+    const a = core.opencode.readOpenCodePart(row.data, { id: row.session_id, folder: sessions.get(row.session_id)?.directory ?? null }, projectOf);
+    if (a?.command !== undefined && !actions.has(a.id)) actions.set(a.id, a);
+  }
+  db.close();
+};
+if (agent === "opencode") readDatabase();
+else for (const f of files) await readFile(f);
 
 const neighbours = new Map();
 for (const f of folders) {

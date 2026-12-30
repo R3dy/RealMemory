@@ -9,6 +9,7 @@ import { describeAction } from "../src/learning/features";
 import { Learner } from "../src/learning/learner";
 import { ClaudeCodeReader } from "../src/learning/readers/claude-code";
 import { CodexReader } from "../src/learning/readers/codex";
+import { readOpenCodePart } from "../src/learning/readers/opencode";
 import { redactLog } from "../src/learning/redact";
 import { shellSteps } from "../src/learning/shell";
 
@@ -410,6 +411,23 @@ describe("reading session logs", () => {
       "Deprecated: `find_order` has been replaced by `search_orders`.\nAsk [email]",
     );
     expect(r.push("not json \"tool_")).toEqual([]);
+  });
+
+  it("reads what OpenCode stored", () => {
+    const part = (over: Record<string, unknown>, state: Record<string, unknown>) =>
+      JSON.stringify({ type: "tool", callID: "c1", tool: "bash", ...over, state: { status: "completed", input: { command: "acme ship", workdir: "/home/sam/shop/api" }, output: "unknown flag: --fast", metadata: { exit: 2 }, time: { start: 1000, end: 2500 }, ...state } });
+    const read = (data: string) => readOpenCodePart(data, { id: "s1", folder: "/home/sam/shop" }, (f) => `project of ${f}`);
+    expect(read(part({}, {}))).toMatchObject({ id: "c1", session: "s1", tool: "bash", command: "acme ship", folder: "/home/sam/shop/api", project: "project of /home/sam/shop/api", report: "failed", exitCode: 2, startedAt: 1000, endedAt: 2500, output: "unknown flag: --fast" });
+    expect(read(part({}, { input: { command: "ls", workdir: "api" } }))?.folder).toBe("/home/sam/shop/api");
+    expect(read(part({}, { input: { command: "ls" }, metadata: { exit: 0 }, output: "a.txt" }))).toMatchObject({ folder: "/home/sam/shop", report: "ok", output: "" });
+    // Cut short, refused by a person, stopped by a guard: none of them is a failure of the command.
+    expect(read(part({}, { metadata: { exit: null } }))?.report).toBe("declined");
+    expect(read(part({}, { status: "error", error: "The user rejected permission to use this specific tool call." }))?.report).toBe("declined");
+    expect(read(part({}, { status: "error", error: "Not on a Friday." }))?.report).toBe("blocked");
+    const edit = read(part({ tool: "edit" }, { status: "error", input: { filePath: "/home/sam/shop/a.ts" }, error: "Could not find oldString in the file." }));
+    expect(edit).toMatchObject({ tool: "edit", command: undefined, filePath: "/home/sam/shop/a.ts", report: "failed", output: "Could not find oldString in the file." });
+    expect(read(part({ tool: "read" }, { input: { filePath: "/home/sam/shop/a.ts" }, output: "private text" }))?.output).toBe("");
+    for (const other of ["not json \"tool\"", JSON.stringify({ type: "text", text: "tool" }), part({}, { status: "running" })]) expect(read(other)).toBeNull();
   });
 
   it("reads Codex commands and joins helpers to their parent", () => {
