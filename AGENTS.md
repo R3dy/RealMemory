@@ -217,8 +217,13 @@ user turns on `learning.readSessionLogs`.
 - **Rejecting:** archive, purge or correct the memory and the brain never
   brings that lesson back.
 - **Asking:** after a failure it cannot explain, the brain adds a question to
-  the next tool answer of the conversation that had it (found by the tool call
-  in that conversation's log), and takes the answer through `report` `explains`.
+  the next tool answer of the conversation that had it, and takes the answer
+  through `report` `explains`. Claude Code logs a call only when it is over, so
+  a connection is placed by the ids of its earlier calls
+  (`_meta["claudecode/toolUseId"]`), never by the running one; the first call of
+  a connection is unplaced, and nothing is asked while a subagent works beside it.
+- **Not a memory:** a lesson that only says a file is missing. `check_action`
+  warns about it; it becomes a memory once somebody finds the file elsewhere.
 - **Score:** `GET /api/service/learning` counts, from the moment it went live,
   repeat failures and whether a right warning was ready before they happened.
 
