@@ -426,6 +426,7 @@ export class Learner {
         namedProgram: cause.named === "shell" ? null : cause.named,
         beforeStart: cause.named === "shell",
         verb,
+        aboutOptions: /\b(?:option|argument|usage|flag)/i.test(base.causes[0]),
         skip,
       });
       if (!trigger) {

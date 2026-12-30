@@ -35,6 +35,8 @@ export interface TriggerOptions {
   beforeStart: boolean;
   /** What the error says could not be done ("failed to push"), if it does. */
   verb: string | null;
+  /** The error is about how the program was called, not about what it found. */
+  aboutOptions: boolean;
   /** Programs already looked at without finding a pattern. */
   skip: Set<string>;
 }
@@ -74,6 +76,8 @@ const concerns = (setting: string, program: string) => BELONGS_TO.every(([name, 
 function usable(name: string, o: TriggerOptions & { program: string }): boolean {
   if (name.startsWith("word:")) return o.subjects.has(name.slice(5));
   if (o.beforeStart && name.startsWith("option:")) return false;
+  // `git log -3` and `git log -5` fail alike: a count is rarely the reason.
+  if (name === "option:-#" && !o.aboutOptions) return false;
   if (name.startsWith("env:") && !concerns(name.slice(4), o.program)) return false;
   return !name.startsWith("run:");
 }
