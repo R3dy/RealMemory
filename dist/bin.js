@@ -2809,6 +2809,9 @@ function findFix(exp, failures, trigger, causes, advice, said = { rejected: null
         for (let s = exp.actions[a].firstStep; s < (a === r.worked ? r.step : exp.actions[a].lastStep); s++) addRun(exp, s, between, r.session);
       }
     }
+    if (isCommand(exp.factName(trigger.run))) {
+      for (const name of between.keys()) if (!isCommand(name)) between.delete(name);
+    }
     const step = standsOut(exp, between, unchanged.length, trigger, usual);
     if (step) return { kind: "first", facts: [step.name], sessions: step.sessions };
   }
@@ -2837,6 +2840,7 @@ function findInstead(exp, failures, trigger, causes, after) {
   const other = standsOut(exp, switched, after.size, trigger, usuallyFollows(exp, trigger, causes));
   return other && { kind: "instead", facts: [other.name], sessions: other.sessions };
 }
+var isCommand = (run2) => !/^run:(?:[A-Z]|mcp__)/.test(run2);
 function addRun(exp, step, into, session) {
   const runs = [...exp.factsOf(step)].map((f) => exp.factName(f)).filter((n) => n.startsWith("run:"));
   if (!runs.length) return;
@@ -3132,7 +3136,9 @@ function sayQuestion(q2, seen, guess, explained) {
 
 // src/learning/wording.ts
 function writeLesson(l, exp) {
-  const what = l.subject ? l.causes[0].replace(/<(?:x|word|words)>/, l.subject) : l.causes[0];
+  let what = l.subject ? l.causes[0].replace(/<(?:x|word|words)>/, l.subject) : l.causes[0];
+  const saysHow = l.fix.kind === "advice" && sameWords(what, l.fix.facts[0]);
+  if (saysHow) what = l.fix.facts[0];
   if (!l.trigger) return `Failed with "${what}". Not yet clear when it happens.`;
   const run2 = `\`${exp.factName(l.trigger.run).slice(4)}\``;
   const text = (t) => `with \`${t}\` in it`;
@@ -3142,7 +3148,14 @@ function writeLesson(l, exp) {
   const unless = [...l.trigger.absent.map((f) => exp.factName(f)).filter((f) => !said(f)).map((f) => sayFact(f, true)), ...lacks.map(text)];
   const cond = `${when.length ? ` ${when.join(" and ")}` : ""}${unless.length ? `, unless it runs ${unless.join(" or ")}` : ""}`;
   const seen = `Seen ${l.evidence.length} times in ${l.sessions} sessions.`;
-  return `${run2}${cond} fails: "${what}". ${l.why ? `${sentence(l.why)} ` : ""}${sayFix(l, exp)} ${seen}`;
+  return [`${run2}${cond} fails: "${bare(what)}".`, l.why && sentence(l.why), !saysHow && sayFix(l, exp), seen].filter(Boolean).join(" ");
+}
+var bare = (text) => text.replace(/\.$/, "");
+function sameWords(a, b) {
+  const words = (s) => new Set(s.toLowerCase().match(/[a-z]{3,}/g) ?? []);
+  const [x, y] = [words(a), words(b)];
+  const both = [...x].filter((w) => y.has(w)).length;
+  return both >= 4 && both >= Math.min(x.size, y.size) * 0.8;
 }
 var sentence = (text) => /[.!?]$/.test(text) ? text : `${text}.`;
 function sayFix(l, exp) {
@@ -3167,7 +3180,7 @@ function sayFix(l, exp) {
       return fix.sessions ? `What works: ${how} Seen to work in ${fix.sessions} session${fix.sessions > 1 ? "s" : ""}.` : `An agent's advice, not proven yet: ${how}`;
     }
     case "advice":
-      return `The tool itself says: "${fix.facts[0]}".`;
+      return `The tool itself says: "${bare(fix.facts[0])}".`;
     default:
       return "The fix is not known yet.";
   }
@@ -4124,6 +4137,8 @@ var LearningService = class {
   forgotten = [];
   reported = [];
   questions = /* @__PURE__ */ new Map();
+  /** Calls by agents whose session it reads, and how many it could place in their conversation. */
+  calls = { all: 0, placed: 0 };
   answered = 0;
   newReader() {
     return new ClaudeCodeReader((folder) => folder);
@@ -4501,6 +4516,8 @@ var LearningService = class {
     if (this.state !== "watching" || session.via !== "local" || !/^claude/i.test(session.client ?? "")) return null;
     await this.poll();
     const thread = this.reader.caller(tool, input);
+    this.calls.all++;
+    if (thread) this.calls.placed++;
     const q2 = thread && this.learner.ask(thread, this.now());
     if (!q2) return null;
     this.questions.set(q2.id, session.id);
@@ -4559,6 +4576,7 @@ var LearningService = class {
       sessions: this.sessions.size,
       live: { since: iso(this.liveSince), ...this.live },
       questions: { asked: this.questions.size + this.answered, answered: this.answered },
+      calls: { ...this.calls },
       lessons
     };
   }

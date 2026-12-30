@@ -75,6 +75,7 @@ export interface LearningStatus {
   sessions: number;
   live: LiveTotals;
   questions: { asked: number; answered: number };
+  calls: { all: number; placed: number };
   lessons: LearnedLesson[];
 }
 
@@ -135,6 +136,8 @@ export class LearningService {
   private readonly forgotten: Set<string>[] = [];
   private readonly reported: { evidence: string[]; memoryId: string }[] = [];
   private readonly questions = new Map<string, string>();
+  /** Calls by agents whose session it reads, and how many it could place in their conversation. */
+  private readonly calls = { all: 0, placed: 0 };
   private answered = 0;
 
   constructor(
@@ -567,6 +570,8 @@ export class LearningService {
     if (this.state !== "watching" || session.via !== "local" || !/^claude/i.test(session.client ?? "")) return null;
     await this.poll();
     const thread = this.reader.caller(tool, input);
+    this.calls.all++;
+    if (thread) this.calls.placed++;
     const q = thread && this.learner.ask(thread, this.now());
     if (!q) return null;
     this.questions.set(q.id, session.id);
@@ -631,6 +636,7 @@ export class LearningService {
       sessions: this.sessions.size,
       live: { since: iso(this.liveSince), ...this.live },
       questions: { asked: this.questions.size + this.answered, answered: this.answered },
+      calls: { ...this.calls },
       lessons,
     };
   }
