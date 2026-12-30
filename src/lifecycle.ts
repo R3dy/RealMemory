@@ -29,6 +29,7 @@ export type LifecycleAction =
   | "archive"
   | "restore"
   | "purge"
+  | "update"
   | "knowledge";
 
 export interface MemoryEvent {
@@ -271,7 +272,7 @@ export function archiveMemory(store: MemoryStore, id: string, reason: string, ac
   return readAnyMemory(store, id)!;
 }
 
-export function restoreMemory(store: MemoryStore, id: string, reason: string): Memory {
+export function restoreMemory(store: MemoryStore, id: string, reason: string, actor = "ui"): Memory {
   const why = requireReason(reason);
   const db = store.connection();
   const prev = readAnyMemory(store, id);
@@ -279,7 +280,7 @@ export function restoreMemory(store: MemoryStore, id: string, reason: string): M
   if (prev.status === "active") return prev;
   transaction(db, () => {
     db.prepare("UPDATE memories SET status = 'active', updated_at = ? WHERE id = ?").run(nowIso(), id);
-    recordEvent(db, id, "restore", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "active" } });
+    recordEvent(db, id, "restore", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "active" } }, actor);
   });
   return readAnyMemory(store, id)!;
 }
@@ -359,7 +360,7 @@ function scrubKnowledgeText(db: DbConnection, knowledgeId: string, memoryId: str
 
 export function purgeReach(store: MemoryStore, id: string): PurgeReach {
   const db = store.connection();
-  const row = db.prepare("SELECT id, status FROM memories WHERE id = ?").get(id) as { id: string; status: string } | undefined;
+  const row = readAnyMemory(store, id);
   const count = (sql: string, ...p: unknown[]) => Number((db.prepare(sql).get(...p) as { c: number } | undefined)?.c ?? 0);
   const retention = store.settings.brain?.eventRetention ?? 20000;
   return {
@@ -376,6 +377,7 @@ export function purgeReach(store: MemoryStore, id: string): PurgeReach {
       "Backups or copies of the database file made outside RealMemory are not touched.",
       `The brain-event telemetry tape keeps this id (never its content) until it rotates out (last ${retention} events).`,
       "SQLite may keep freed pages on disk until the database is vacuumed.",
+      ...(row?.metadata.learnedBy === "brain" ? ["The brain keeps the masked commands it learned this from until you delete them on the Learning page. It will not bring this lesson back."] : []),
     ],
   };
 }

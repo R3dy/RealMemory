@@ -8,6 +8,7 @@ import type { DbConnection } from "../db/connection";
 import { buildReflexCache, matchCall, decideAction, type InhibitionLevel } from "../reflex";
 import { listKnowledge, ruleText } from "../knowledge";
 import type { Principal } from "./auth";
+import type { LearningService } from "./learning";
 import { getProfile, getProject, listProjects, type AgentProfile, type Project } from "./projects";
 
 /** One MCP session as the service sees it. */
@@ -18,6 +19,8 @@ export interface AgentSession {
   projectId: string | null;
   profileSlug: string | null;
   client: string | null;
+  /** The folder the agent works in, when the local bridge said so. */
+  folder?: string | null;
 }
 
 /** A tool the service exposes over MCP. Handlers return the text the agent reads. */
@@ -77,6 +80,8 @@ const MAX_CORRECTIONS = 15;
 const PREFERENCES_ROOM = 12_000;
 /** Most learned ways of working get_context lists, strongest first. */
 const MAX_PATTERNS = 5;
+/** Most mistakes the brain noticed that get_context lists. check_action knows them all. */
+const MAX_LEARNED = 8;
 
 const getContextSchema = z.object({
   task: z.string().optional().describe("One line: what you are about to work on. Used to pull the relevant memories."),
@@ -98,6 +103,19 @@ const reportSchema = z.object({
   filePath: z.string().optional().describe("For lessons/corrections about a file: the path substring check_action should match."),
   severity: z.enum(["info", "safety", "cost"]).optional().default("info").describe("safety or cost lets check_action block the matching command."),
   scope: z.enum(["project", "global"]).optional().default("project").describe("global only for things true in every project (user preferences)."),
+  explains: z
+    .object({
+      question: z.string().describe("The id from the question, such as q3."),
+      oneOff: z.boolean().optional().describe("true when it was a slip or a bug in a throwaway script."),
+      command: z.string().optional().describe("The shortest command that goes wrong."),
+      has: z.array(z.string()).optional().describe("Text that must also be in it for this to happen, as it was typed."),
+      without: z.array(z.string()).optional().describe("Options, text or an earlier command that prevent it."),
+      here: z.union([z.boolean(), z.string()]).optional().describe("true if it only happens in this folder, or the folder above that it happens in."),
+      fix: z.string().optional().describe("What to do instead, in one sentence."),
+      example: z.string().optional().describe("A command that works."),
+    })
+    .optional()
+    .describe("Only to answer a question from RealMemory's brain. content is then the why, in one sentence."),
 });
 const checkActionSchema = z.object({
   action: z.string().describe("What you are about to do, in plain words."),
@@ -176,7 +194,7 @@ function profileBlock(profile: AgentProfile | null): string[] {
  * session's project (plus global memories); a token limited to one project
  * can never select another.
  */
-export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => InhibitionLevel } = {}): AgentTool[] {
+export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => InhibitionLevel; learning?: LearningService } = {}): AgentTool[] {
   const db = () => root.connection();
 
   const requireProject = (s: AgentSession): { project: Project; store: MemoryStore; profile: AgentProfile | null } => {
@@ -258,6 +276,11 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
           for (const k of rules.slice(0, 6)) out.push(`- [${k.code}] ${ruleText(k).replace(/\s+/g, " ")}`);
           for (const m of patterns) list(m);
         }
+        const learned = withoutOutdated((await store.search({ category: "learned", scope: "all", sortBy: "weight", sortOrder: "desc", limit: MAX_LEARNED })).memories);
+        if (learned.length) {
+          out.push("", "## Mistakes earlier sessions kept making", "The brain noticed these by itself. check_action knows more of them.");
+          for (const m of learned) out.push(short(m, "", 320));
+        }
         // Shown in every session of an active project, so they are in use.
         store.markUsed([...listed]);
 
@@ -310,6 +333,10 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
       handler: async (args, s) => {
         const p = reportSchema.parse(args);
         const { project, store } = requireProject(s);
+        if (p.explains) {
+          const { question, ...explanation } = p.explains;
+          return opts.learning ? opts.learning.answer(s, question, { ...explanation, why: p.content }) : "Learning from sessions is off, so there is no open question.";
+        }
         const kind = REPORT_KINDS[p.kind];
         const category = p.severity !== "info" && kind.type === "lesson_learned" ? p.severity : kind.category;
         const metadata: Record<string, unknown> = { reportKind: p.kind, reportedBy: s.profileSlug, client: s.client, via: s.via };
@@ -373,16 +400,18 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
           out.push(`${decision === "block" ? "BLOCK" : "WARN"}: [${rule.memoryId}] ${rule.note}`);
           if (decision === "block") out.push("Do not run this as written. Tell the user what memory blocked it; they can override.");
         }
+        const noticed = (await opts.learning?.check(s, { tool: p.tool, command: p.command, filePath: p.filePath })) ?? [];
+        for (const w of noticed) out.push(`WARN, learned from earlier failures: ${w}`);
         const query = [p.action, p.command, p.filePath].filter(Boolean).join(" ");
         const related = await store.recall({ query, scope: "all", limit: 4, types: ["lesson_learned", "user_preference", "task_pattern"], traverse: false });
         const oldRelated = supersededBy(db(), related.map((x) => x.memory.id));
         const extra = related.filter((r) => r.memory.id !== rule?.memoryId && !oldRelated.has(r.memory.id));
         if (extra.length) {
-          out.push(rule ? "Also consider:" : "No hard rule matched. Related lessons and preferences:");
+          out.push(rule || noticed.length ? "Also consider:" : "No hard rule matched. Related lessons and preferences:");
           for (const r of extra) out.push(short(r.memory));
         }
         if (!out.length) return "ALLOW: nothing stored about this action. If it teaches you something, report it.";
-        if (!rule || decision === "none") out.unshift("ALLOW (with notes):");
+        if ((!rule || decision === "none") && !noticed.length) out.unshift("ALLOW (with notes):");
         return out.join("\n");
       },
     },

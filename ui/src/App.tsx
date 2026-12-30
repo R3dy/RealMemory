@@ -11,12 +11,14 @@ import Projects from './studio/Projects';
 import Onboard from './studio/Onboard';
 import Connect from './studio/Connect';
 import Settings from './studio/Settings';
+import Learning from './studio/Learning';
 
 export default function App() {
   return (
     <Routes>
       <Route element={<StudioShell />}>
         <Route index element={<BrainStudio />} />
+        <Route path="learning" element={<Learning />} />
         <Route path="forge" element={<KnowledgeForge />} />
         <Route path="lab" element={<LearningLab />} />
         {/* service setup */}

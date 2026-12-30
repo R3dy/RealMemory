@@ -21,7 +21,7 @@ import {
   recordLandsOutcome,
   resetProbeForSession,
   resolveHostVersion
-} from "./chunk-UAQL3MWT.js";
+} from "./chunk-FEW42WMB.js";
 import {
   inferDomainFromPath,
   isSustainedNegative,
@@ -41,7 +41,7 @@ import {
   formatRecallResults,
   loadConfig,
   parseSummarizationResponse
-} from "./chunk-TPCMJFWZ.js";
+} from "./chunk-YBHYTDQQ.js";
 import "./chunk-B5S5KXU7.js";
 import "./chunk-KBPDWWWR.js";
 import {
@@ -69,7 +69,8 @@ var BRAIN_EVENT_KINDS = [
   "decay.run",
   "arousal.change",
   "trait.drift",
-  "affect.record"
+  "affect.record",
+  "learn.asked"
 ];
 var KIND_SET = new Set(BRAIN_EVENT_KINDS);
 var ring = null;

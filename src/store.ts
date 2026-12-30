@@ -1550,7 +1550,7 @@ export class MemoryStore {
       const rows = this.db
         .prepare(
           "SELECT id, content, type, scope, weight, confidence, tags, domain, embedding, updated_at " +
-            "FROM memories WHERE status = 'active' AND type IN ('lesson_learned', 'contextual_note') " +
+            "FROM memories WHERE status = 'active' AND type IN ('lesson_learned', 'contextual_note') AND category IS NOT 'learned' " +
             "ORDER BY updated_at DESC LIMIT 1000",
         )
         .all() as Array<{

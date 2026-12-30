@@ -5,7 +5,7 @@ import {
   generateUlid,
   loadConfig,
   providerName
-} from "./chunk-TPCMJFWZ.js";
+} from "./chunk-YBHYTDQQ.js";
 import {
   archiveMemory,
   deweightMemory,
@@ -21,7 +21,7 @@ import {
   restoreMemory,
   storeMemory,
   trueActor
-} from "./chunk-JMMSHKMQ.js";
+} from "./chunk-7VHNU3VN.js";
 import {
   MemoryStoreError
 } from "./chunk-X2BYRLBS.js";
@@ -51,7 +51,7 @@ import { randomBytes, timingSafeEqual } from "crypto";
 var MAX_IDS = 20;
 var SAME_RUN_MS = 6e4;
 var SAME_SAVE_MS = 5e3;
-var BULK_ACTORS = /* @__PURE__ */ new Set(["onboarding", "system"]);
+var BULK_ACTORS = /* @__PURE__ */ new Set(["onboarding", "system", "brain"]);
 function readActivity(db, limit = 60, now3 = Date.now()) {
   const recalls = db.prepare("SELECT id, query, project_id, origin, selected, created_at FROM recall_traces ORDER BY created_at DESC LIMIT ?").all(limit).map((r) => {
     const ids = selectedIds(r.selected);

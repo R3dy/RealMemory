@@ -172,7 +172,7 @@ function archiveMemory(store, id, reason, actor = "ui") {
   });
   return readAnyMemory(store, id);
 }
-function restoreMemory(store, id, reason) {
+function restoreMemory(store, id, reason, actor = "ui") {
   const why = requireReason(reason);
   const db = store.connection();
   const prev = readAnyMemory(store, id);
@@ -180,7 +180,7 @@ function restoreMemory(store, id, reason) {
   if (prev.status === "active") return prev;
   transaction(db, () => {
     db.prepare("UPDATE memories SET status = 'active', updated_at = ? WHERE id = ?").run(nowIso(), id);
-    recordEvent(db, id, "restore", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "active" } });
+    recordEvent(db, id, "restore", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "active" } }, actor);
   });
   return readAnyMemory(store, id);
 }
@@ -239,7 +239,7 @@ function scrubKnowledgeText(db, knowledgeId, memoryId, purged) {
 }
 function purgeReach(store, id) {
   const db = store.connection();
-  const row = db.prepare("SELECT id, status FROM memories WHERE id = ?").get(id);
+  const row = readAnyMemory(store, id);
   const count = (sql, ...p) => Number(db.prepare(sql).get(...p)?.c ?? 0);
   const retention = store.settings.brain?.eventRetention ?? 2e4;
   return {
@@ -255,7 +255,8 @@ function purgeReach(store, id) {
     limits: [
       "Backups or copies of the database file made outside RealMemory are not touched.",
       `The brain-event telemetry tape keeps this id (never its content) until it rotates out (last ${retention} events).`,
-      "SQLite may keep freed pages on disk until the database is vacuumed."
+      "SQLite may keep freed pages on disk until the database is vacuumed.",
+      ...row?.metadata.learnedBy === "brain" ? ["The brain keeps the masked commands it learned this from until you delete them on the Learning page. It will not bring this lesson back."] : []
     ]
   };
 }

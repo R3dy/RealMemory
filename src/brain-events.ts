@@ -33,7 +33,8 @@ export type BrainEventKind =
   | "decay.run"
   | "arousal.change"
   | "trait.drift" // Synthetic-self Phase 10: a trait moved (EMA update)
-  | "affect.record"; // Synthetic-self Phase 11: per-domain affect recorded
+  | "affect.record" // Synthetic-self Phase 11: per-domain affect recorded
+  | "learn.asked"; // The brain asked an agent to explain a failure
 
 /** All v1 event kinds. Used for validation + docs. */
 export const BRAIN_EVENT_KINDS: readonly BrainEventKind[] = [
@@ -52,6 +53,7 @@ export const BRAIN_EVENT_KINDS: readonly BrainEventKind[] = [
   "arousal.change",
   "trait.drift",
   "affect.record",
+  "learn.asked",
 ] as const;
 
 const KIND_SET: ReadonlySet<string> = new Set(BRAIN_EVENT_KINDS);

@@ -174,6 +174,10 @@ interface EventPayload {
   rulesSynthesized?: number;
   ran?: boolean;
   arousal?: number;
+  /** An earlier session made the same mistake. */
+  repeat?: boolean;
+  /** A right warning was ready before it happened. */
+  foreseen?: boolean;
 }
 
 /** One plain-English line per event. */
@@ -202,10 +206,16 @@ export function describeEvent(ev: BrainEvent, lookup: (id: string) => Memory | u
         text: `Expects ${p.tool ?? 'the call'} to ${p.willSucceed === false ? 'fail' : 'succeed'} (${Math.round((p.confidence ?? 0) * 100)}% sure)`,
       };
     case 'predict.resolved':
+      if (p.repeat !== undefined) {
+        const what = p.foreseen ? 'It had a warning ready.' : p.repeat ? 'An earlier session made this mistake too.' : 'The first time it saw this.';
+        return { stage: 'Predict', text: `${p.tool ?? 'A command'} failed. ${what}` };
+      }
       return {
         stage: 'Predict',
         text: `${p.tool ?? 'Call'} ${p.actualSuccess ? 'succeeded' : 'failed'}: ${p.bin ?? 'low'} surprise (${Number(p.surprise ?? 0).toFixed(2)})`,
       };
+    case 'learn.asked':
+      return { stage: 'Learn', text: `Asked the agent to explain: ${snip(p.note, 80)}` };
     case 'encode.stored':
       return { stage: 'Learn', text: `Stored a new ${String(p.type ?? 'memory').replace('_', ' ')}${mem ? `: ${snip(mem.content, 60)}` : ''}` };
     case 'encode.reinforced':

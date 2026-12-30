@@ -57,6 +57,7 @@ Commit the rebuilt output with the source change.
 | `src/service/mcp-http.ts`, `agent-tools.ts` | MCP over HTTP, session binding and auth, and the agent tools |
 | `src/service/bridge.ts` | `realmemory mcp`: stdio relay to the service (auto-start, project detection, reconnect) |
 | `src/service/projects.ts`, `auth.ts` | stable project ids and aliases, profiles, local and connection tokens |
+| `src/service/learning.ts`, `session-logs.ts`, `journal.ts` | the brain at work: follows session logs, keeps what it lived through, saves lessons as memories, asks agents |
 | `src/service/onboarding.ts` | folder scan, ingestion jobs, AGENTS.md/SOUL.md/CLAUDE.md generation |
 | `src/service/settings.ts`, `paths.ts`, `control.ts`, `autostart.ts`, `client-config.ts`, `maintenance.ts` | settings, start/stop/status, login autostart per OS, client snippets, background maintenance |
 | `src/reflex.ts`, `predict.ts`, `working-memory.ts`, `consolidate.ts`, `self.ts`, `traits.ts`, `brain-events.ts` | the "synthetic brain" layers (see `docs/architecture/`) |
@@ -196,6 +197,31 @@ project. `get_context` returns them; SOUL.md is generated from them.
 The server also sends the workflow as MCP `instructions` in the initialize
 response.
 
+### The brain
+
+`src/learning/` is the thinking (no input or output of its own, see
+`bench/replay/README.md`); `src/service/learning.ts` runs it. Off until the
+user turns on `learning.readSessionLogs`.
+
+- **In:** `session-logs.ts` follows `~/.claude/projects/**/*.jsonl` by reading
+  only. A thin reader per tool (`src/learning/readers/`) masks each action
+  before anything else sees it. There is no endpoint that takes in events.
+- **Kept:** `<home>/experience/YYYY-MM.jsonl` (0600, 90 days): masked actions,
+  answers, and what a person rejected. The brain relives it at start, so its
+  state survives restarts and code changes. It is not in the memory database.
+- **Out:** confirmed lessons are ordinary `lesson_learned` memories (category
+  `learned`, `metadata.learnedBy: "brain"`), changed only through
+  `lifecycle.ts` with actor `brain`. `get_context` lists the strongest,
+  `check_action` knows them all. A lesson finds its memory again by the
+  failures it came from (`metadata.learnedFrom`), because lesson ids change.
+- **Rejecting:** archive, purge or correct the memory and the brain never
+  brings that lesson back.
+- **Asking:** after a failure it cannot explain, the brain adds a question to
+  the next tool answer of the conversation that had it (found by the tool call
+  in that conversation's log), and takes the answer through `report` `explains`.
+- **Score:** `GET /api/service/learning` counts, from the moment it went live,
+  repeat failures and whether a right warning was ready before they happened.
+
 ### What replaced the plugin hooks
 
 | Hook behavior | Service equivalent | Guaranteed? |
@@ -206,7 +232,7 @@ response.
 | Reflex block/rewrite/warn | `check_action` | Agent cooperation. Advisory: it cannot stop a command. |
 | Decay, dedup, consolidation in `session.compacting`, telemetry cap | maintenance timer in the service (`maintenance.intervalHours`, first run 30s after start) | Guaranteed while the service runs |
 | Storage, ranking, scoping, audit trail, token checks | service | Guaranteed |
-| Prediction error (bash/read surprise) | not carried over | Needs tool results; plugin only |
+| Prediction error (bash/read surprise) | the brain (`src/service/learning.ts`) reads Claude Code's session logs, expects from experience and learns from failures | Guaranteed for Claude Code sessions on this machine once "Learn from Claude Code sessions" is on. Other tools: not yet. |
 
 ### Platforms
 

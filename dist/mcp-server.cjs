@@ -1896,7 +1896,7 @@ var MemoryStore = class _MemoryStore {
     if (!this.db) return [];
     try {
       const rows = this.db.prepare(
-        "SELECT id, content, type, scope, weight, confidence, tags, domain, embedding, updated_at FROM memories WHERE status = 'active' AND type IN ('lesson_learned', 'contextual_note') ORDER BY updated_at DESC LIMIT 1000"
+        "SELECT id, content, type, scope, weight, confidence, tags, domain, embedding, updated_at FROM memories WHERE status = 'active' AND type IN ('lesson_learned', 'contextual_note') AND category IS NOT 'learned' ORDER BY updated_at DESC LIMIT 1000"
       ).all();
       const consolidated = /* @__PURE__ */ new Set();
       const consolidateStmt = this.db.prepare(
@@ -2698,7 +2698,7 @@ function archiveMemory(store, id2, reason, actor = "ui") {
   });
   return readAnyMemory(store, id2);
 }
-function restoreMemory(store, id2, reason) {
+function restoreMemory(store, id2, reason, actor = "ui") {
   const why = requireReason(reason);
   const db = store.connection();
   const prev = readAnyMemory(store, id2);
@@ -2706,7 +2706,7 @@ function restoreMemory(store, id2, reason) {
   if (prev.status === "active") return prev;
   transaction(db, () => {
     db.prepare("UPDATE memories SET status = 'active', updated_at = ? WHERE id = ?").run(nowIso(), id2);
-    recordEvent(db, id2, "restore", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "active" } });
+    recordEvent(db, id2, "restore", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "active" } }, actor);
   });
   return readAnyMemory(store, id2);
 }
@@ -2765,7 +2765,7 @@ function scrubKnowledgeText(db, knowledgeId, memoryId, purged) {
 }
 function purgeReach(store, id2) {
   const db = store.connection();
-  const row = db.prepare("SELECT id, status FROM memories WHERE id = ?").get(id2);
+  const row = readAnyMemory(store, id2);
   const count = (sql, ...p) => Number(db.prepare(sql).get(...p)?.c ?? 0);
   const retention = store.settings.brain?.eventRetention ?? 2e4;
   return {
@@ -2781,7 +2781,8 @@ function purgeReach(store, id2) {
     limits: [
       "Backups or copies of the database file made outside RealMemory are not touched.",
       `The brain-event telemetry tape keeps this id (never its content) until it rotates out (last ${retention} events).`,
-      "SQLite may keep freed pages on disk until the database is vacuumed."
+      "SQLite may keep freed pages on disk until the database is vacuumed.",
+      ...row?.metadata.learnedBy === "brain" ? ["The brain keeps the masked commands it learned this from until you delete them on the Learning page. It will not bring this lesson back."] : []
     ]
   };
 }
@@ -2839,7 +2840,7 @@ function redactTraces(db, id2, purged) {
 var MAX_IDS = 20;
 var SAME_RUN_MS = 6e4;
 var SAME_SAVE_MS = 5e3;
-var BULK_ACTORS = /* @__PURE__ */ new Set(["onboarding", "system"]);
+var BULK_ACTORS = /* @__PURE__ */ new Set(["onboarding", "system", "brain"]);
 function readActivity(db, limit = 60, now3 = Date.now()) {
   const recalls = db.prepare("SELECT id, query, project_id, origin, selected, created_at FROM recall_traces ORDER BY created_at DESC LIMIT ?").all(limit).map((r) => {
     const ids = selectedIds(r.selected);

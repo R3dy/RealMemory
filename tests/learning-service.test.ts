@@ -1,0 +1,301 @@
+/**
+ * The brain inside the service: it follows session logs, keeps what it learned
+ * as memories, warns through check_action, asks the agent that was there, and
+ * lets go of what a person archives. All logs here are invented.
+ */
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { archiveMemory, readAnyMemory } from "../src/lifecycle";
+import { localToken } from "../src/service/auth";
+import { LearningService } from "../src/service/learning";
+import { McpHttpService } from "../src/service/mcp-http";
+import { createProject } from "../src/service/projects";
+import { applySettingsPatch, defaultSettings } from "../src/service/settings";
+import { SessionLogs } from "../src/service/session-logs";
+import { MemoryStore } from "../src/store";
+
+const NO_FIELD = 'Unknown JSON field: "shipDate"\nAvailable fields:\n  id\n  shippedAt';
+const NO_HOST = "ssh: connect to host depot.test port 22: Connection refused";
+
+let dir: string;
+let shop: string;
+let root: MemoryStore;
+let brain: LearningService;
+let clock: number;
+let shopId: string;
+let before: string | undefined;
+
+beforeEach(async () => {
+  before = process.env.REALMEMORY_HOME;
+  dir = mkdtempSync(join(tmpdir(), "realmemory-learning-"));
+  process.env.REALMEMORY_HOME = join(dir, "home");
+  shop = join(dir, "shop");
+  mkdirSync(join(shop, ".git"), { recursive: true });
+  writeFileSync(join(shop, ".git", "config"), '[remote "origin"]\n\turl = https://example.test/acme/shop.git\n');
+  root = new MemoryStore({ storagePath: join(dir, "data.db"), embeddingModel: null, browseAllProjects: true, autoStartBrowser: false });
+  await root.init();
+  shopId = createProject(root.connection(), { name: "shop", rootPath: shop, gitRemote: "example.test/acme/shop" }).id;
+  clock = Date.parse("2026-03-02T09:00:00Z");
+  mkdirSync(join(dir, "logs", "shop"), { recursive: true });
+});
+afterEach(async () => {
+  await brain?.stop();
+  await root.close();
+  rmSync(dir, { recursive: true, force: true });
+  if (before === undefined) delete process.env.REALMEMORY_HOME;
+  else process.env.REALMEMORY_HOME = before;
+});
+
+const logOf = (session: string) => join(dir, "logs", "shop", `${session}.jsonl`);
+let serial = 0;
+const at = () => new Date((clock += 1000)).toISOString();
+const line = (session: string, block: object, folder = shop) => `${JSON.stringify({ sessionId: session, cwd: folder, timestamp: at(), message: { content: [block] } })}\n`;
+const call = (session: string, name: string, input: object, id = `t${++serial}`) => {
+  appendFileSync(logOf(session), line(session, { type: "tool_use", id, name, input }));
+  return id;
+};
+const ran = (session: string, command: string, error = "", folder = shop) => {
+  const id = `t${++serial}`;
+  appendFileSync(logOf(session), line(session, { type: "tool_use", id, name: "Bash", input: { command } }, folder));
+  appendFileSync(logOf(session), line(session, { type: "tool_result", tool_use_id: id, content: error ? `Exit code 1\n${error}` : "done", is_error: !!error }, folder));
+};
+const everyday = (session: string) => {
+  for (const c of ["acme order view 1 --json id", "acme order list", "git status", "node build.js", "npm test"]) ran(session, c);
+};
+const wake = async () => {
+  brain = new LearningService(root, { logsDir: join(dir, "logs"), journalDir: join(dir, "experience"), now: () => clock });
+  brain.start();
+  await brain.poll();
+  return brain;
+};
+const learned = () => root.connection().prepare("SELECT id, content, status, project_id AS project FROM memories WHERE category = 'learned'").all() as { id: string; content: string; status: string; project: string | null }[];
+
+describe("following session logs", () => {
+  it("reads only what is new, waits for the end of a line and notices a replaced file", async () => {
+    const file = logOf("a");
+    const seen: string[] = [];
+    const logs = new SessionLogs(join(dir, "logs"));
+    writeFileSync(file, "one\ntwo\nthr");
+    await logs.read((l) => seen.push(l));
+    expect(seen).toEqual(["one", "two"]);
+    appendFileSync(file, "ee ✓\n");
+    const again = new SessionLogs(join(dir, "logs"), JSON.parse(JSON.stringify(logs.offsets)));
+    await again.read((l) => seen.push(l));
+    expect(seen).toEqual(["one", "two", "three ✓"]);
+    writeFileSync(file, "new\n");
+    await again.read((l) => seen.push(l));
+    expect(seen.pop()).toBe("new");
+    expect(await again.read(() => undefined)).toBe(false);
+  });
+
+  it("is off until the user turns it on", () => {
+    expect(defaultSettings().learning.readSessionLogs).toBe(false);
+    expect(applySettingsPatch(defaultSettings(), { learning: { readSessionLogs: true } }).learning.readSessionLogs).toBe(true);
+  });
+});
+
+describe("the brain in the service", () => {
+  it("turns failures nobody reported into a memory of that project", async () => {
+    for (const s of ["a", "b"]) {
+      everyday(s);
+      ran(s, "acme order view 1 --json shipDate", NO_FIELD);
+      ran(s, "acme order view 1 --json shippedAt");
+    }
+    await wake();
+    const [m] = learned();
+    expect(m.content).toContain("shipDate");
+    expect(m.content).not.toMatch(/Seen \d+ times/);
+    expect(m.project).toBe(shopId);
+    const [l] = brain.status().lessons;
+    expect(l).toMatchObject({ memoryId: m.id, sessions: 2, times: 2, project: { id: shopId, name: "shop" } });
+    expect(l.evidence[0]).toMatchObject({ command: "acme order view 1 --json shipDate", project: "shop" });
+  });
+
+  it("learns from a session that is still running and counts how it does from then on", async () => {
+    everyday("a");
+    ran("a", "acme order view 1 --json shipDate", NO_FIELD);
+    await wake();
+    expect(learned()).toEqual([]);
+    everyday("b");
+    ran("b", "acme order view 1 --json shipDate", NO_FIELD);
+    await brain.poll();
+    expect(learned()).toHaveLength(1);
+    expect(brain.status().live).toMatchObject({ mistakes: 1, repeats: 1, caught: 0 });
+    ran("c", "acme order view 2 --json shipDate", NO_FIELD);
+    await brain.poll();
+    expect(brain.status().live).toMatchObject({ mistakes: 2, repeats: 2, caught: 1, right: 1, wrong: 0 });
+    const kinds = (await root.getBrainEvents(0, 50)).map((e) => e.kind);
+    expect(kinds).toContain("predict.resolved");
+    expect(kinds).toContain("encode.stored");
+  });
+
+  it("knows the same after a restart, without storing anything twice", async () => {
+    for (const s of ["a", "b"]) {
+      everyday(s);
+      ran(s, "acme order view 1 --json shipDate", NO_FIELD);
+    }
+    await wake();
+    ran("c", "acme order view 3 --json shipDate", NO_FIELD);
+    await brain.poll();
+    const was = brain.status();
+    const memories = learned();
+    await brain.stop();
+    ran("d", "acme order view 4 --json shipDate", NO_FIELD);
+    await wake();
+    expect(learned().map((m) => m.id)).toEqual(memories.map((m) => m.id));
+    expect(brain.status().actionsKept).toBe(was.actionsKept + 1);
+    expect(brain.status().live).toMatchObject({ repeats: 2, caught: 2 });
+  });
+
+  it("does not come back with a lesson somebody archived", async () => {
+    for (const s of ["a", "b"]) {
+      everyday(s);
+      ran(s, "acme order view 1 --json shipDate", NO_FIELD);
+    }
+    await wake();
+    archiveMemory(root, learned()[0].id, "We renamed the field");
+    ran("c", "acme order view 1 --json shipDate", NO_FIELD);
+    await brain.poll();
+    await brain.stop();
+    ran("d", "acme order view 1 --json shipDate", NO_FIELD);
+    await wake();
+    expect(learned().map((m) => m.status)).toEqual(["archived"]);
+    expect(brain.status().lessons).toEqual([]);
+  });
+
+  it("keeps secrets out of everything it stores, in files only the owner can read", async () => {
+    const SECRET = "hunter2hunter2";
+    for (const s of ["a", "b"]) {
+      everyday(s);
+      ran(s, `SHOP_TOKEN=${SECRET} acme order view 1 --json shipDate`, `${NO_FIELD}\npassword=${SECRET}`);
+    }
+    await wake();
+    expect(learned()).toHaveLength(1);
+    const kept = readdirSync(join(dir, "experience")).map((f) => join(dir, "experience", f));
+    for (const f of kept) {
+      expect(readFileSync(f, "utf8")).not.toContain(SECRET);
+      if (process.platform !== "win32") expect(statSync(f).mode & 0o077).toBe(0);
+    }
+    expect(JSON.stringify([learned(), brain.status()])).not.toContain(SECRET);
+  });
+
+  it("deletes what it kept when asked and does not read it again", async () => {
+    for (const s of ["a", "b"]) {
+      everyday(s);
+      ran(s, "acme order view 1 --json shipDate", NO_FIELD);
+    }
+    await wake();
+    await brain.erase();
+    await brain.poll();
+    expect(brain.status()).toMatchObject({ state: "watching", actionsKept: 0, lessons: [] });
+    expect(readdirSync(join(dir, "experience"))).toEqual(["state.json"]);
+    expect(learned().map((m) => m.status)).toEqual(["active"]);
+  });
+
+  it("keeps a lesson about an unknown folder out of the memories", async () => {
+    const drop = join(dir, "drop");
+    mkdirSync(drop);
+    for (const s of ["a", "b"]) {
+      everyday(s);
+      ran(s, "acme order view 1 --json shipDate", NO_FIELD, drop);
+    }
+    await wake();
+    expect(learned()).toEqual([]);
+    expect(brain.status().lessons[0]).toMatchObject({ memoryId: null, project: { id: null, name: "drop" } });
+  });
+});
+
+describe("the brain and connected agents", () => {
+  let server: Server;
+  let url: string;
+  const text = (r: unknown) => (r as { content: { text: string }[] }).content.map((x) => x.text).join("\n");
+  const connect = async (name = "claude-code") => {
+    const c = new Client({ name, version: "1.0.0" });
+    await c.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp/${shopId}?path=${encodeURIComponent(shop)}`), { requestInit: { headers: { Authorization: `Bearer ${localToken()}` } } }));
+    return c;
+  };
+  const serve = async () => {
+    const svc = new McpHttpService(root, { learning: await wake() });
+    server = createServer((req, res) => void svc.handle(req, res, "local"));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  };
+  /** An agent calls one of our tools: its log shows the call before it is answered. */
+  const use = async (c: Client, session: string, name: string, input: Record<string, unknown>) => {
+    const id = call(session, `mcp__realmemory__${name}`, input);
+    const out = text(await c.callTool({ name, arguments: input }));
+    appendFileSync(logOf(session), line(session, { type: "tool_result", tool_use_id: id, content: "ok" }));
+    return out;
+  };
+  afterEach(async () => {
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+  });
+
+  it("warns through check_action and lists the mistake in get_context", async () => {
+    for (const s of ["a", "b"]) {
+      everyday(s);
+      ran(s, "acme order view 1 --json shipDate", NO_FIELD);
+    }
+    await serve();
+    const c = await connect("codex");
+    const input = { action: "look up when an order shipped", command: "acme order view 9 --json shipDate" };
+    expect(text(await c.callTool({ name: "check_action", arguments: input }))).toMatch(/^WARN, learned from earlier failures: .*shipDate/);
+    expect(text(await c.callTool({ name: "check_action", arguments: { action: "list orders", command: "acme order list" } }))).not.toContain("WARN");
+    expect(text(await c.callTool({ name: "get_context", arguments: {} }))).toContain("## Mistakes earlier sessions kept making");
+    expect(brain.status().live.told).toBe(1);
+    await c.close();
+  });
+
+  it("asks the agent that was there, and nobody else, and tells the next one", async () => {
+    for (const s of ["a", "b"]) {
+      everyday(s);
+      ran(s, "ssh depot.test uptime", NO_HOST);
+    }
+    await serve();
+    // Learned from b, but c is the one talking now.
+    const other = await connect();
+    everyday("c");
+    expect(await use(other, "c", "recall", { query: "orders" })).not.toContain("question from RealMemory");
+    const c = await connect();
+    everyday("d");
+    ran("d", "ssh depot.test df", NO_HOST);
+    everyday("d");
+    const asked = await use(c, "d", "recall", { query: "depot" });
+    expect(asked).toContain("Connection refused");
+    const question = /question: "(q\d+)"/.exec(asked)![1];
+    const explains = { question, command: "ssh", has: ["depot.test"], fix: "Name the port", example: "ssh -p 2222 depot.test" };
+    // Only the agent that was asked may answer.
+    expect(await use(other, "c", "report", { kind: "lesson", content: "It listens on 2222", explains })).toContain("closed");
+    expect(await use(c, "d", "report", { kind: "lesson", content: "The depot only listens on port 2222", explains })).toContain("Thanks");
+    expect(learned().some((m) => m.content.includes("port 2222"))).toBe(true);
+    const check = { action: "see the depot", command: "ssh depot.test uptime" };
+    expect(text(await other.callTool({ name: "check_action", arguments: check }))).toContain("port 2222");
+    await brain.stop();
+    await wake();
+    expect(brain.status().lessons.find((l) => l.explained)?.text).toContain("port 2222");
+    await c.close();
+    await other.close();
+  });
+
+  it("weakens nothing else: a correction by an agent replaces the brain's lesson", async () => {
+    for (const s of ["a", "b"]) {
+      everyday(s);
+      ran(s, "acme order view 1 --json shipDate", NO_FIELD);
+    }
+    await serve();
+    const [m] = learned();
+    const c = await connect("codex");
+    await c.callTool({ name: "report", arguments: { kind: "correction", content: "Orders have shipDate again since version 3.", supersedes: m.id } });
+    await brain.poll();
+    expect(brain.status().lessons).toEqual([]);
+    expect(readAnyMemory(root, m.id)?.status).toBe("active");
+    await c.close();
+  });
+});

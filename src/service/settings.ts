@@ -48,6 +48,8 @@ export interface ServiceSettings {
   embedding: EmbeddingSettings;
   processing: ProcessingSettings;
   maintenance: { enabled: boolean; intervalHours: number };
+  /** Learn from the session logs agent tools keep on this machine. Off until the user turns it on. */
+  learning: { readSessionLogs: boolean };
   /** When true, `realmemory mcp` (the stdio bridge) starts the service if it is not running. */
   bridgeAutoStart: boolean;
   /** Where the settings were first imported from, if anywhere. */
@@ -102,6 +104,7 @@ export function defaultSettings(): ServiceSettings {
           : { mode: "local", model: embedModel ?? "Xenova/all-MiniLM-L6-v2" },
     processing: sp ? { provider, model: sp.model, apiUrl: sp.apiUrl, apiKey: sp.apiKey } : { provider: "none", model: "" },
     maintenance: { enabled: true, intervalHours: legacy.compactingIntervalHours ?? 4 },
+    learning: { readSessionLogs: false },
     bridgeAutoStart: true,
     importedFrom: imported ? legacyGlobalPath() : undefined,
   };
@@ -121,6 +124,7 @@ export function loadSettings(): ServiceSettings {
       embedding: { ...base.embedding, ...(raw.embedding ?? {}) },
       processing: { ...base.processing, ...(raw.processing ?? {}) },
       maintenance: { ...base.maintenance, ...(raw.maintenance ?? {}) },
+      learning: { ...base.learning, ...(raw.learning ?? {}) },
       version: 1,
     };
   } catch {
@@ -276,6 +280,10 @@ export function applySettingsPatch(cur: ServiceSettings, patch: Record<string, u
       if (!(h > 0 && h <= 168)) throw new Error("Maintenance interval must be between 0 and 168 hours.");
       next.maintenance.intervalHours = h;
     }
+  }
+  if (patch.learning && typeof patch.learning === "object") {
+    const l = patch.learning as Record<string, unknown>;
+    if (typeof l.readSessionLogs === "boolean") next.learning.readSessionLogs = l.readSessionLogs;
   }
   if (typeof patch.bridgeAutoStart === "boolean") next.bridgeAutoStart = patch.bridgeAutoStart;
   return next;
