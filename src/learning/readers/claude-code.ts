@@ -11,6 +11,8 @@ import { asText, keepCommand, keepOutput, keepReason } from "./shared";
 export class ClaudeCodeReader {
   private readonly open = new Map<string, Omit<AgentAction, "endedAt" | "report" | "output">>();
   private readonly done = new Set<string>();
+  /** What connected tools were asked, only while they run. */
+  private readonly asked = new Map<string, string>();
 
   constructor(private readonly projectOf: (folder: string) => string) {}
 
@@ -44,9 +46,11 @@ export class ClaudeCodeReader {
           filePath: typeof input.file_path === "string" ? input.file_path : undefined,
           startedAt: at,
         });
+        if (String(b.name).startsWith("mcp__")) this.asked.set(b.id, inOrder(input));
       } else if (b.type === "tool_result" && this.open.has(b.tool_use_id)) {
         const call = this.open.get(b.tool_use_id)!;
         this.open.delete(b.tool_use_id);
+        this.asked.delete(b.tool_use_id);
         this.done.add(b.tool_use_id);
         const text = asText(b.content);
         const extra = d.toolUseResult && typeof d.toolUseResult === "object" ? d.toolUseResult : {};
@@ -67,6 +71,20 @@ export class ClaudeCodeReader {
     }
     return out;
   }
+
+  /** The conversation that is calling this connected tool with this input right now. */
+  caller(tool: string, input: Record<string, unknown>): string | null {
+    const wanted = inOrder(input);
+    const hits = [...this.asked].filter(([id, given]) => given === wanted && this.open.get(id)!.tool.endsWith(`__${tool}`));
+    const threads = new Set(hits.map(([id]) => this.open.get(id)!.thread!));
+    // Two conversations asking the same at once cannot be told apart.
+    return threads.size === 1 ? [...threads][0] : null;
+  }
+}
+
+/** The same input reads the same, whatever order it was written in. */
+function inOrder(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
 }
 
 /** An error result can be a real failure, a guard that said no, or a person. */

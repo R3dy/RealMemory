@@ -69,6 +69,8 @@ export interface Observation {
   causedBy: string[];
   /** Lessons it created or changed. */
   learned: string[];
+  /** A mistake that an earlier session made too. */
+  repeat: boolean;
 }
 
 interface Cause {
@@ -110,6 +112,24 @@ interface Rule {
   lesson: Lesson;
   cause: number;
   state: RuleState;
+}
+
+interface Hit {
+  rule: Rule;
+  confidence: number;
+}
+
+/** An action that has not run yet. */
+export type Planned = Pick<AgentAction, "id" | "tool" | "command" | "folder" | "filePath" | "session" | "thread" | "project" | "startedAt">;
+
+/** An agent's answer in a form that outlives the question: enough to learn it again. */
+export interface KeptAnswer {
+  /** The tool call that failed and the line that said so. */
+  action: string;
+  error: string;
+  explanation: Explanation;
+  /** The brain's own idea of when it happens, as fact names, in case the agent only confirmed it. */
+  guess: { run: string; present: string[]; absent: string[] } | null;
 }
 
 export interface LearnerOptions {
@@ -174,10 +194,27 @@ export class Learner {
   }
 
   /** What past sessions have to say about an action that is about to run. */
-  advise(action: Pick<AgentAction, "id" | "tool" | "command" | "folder" | "filePath" | "session" | "thread" | "project" | "startedAt">): Warning[] {
+  advise(action: Planned): Warning[] {
+    const { shown, said, missing } = this.match(action);
+    if (shown.length || missing.length) {
+      const thread = action.thread ?? action.session;
+      this.spoken.set(action.id, [...shown.map((h) => h.rule.lesson.id), ...missing.map((p) => p.id)]);
+      const told = this.told.get(thread) ?? this.told.set(thread, new Map()).get(thread)!;
+      for (const c of [...said, ...missing.map((p) => p.id)]) told.set(c, action.startedAt);
+    }
+    return asWarnings(shown, missing);
+  }
+
+  /** The same, for somebody who only asks. It is not remembered as said, nor judged by what happens next. */
+  check(action: Planned): Warning[] {
+    const { shown, missing } = this.match(action);
+    return asWarnings(shown, missing);
+  }
+
+  private match(action: Planned): { shown: Hit[]; said: number[]; missing: Place[] } {
     const { steps, described } = describeAction(action);
     const thread = action.thread ?? action.session;
-    const hits: { rule: Rule; confidence: number }[] = [];
+    const hits: Hit[] = [];
     const seen = new Set<Rule>();
     for (const step of described) {
       for (const run of step.runs) {
@@ -190,7 +227,7 @@ export class Learner {
       }
     }
     hits.sort((a, b) => rank(b.rule.lesson) - rank(a.rule.lesson));
-    const shown: typeof hits = [];
+    const shown: Hit[] = [];
     const said: number[] = [];
     for (const h of hits) {
       const repeats = shown.some((s) => sameFailures(s.rule.lesson, h.rule.lesson));
@@ -201,12 +238,7 @@ export class Learner {
       .missing(looksOf(action, steps), action.project, action.startedAt)
       .filter((p) => !this.wasTold(thread, p.id, action.startedAt))
       .slice(0, this.maxWarnings - shown.length);
-    if (shown.length || missing.length) {
-      this.spoken.set(action.id, [...shown.map((h) => h.rule.lesson.id), ...missing.map((p) => p.id)]);
-      const told = this.told.get(thread) ?? this.told.set(thread, new Map()).get(thread)!;
-      for (const c of [...said, ...missing.map((p) => p.id)]) told.set(c, action.startedAt);
-    }
-    return [...shown.map((h) => ({ lessonId: h.rule.lesson.id, text: h.rule.lesson.text, confidence: h.confidence })), ...missing.map((p) => ({ lessonId: p.id, text: sayPlace(p), confidence: placeBelief(p) }))];
+    return { shown, said, missing };
   }
 
   /** Whether the agent has this in its conversation now, until that grows long. */
@@ -277,6 +309,7 @@ export class Learner {
         for (const c of [...causes]) if (!this.couldBeFrom(this.causes[c], names)) causes.delete(c);
       }
     }
+    const repeat = verdict === "mistake" && this.isRepeat(causes, action.session);
     const index = this.experience.add(
       { id: action.id, session: action.session, thread: action.thread ?? action.session, project: action.project, at: action.endedAt, verdict, causes: [...causes] },
       described,
@@ -295,7 +328,17 @@ export class Learner {
     if (verdict === "mistake" && printed.size) {
       this.questions.wonder({ action: index, causes: [...printed].map(([cause, error]) => ({ cause, error: error.slice(0, 240) })), command: flat(action.command ?? action.tool).slice(0, 300), at: action.endedAt });
     }
-    return { verdict, hidden: verdict === "unsure" && [...causes].some((c) => this.causes[c].failures > 0), surprise, causedBy: [...this.lessonsFor(this.experience.actions[index].causes), ...missed.map((p) => p.id)], learned };
+    return { verdict, hidden: verdict === "unsure" && [...causes].some((c) => this.causes[c].failures > 0), surprise, causedBy: [...this.lessonsFor(this.experience.actions[index].causes), ...missed.map((p) => p.id)], learned, repeat: repeat || missed.some((p) => p.misses[0].session !== action.session) };
+  }
+
+  /** Whether another session failed this way before. "Not found: X" repeats only when it was X again. */
+  private isRepeat(causes: Set<number>, session: string): boolean {
+    for (const id of causes) {
+      const cause = this.causes[id];
+      if (cause.subject === null && [...cause.special].some((c) => causes.has(this.causes[c].joined))) continue;
+      if (this.failuresOf(cause).some((a) => this.experience.actions[a].session !== session)) return true;
+    }
+    return false;
   }
 
   /**
@@ -367,6 +410,30 @@ export class Learner {
     cause.told.push(told);
     this.learn(cause.id, now);
     return { accepted: true, lessonId: told.id };
+  }
+
+  /** What to keep of an answer to a question that is still open. */
+  keep(questionId: string, explanation: Explanation): KeptAnswer | null {
+    const q = this.questions.get(questionId);
+    if (!q) return null;
+    const name = (f: number) => this.experience.factName(f);
+    const guess = q.guess && { run: name(q.guess.run), present: q.guess.present.map(name), absent: q.guess.absent.map(name) };
+    return { action: this.experience.actions[q.action].id, error: q.error, explanation, guess };
+  }
+
+  /** Learn a kept answer again. False when the failure it is about is no longer known. */
+  relearn(kept: KeptAnswer, now: number): boolean {
+    const action = this.experience.actions.findIndex((a) => a.id === kept.action);
+    if (action < 0) return false;
+    const { causes } = this.experience.actions[action];
+    // The most specific cause that printed this line, like when it was asked.
+    const own = causes.map((c) => this.causes[this.causes[c].joined]);
+    const cause = own.find((c) => c.subject !== null && kept.error.includes(c.subject)) ?? own[0];
+    if (!cause) return false;
+    const fact = (n: string) => this.experience.intern(n);
+    const guess = kept.guess && { run: fact(kept.guess.run), present: kept.guess.present.map(fact), absent: kept.guess.absent.map(fact) };
+    const q = this.questions.reopen({ action, causes: [{ cause: cause.id, error: kept.error }], command: "", at: now }, cause.id, kept.error, guess, now);
+    return this.explain(q.id, kept.explanation, now).accepted;
   }
 
   private failuresOf(cause: Cause): number[] {
@@ -704,6 +771,11 @@ export class Learner {
     return Boolean(rule && a?.causes.some((c) => this.causes[c].joined === rule.cause));
   }
 }
+
+const asWarnings = (shown: Hit[], missing: Place[]): Warning[] => [
+  ...shown.map((h) => ({ lessonId: h.rule.lesson.id, text: h.rule.lesson.text, confidence: h.confidence })),
+  ...missing.map((p) => ({ lessonId: p.id, text: sayPlace(p), confidence: placeBelief(p) })),
+];
 
 const placeBelief = (p: Place) => (p.misses.length + 1) / (p.misses.length + 2);
 

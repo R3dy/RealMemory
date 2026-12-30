@@ -86,6 +86,13 @@ export class Questions {
     return q;
   }
 
+  /** A question that was answered before a restart. */
+  reopen(puzzle: Puzzle, cause: number, error: string, guess: Condition | null, now: number): OpenQuestion {
+    const q: OpenQuestion = { ...puzzle, cause, error, id: `q${++this.serial}`, askedAt: now, misfits: 0, guess };
+    this.open.set(q.id, q);
+    return q;
+  }
+
   private isAsked(p: Puzzle, now: number): boolean {
     for (const q of this.open.values()) if (p.causes.some((c) => c.cause === q.cause) && now - q.askedAt < FORGOTTEN_MS) return true;
     return false;

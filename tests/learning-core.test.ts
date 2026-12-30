@@ -515,6 +515,48 @@ describe("asking the agent that was there", () => {
     expect(warn(l, "g", "depot sync")).toEqual([]);
   });
 
+  it("still knows after a restart what an agent explained", () => {
+    const REFUSED = "ssh: connect to host shop.test port 22: Connection refused";
+    const live = () => {
+      const l = new Learner();
+      background(l);
+      for (const s of ["a", "b"]) {
+        l.observe({ ...did(s, "ssh shop.test uptime", REFUSED), id: `ssh-${s}` });
+        for (let i = 0; i < 5; i++) l.observe(did(s, "node build.js"));
+      }
+      return l;
+    };
+    const before = live();
+    const q = before.ask("b", clock)!;
+    const answer = { command: "ssh", has: ["shop.test"], why: "That host only listens on port 2222", fix: "Name the port", example: "ssh -p 2222 shop.test" };
+    const kept = JSON.parse(JSON.stringify(before.keep(q.id, answer)));
+    const after = live();
+    expect(warn(after, "c", "ssh shop.test uptime")).toEqual([]);
+    expect(after.relearn(kept, clock)).toBe(true);
+    expect(warn(after, "c", "ssh shop.test uptime")[0].text).toContain("port 2222");
+    expect(new Learner().relearn(kept, clock)).toBe(false);
+  });
+
+  it("answers a check without counting it as said", () => {
+    const l = new Learner();
+    background(l);
+    for (const s of ["a", "b", "c"]) l.observe(did(s, "acme order view 1 --json shipDate", NO_FIELD));
+    const planned = did("d", "acme order view 1 --json shipDate");
+    expect(l.check(planned)).toHaveLength(1);
+    expect(l.check(planned)).toHaveLength(1);
+    expect(l.advise(planned)).toHaveLength(1);
+    expect(l.advise({ ...planned, id: "again" })).toEqual([]);
+  });
+
+  it("knows a repeat from a first time", () => {
+    const l = new Learner();
+    background(l);
+    const seen = (s: string, c: string) => l.observe(did(s, c, NO_FIELD)).repeat;
+    expect(seen("a", "acme order view 1 --json shipDate")).toBe(false);
+    expect(seen("a", "acme order view 1 --json shipDate")).toBe(false);
+    expect(seen("b", "acme order view 2 --json shipDate")).toBe(true);
+  });
+
   it("lets the agent confirm what the brain guessed", () => {
     const l = new Learner();
     background(l);
