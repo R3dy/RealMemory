@@ -71,6 +71,49 @@ That an agent acts on the warning. That needs real agents (see
 
 ## Results so far
 
+**The unseen OpenCode run failed too.** It ran once, with the core frozen at
+`3fcfccd`, after the changes that followed the Codex run below.
+
+| Check | Must reach | OpenCode (unseen) |
+|---|---|---|
+| Repeat failures warned about | a third | **171 of 1,911 (9%)** |
+| The same, once per conversation | reported only | 153 of 492 (31%) |
+| Warnings that were right | half | 304 of 436 (70%) |
+| Kept lessons judged useful | 80% | **39 of 61 (64%)** |
+| With the right fix, with a wrong one | half, at most 10% | **12 (20%), 7 (11%)** |
+| Failure spotting | 90% | 195 of 203 (96%) |
+| Secrets in lessons or warnings | 0 | 0 |
+| Lessons shown in the wrong project | 0 | **7** |
+
+What it shows:
+
+- **Noticing carries over to logs nobody studied. Explaining does not.** Of the
+  339 missed failures (once per conversation), 241 were known to the core, but it
+  had not worked out when they happen: 97 had no lesson yet although two sessions
+  had hit them, 100 had a lesson that did not match the command, and 44 had one
+  that had gone quiet. Counting what failing and working commands share finds a
+  missing option. It cannot find "the answer is a list, so ask for `.[]`".
+- One agent ran the same few git commands 1,287 times in four hours in a folder
+  that is no repository. That is two thirds of all repeats.
+- About 50 of the 203 results checked by hand come from that loop. Without them
+  the share is 95%.
+
+Fixed afterwards, each with a test: lessons whose condition was seen in one
+project but whose error was seen in two were shown everywhere (now 0 of 431
+warnings), and `..._KEY=` settings with a word-like value were not masked. The
+three values this found in the private copy were placeholders. Replayed again:
+152 of 492, so these fixes do not change the result.
+
+With all three sets now studied, the next unseen test needs new sessions.
+
+| After the changes, studied logs | Claude Code | Codex (changed rule) |
+|---|---|---|
+| Repeat failures warned about | 49 of 107 | 49 of 76 |
+| Warnings that were right | 136 of 155 (88%) | 335 of 407 (82%) |
+| Lessons shown in the wrong project | 0 | 0 |
+
+### The Codex run before it
+
 **The unseen Codex run failed.** It ran once, with the core frozen at `8ccd335`.
 
 | Check | Claude Code (studied) | Codex (unseen) |
@@ -113,5 +156,3 @@ as wrong.
 Failure spotting: 186 of 200 results judged right (93%), half of them called
 failures and half not, taken at fixed intervals from both sets. An independent
 scan found no secret in any lesson or warning.
-
-The OpenCode logs have not been read.
