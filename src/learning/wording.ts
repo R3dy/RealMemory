@@ -7,7 +7,10 @@ import type { Lesson } from "./learner";
  * project can surface in another.
  */
 export function writeLesson(l: Pick<Lesson, "causes" | "subject" | "trigger" | "fix" | "sessions" | "evidence" | "project" | "why">, exp: Experience): string {
-  const what = l.subject ? l.causes[0].replace(/<(?:x|word|words)>/, l.subject) : l.causes[0];
+  let what = l.subject ? l.causes[0].replace(/<(?:x|word|words)>/, l.subject) : l.causes[0];
+  // Some errors say what to do. Quote that once, in the tool's own words.
+  const saysHow = l.fix.kind === "advice" && sameWords(what, l.fix.facts[0]);
+  if (saysHow) what = l.fix.facts[0];
   if (!l.trigger) return `Failed with "${what}". Not yet clear when it happens.`;
   const run = `\`${exp.factName(l.trigger.run).slice(4)}\``;
   const text = (t: string) => `with \`${t}\` in it`;
@@ -18,7 +21,17 @@ export function writeLesson(l: Pick<Lesson, "causes" | "subject" | "trigger" | "
   const unless = [...l.trigger.absent.map((f) => exp.factName(f)).filter((f) => !said(f)).map((f) => sayFact(f, true)), ...lacks.map(text)];
   const cond = `${when.length ? ` ${when.join(" and ")}` : ""}${unless.length ? `, unless it runs ${unless.join(" or ")}` : ""}`;
   const seen = `Seen ${l.evidence.length} times in ${l.sessions} sessions.`;
-  return `${run}${cond} fails: "${what}". ${l.why ? `${sentence(l.why)} ` : ""}${sayFix(l, exp)} ${seen}`;
+  return [`${run}${cond} fails: "${bare(what)}".`, l.why && sentence(l.why), !saysHow && sayFix(l, exp), seen].filter(Boolean).join(" ");
+}
+
+/** A quote inside a sentence that has its own full stop. */
+const bare = (text: string) => text.replace(/\.$/, "");
+
+function sameWords(a: string, b: string): boolean {
+  const words = (s: string) => new Set(s.toLowerCase().match(/[a-z]{3,}/g) ?? []);
+  const [x, y] = [words(a), words(b)];
+  const both = [...x].filter((w) => y.has(w)).length;
+  return both >= 4 && both >= Math.min(x.size, y.size) * 0.8;
 }
 
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
@@ -45,7 +58,7 @@ function sayFix(l: Pick<Lesson, "fix" | "trigger">, exp: Experience): string {
       return fix.sessions ? `What works: ${how} Seen to work in ${fix.sessions} session${fix.sessions > 1 ? "s" : ""}.` : `An agent's advice, not proven yet: ${how}`;
     }
     case "advice":
-      return `The tool itself says: "${fix.facts[0]}".`;
+      return `The tool itself says: "${bare(fix.facts[0])}".`;
     default:
       return "The fix is not known yet.";
   }

@@ -147,6 +147,8 @@ export function findFix(exp: Experience, failures: number[], trigger: Trigger, c
         for (let s = exp.actions[a].firstStep; s < (a === r.worked ? r.step : exp.actions[a].lastStep); s++) addRun(exp, s, between, r.session);
       }
     }
+    // Opening a file or asking a connected tool does not repair a shell command.
+    if (isCommand(exp.factName(trigger.run))) for (const name of between.keys()) if (!isCommand(name)) between.delete(name);
     const step = standsOut(exp, between, unchanged.length, trigger, usual);
     if (step) return { kind: "first", facts: [step.name], sessions: step.sessions };
   }
@@ -181,6 +183,9 @@ function findInstead(exp: Experience, failures: number[], trigger: Trigger, caus
   const other = standsOut(exp, switched, after.size, trigger, usuallyFollows(exp, trigger, causes));
   return other && { kind: "instead", facts: [other.name], sessions: other.sessions };
 }
+
+/** Shell programs are written small; an agent's own tools are `Read` or `mcp__...`. */
+const isCommand = (run: string) => !/^run:(?:[A-Z]|mcp__)/.test(run);
 
 function addRun(exp: Experience, step: number, into: Map<string, Set<string>>, session: string): void {
   const runs = [...exp.factsOf(step)].map((f) => exp.factName(f)).filter((n) => n.startsWith("run:"));

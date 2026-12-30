@@ -537,6 +537,27 @@ describe("asking the agent that was there", () => {
     expect(new Learner().relearn(kept, clock)).toBe(false);
   });
 
+  it("does not call opening a file the repair of a shell command", () => {
+    const l = new Learner();
+    background(l);
+    for (const s of ["a", "b", "c", "d"]) {
+      l.observe(did(s, "shot crop cover.png", "Error: no display server"));
+      l.observe({ ...did(s, ""), tool: "Read", command: undefined, filePath: "/home/sam/shop/cover.png" });
+      l.observe(did(s, "shot crop cover.png"));
+    }
+    expect(l.lessons().map((x) => x.text).join(" ")).not.toContain("`Read`");
+  });
+
+  it("quotes an error that says what to do only once", () => {
+    const l = new Learner();
+    background(l);
+    const HELP = "Error: this depot is locked for cleaning. Run `depot unlock` on the host once, then try again.";
+    for (const s of ["a", "b", "c"]) l.observe(did(s, "depot sync --all", HELP));
+    const [w] = warn(l, "d", "depot sync --all");
+    expect(w.text.match(/locked for cleaning/g)).toHaveLength(1);
+    expect(w.text).not.toContain('.".');
+  });
+
   it("answers a check without counting it as said", () => {
     const l = new Learner();
     background(l);
