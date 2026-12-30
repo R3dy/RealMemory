@@ -59,6 +59,10 @@ function looksRandom(s: string): boolean {
 export function redactLog(text: string): string {
   let out = text;
   for (const [re, to] of RULES) out = out.replace(re, to);
-  out = scrubSecrets(out).replaceAll("[REDACTED]", "[secret]");
+  // What is masked already keeps its name: `PGPASSWORD=[secret] psql` still runs psql.
+  out = out
+    .split(/([\w-]+["']?\s*[:=]\s*["']?\[secret\])/)
+    .map((part, i) => (i % 2 ? part : scrubSecrets(part).replaceAll("[REDACTED]", "[secret]")))
+    .join("");
   return out.replace(/[A-Za-z0-9+=_-]{20,}/g, (s) => (looksRandom(s) ? "[secret]" : s));
 }

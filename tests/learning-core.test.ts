@@ -400,6 +400,18 @@ describe("learning", () => {
   });
 });
 
+describe("masking a setting", () => {
+  it("keeps its name, so it is still clear which program ran", () => {
+    for (const [name, program] of [["PGPASSWORD", "psql"], ["MYSQL_PWD", "mysql"]]) {
+      const masked = redactLog(`${name}=hunter22 ${program} -h localhost`);
+      expect(masked).toBe(`${name}=[secret] ${program} -h localhost`);
+      expect(redactLog(masked)).toBe(masked);
+      expect(steps(masked)[0].program).toBe(program);
+    }
+    expect(redactLog("password: hunter22, password: hunter23")).not.toMatch(/hunter/);
+  });
+});
+
 describe("asking the agent that was there", () => {
   const LIST = 'jq: error (at <stdin>:0): Cannot index array with string "orders"';
   const ANSWER = { command: "jq", has: [".orders"], why: "The shop answers with a plain list", fix: "Use .[] on the answer", example: "jq '.[].id'" };
