@@ -461,8 +461,11 @@ export class Learner {
       if (!speaks) skip.add(program);
       // A leftover without a clear pattern is not worth a lesson of its own.
       if (!speaks && !before && changed.length) continue;
+      // The same error elsewhere does not make this condition true elsewhere.
+      const from = new Set(covered.map((a) => exp.actions[a].project));
       this.put(id, causeId, {
         ...base,
+        project: from.size === 1 ? [...from][0] : null,
         stage: speaks ? "confirmed" : before ? "quiet" : "tentative",
         trigger,
         fix: speaks || before ? findFix(exp, covered, trigger, same, advice, { rejected, isMissing }) : UNKNOWN_FIX,

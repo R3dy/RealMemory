@@ -290,6 +290,20 @@ describe("learning", () => {
     expect(l.lessons().filter((x) => x.stage === "confirmed")).toEqual([]);
   });
 
+  it("keeps a condition found in one project out of others that share only the error", () => {
+    const l = new Learner();
+    const blog = { project: "git:example.test/acme/blog", folder: "/home/sam/blog" };
+    background(l);
+    // The same words from two tools, each used in one project.
+    for (const s of ["a", "b", "c"]) l.observe(did(s, "acme order list", "Error: no active account selected"));
+    for (const s of ["d", "e", "f"]) l.observe(did(s, "bolt deploy", "Error: no active account selected", blog));
+    const from = (text: string) => l.lessons().find((x) => x.stage === "confirmed" && x.text.includes(text));
+    expect(from("`acme")?.project).toBe("git:example.test/acme/shop");
+    expect(from("`bolt")?.project).toBe(blog.project);
+    expect(warn(l, "g", "acme order list")).toHaveLength(1);
+    expect(warn(l, "h", "acme order list", blog)).toEqual([]);
+  });
+
   it("says that a file is not there once two sessions looked for it, whatever they looked with", () => {
     const l = new Learner();
     const gone = (c: string, p: string) => `${c}: ${p}: No such file or directory`;
