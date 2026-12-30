@@ -116,7 +116,7 @@ function Lessons({ d, refresh }: { d: LearningStatus; refresh: () => void }) {
   }
   return (
     <>
-      <Card title={`Lessons (${active.length})`} description="Each was made by at least two sessions. Agents are warned before they make it again.">
+      <Card title={`Lessons (${active.length})`} description="Each was made by at least two sessions. An agent sees them when it calls get_context or check_action.">
         <ul className="ui-list">
           {active.slice(0, shown).map((l) => <LessonRow key={l.id} l={l} refresh={refresh} />)}
         </ul>
