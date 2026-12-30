@@ -3,6 +3,7 @@ import { errorLines, isNotThere, judge, type ErrorLine, type Verdict } from "./e
 import { Experience } from "./experience";
 import { describeAction, type DescribedStep } from "./features";
 import { findFix, UNKNOWN_FIX, type Fix } from "./fixes";
+import { bestFind, isKnown, looksOf, Places, sayPlace, type Place } from "./places";
 import { findTrigger, matches, wouldMatch, type Trigger } from "./triggers";
 import { writeLesson } from "./wording";
 
@@ -118,6 +119,7 @@ const MAX_MISSED = 3;
  */
 export class Learner {
   readonly experience = new Experience();
+  private readonly places = new Places();
   private readonly causes: Cause[] = [];
   private readonly bySpecific = new Map<string, number>();
   private readonly byForm = new Map<string, number>();
@@ -125,8 +127,10 @@ export class Learner {
   private readonly states = new Map<string, RuleState>();
   private readonly byRun = new Map<string, Rule[]>();
   private readonly spoken = new Map<string, string[]>();
+  /** Places each action looked for in vain. */
+  private readonly missedBy = new Map<string, string[]>();
   /** What each conversation has been told already: cause and when. */
-  private readonly told = new Map<string, Map<number, number>>();
+  private readonly told = new Map<string, Map<number | string, number>>();
   private readonly speakAt: number;
   private readonly maxWarnings: number;
   private readonly remindAfterMs: number;
@@ -142,16 +146,17 @@ export class Learner {
     const out: Lesson[] = [];
     const order = [...this.rules.values()].map((r) => r.lesson).sort((a, b) => rank(b) - rank(a));
     for (const l of order) if (l.stage !== "confirmed" || !out.some((o) => o.stage === "confirmed" && sameFailures(o, l))) out.push(l);
-    return out;
+    return [...out, ...this.places.all().map(asLesson).sort((a, b) => rank(b) - rank(a))];
   }
 
   lesson(id: string): Lesson | undefined {
-    return this.rules.get(id)?.lesson;
+    const place = this.places.get(id);
+    return place ? asLesson(place) : this.rules.get(id)?.lesson;
   }
 
   /** What past sessions have to say about an action that is about to run. */
   advise(action: Pick<AgentAction, "id" | "tool" | "command" | "folder" | "filePath" | "session" | "thread" | "project" | "startedAt">): Warning[] {
-    const { described } = describeAction(action);
+    const { steps, described } = describeAction(action);
     const thread = action.thread ?? action.session;
     const hits: { rule: Rule; confidence: number }[] = [];
     const seen = new Set<Rule>();
@@ -173,21 +178,29 @@ export class Learner {
       if (!repeats && shown.length < this.maxWarnings) shown.push(h);
       if (repeats || shown.includes(h)) said.push(h.rule.cause);
     }
-    if (shown.length) {
-      this.spoken.set(action.id, shown.map((h) => h.rule.lesson.id));
+    const missing = this.places
+      .missing(looksOf(action, steps), action.project, action.startedAt)
+      .filter((p) => !this.wasTold(thread, p.id, action.startedAt))
+      .slice(0, this.maxWarnings - shown.length);
+    if (shown.length || missing.length) {
+      this.spoken.set(action.id, [...shown.map((h) => h.rule.lesson.id), ...missing.map((p) => p.id)]);
       const told = this.told.get(thread) ?? this.told.set(thread, new Map()).get(thread)!;
-      for (const c of said) told.set(c, action.startedAt);
+      for (const c of [...said, ...missing.map((p) => p.id)]) told.set(c, action.startedAt);
     }
-    return shown.map((h) => ({ lessonId: h.rule.lesson.id, text: h.rule.lesson.text, confidence: h.confidence }));
+    return [...shown.map((h) => ({ lessonId: h.rule.lesson.id, text: h.rule.lesson.text, confidence: h.confidence })), ...missing.map((p) => ({ lessonId: p.id, text: sayPlace(p), confidence: placeBelief(p) }))];
+  }
+
+  /** Whether the agent has this in its conversation now, until that grows long. */
+  private wasTold(thread: string, what: number | string, now: number): boolean {
+    const at = this.told.get(thread)?.get(what);
+    return at !== undefined && now - at < this.remindAfterMs;
   }
 
   private speaks(rule: Rule, project: string, thread: string, now: number): boolean {
     const { lesson } = rule;
     if (lesson.stage !== "confirmed" || !lesson.trigger) return false;
     if (lesson.project !== null && lesson.project !== project) return false;
-    // The agent has it in its conversation now, until that grows long.
-    const told = this.told.get(thread)?.get(rule.cause);
-    if (told !== undefined && now - told < this.remindAfterMs) return false;
+    if (this.wasTold(thread, rule.cause, now)) return false;
     // True elsewhere, but experience in this project says otherwise.
     const here = lesson.trigger.byProject.get(project);
     if (here && here.wrong >= 1.5 && here.right < here.wrong) return false;
@@ -248,13 +261,17 @@ export class Learner {
       described,
     );
 
+    const spoken = this.spoken.get(action.id) ?? [];
     this.settleWarnings(action, causes, index);
-    const learned: string[] = [];
+    const missed = this.places.observe(action, steps, action.thread ?? action.session);
+    if (missed.length) this.missedBy.set(action.id, missed.map((p) => p.id));
+    for (const p of missed) if (spoken.includes(p.id)) p.right++;
+    const learned = missed.filter(isKnown).map((p) => p.id);
     for (const c of causes) {
       // Learning about one cause can join another one to it.
       if (this.causes[c].joined === c && this.causes[c].failures > 0 && this.saysMore(c, index)) learned.push(...this.learn(c, action.endedAt));
     }
-    return { verdict, hidden: verdict === "unsure" && [...causes].some((c) => this.causes[c].failures > 0), surprise, causedBy: this.lessonsFor(this.experience.actions[index].causes), learned };
+    return { verdict, hidden: verdict === "unsure" && [...causes].some((c) => this.causes[c].failures > 0), surprise, causedBy: [...this.lessonsFor(this.experience.actions[index].causes), ...missed.map((p) => p.id)], learned };
   }
 
   /**
@@ -529,10 +546,33 @@ export class Learner {
 
   /** Whether an action's output showed the cause a lesson is about. */
   showsCause(actionId: string, lessonId: string): boolean {
+    if (this.missedBy.get(actionId)?.includes(lessonId)) return true;
     const rule = this.rules.get(lessonId);
     const a = this.experience.actions.find((x) => x.id === actionId);
     return Boolean(rule && a?.causes.some((c) => this.causes[c].joined === rule.cause));
   }
+}
+
+const placeBelief = (p: Place) => (p.misses.length + 1) / (p.misses.length + 2);
+
+/** Something that is not where agents look for it, told like any other lesson. */
+function asLesson(p: Place): Lesson {
+  const projects = new Set(p.misses.map((m) => m.project));
+  const found = bestFind(p);
+  return {
+    id: p.id,
+    stage: isKnown(p) ? "confirmed" : "tentative",
+    project: projects.size === 1 ? [...projects][0] : null,
+    causes: ["it is not there"],
+    subject: p.path,
+    trigger: null,
+    fix: found ? { kind: "instead", facts: [found[0]], sessions: found[1].size } : UNKNOWN_FIX,
+    text: sayPlace(p),
+    evidence: p.misses.map((m) => m.action),
+    sessions: new Set(p.misses.map((m) => m.session)).size,
+    right: p.right,
+    wrong: 0,
+  };
 }
 
 function rank(l: Lesson): number {

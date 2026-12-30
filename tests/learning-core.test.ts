@@ -287,6 +287,47 @@ describe("learning", () => {
     expect(l.lessons().filter((x) => x.stage === "confirmed")).toEqual([]);
   });
 
+  it("says that a file is not there once two sessions looked for it, whatever they looked with", () => {
+    const l = new Learner();
+    const gone = (c: string, p: string) => `${c}: ${p}: No such file or directory`;
+    l.observe(did("a", "cat docs/plan.md", gone("cat", "docs/plan.md")));
+    expect(warn(l, "b", "cat docs/plan.md")).toEqual([]);
+    // Another worktree, another program, the full path, and the exit code of a later step.
+    const other = { folder: "/home/sam/shop-two" };
+    l.observe(did("b", "head -5 /home/sam/shop-two/docs/plan.md; ls", gone("head", "/home/sam/shop-two/docs/plan.md"), { ...other, report: "ok", exitCode: 0 }));
+    l.observe(did("b", "cat docs/archive/plan.md", "", other));
+    const [w] = warn(l, "c", "sed -n '1,20p' docs/plan.md | wc -l");
+    expect(w.text).toContain("`./docs/plan.md` is not there. Agents then found it at `./docs/archive/plan.md`");
+    const missed = did("c", "sed -n '1,20p' docs/plan.md", "sed: can't read docs/plan.md: No such file or directory");
+    l.observe(missed);
+    expect(l.showsCause(missed.id, w.lessonId)).toBe(true);
+    // Another project has its own docs, a probe expects it, and what the command makes itself will be there.
+    expect(warn(l, "d", "cat docs/plan.md", { project: "git:example.test/acme/blog" })).toEqual([]);
+    expect(warn(l, "d", "cat docs/plan.md 2>/dev/null")).toEqual([]);
+    expect(warn(l, "d", "echo hi > docs/plan.md; cat docs/plan.md")).toEqual([]);
+    expect(warn(l, "d", "cat docs/plan.md docs/other.md")).toHaveLength(1);
+    // Typed with `~`, answered in full.
+    for (const s of ["e", "f"]) l.observe(did(s, "ls ~/tools/bin", "ls: cannot access '/home/sam/tools/bin': No such file or directory"));
+    expect(warn(l, "g", "ls /home/sam/tools/bin")[0].text).toContain("`~/tools/bin` is not there");
+  });
+
+  it("forgets that a file was missing as soon as it is there", () => {
+    for (const back of [(l: Learner) => l.observe(did("c", "cat notes/todo.txt")), (l: Learner) => l.observe(did("c", "", "", { tool: "Write", command: undefined, filePath: "/home/sam/shop/notes/todo.txt" }))]) {
+      const l = new Learner();
+      for (const s of ["a", "b"]) l.observe(did(s, "cat notes/todo.txt", "cat: notes/todo.txt: No such file or directory"));
+      expect(l.lessons().filter((x) => x.stage === "confirmed")).toHaveLength(1);
+      back(l);
+      expect(warn(l, "d", "cat notes/todo.txt")).toEqual([]);
+      expect(l.lessons()).toEqual([]);
+    }
+  });
+
+  it("says nothing lasting about files that come and go", () => {
+    const l = new Learner();
+    for (const s of ["a", "b", "c"]) l.observe(did(s, "tail -3 /tmp/run.log", "tail: cannot open '/tmp/run.log' for reading: No such file or directory"));
+    expect(warn(l, "d", "tail -3 /tmp/run.log")).toEqual([]);
+  });
+
   it("names the program to use when one is not installed", () => {
     const l = new Learner();
     background(l);

@@ -66,7 +66,8 @@ const CHECKERS =
 const SETUP =
   /cannot find (?:module|package)|no module named|err_module_not_found|command not found|not found: |unknown (?:option|flag|argument|command)|no such file|enoent|eacces|permission denied|eaddrinuse|address already in use|not installed|missing script|invalid name|could not determine executable|no test files|dubious ownership|out of memory|enospc|no space left/i;
 
-const LOOKERS = new Set("ls cat head tail wc grep egrep rg sed awk stat file du find diff cmp less more jq tree readlink realpath md5sum sha256sum nl".split(" "));
+/** Programs that only look at files. */
+export const LOOKERS = new Set("ls cat head tail wc grep egrep rg sed awk stat file du find diff cmp less more jq tree readlink realpath md5sum sha256sum nl".split(" "));
 const NOT_THERE = /no such file|cannot (?:access|open|find)|does not exist|not found|enoent|no module named|unknown revision|not a valid/i;
 const CODE_BUG = /^(?:Key|Type|Attribute|Index|Name|Value|Reference|Syntax|Range|ZeroDivision|UnboundLocal|Indentation|JSONDecode|Unicode\w*|Assertion)Error\b/;
 
