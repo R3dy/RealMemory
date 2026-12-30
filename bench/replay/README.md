@@ -14,7 +14,7 @@ published here.
 |---|---|---|---|
 | Claude Code, two weeks | 20,833 | 409 | Studied before. Used to build the core. |
 | Codex, eleven busy days | 58,844 | 2,274 | Unseen. Only counts were read before the core was frozen. Run once. |
-| OpenCode, April to November | about 67,000 | about 4,900 | In reserve. Read only if the Codex run fails and the core changes. |
+| OpenCode, April to November | about 67,000 | about 4,900 | In reserve. Read only if the Codex run fails and the core changes. Shell commands only. |
 
 Actions are de-duplicated by tool call id, because resumed sessions copy
 history. A subagent counts as part of the session that started it. A hook that
@@ -30,6 +30,10 @@ blocks a command, or a person who declines one, is not a failure.
    sessions. For the Claude Code logs the causes are the seven found by hand
    (`STUDIED_CAUSES`). For unseen logs the cause is the first line that reads
    like an error, with paths, hashes and numbers masked (`errorLine`).
+   Changed after the Codex run and before any OpenCode log was read: test
+   results and printed code are passed over, and a missing file only repeats the
+   same file name (`namedErrorLine`). This makes the test easier. It was done
+   because the old rule mostly counted files that no lesson could know about.
 4. A **warning** is one lesson shown before one action. It is right when that
    same action then fails from the cause the lesson describes. It is wrong when
    the action works, or fails from something else. A failure that the log
@@ -41,7 +45,7 @@ blocks a command, or a person who declines one, is not a failure.
 
 | Check | Must reach |
 |---|---|
-| Repeat failures warned about in time | A third on each: 36 of 107 (Claude Code), 64 of 191 (Codex) |
+| Repeat failures warned about in time | A third on each: 36 of 107 (Claude Code), 64 of 191 (Codex), a third of whatever the changed rule counts (OpenCode) |
 | Warnings that were right | At least half |
 | Kept lessons, each judged by hand | 80% useful, at least half with the right fix, at most 10% with a wrong one |
 | Failure spotting, 200 results checked by hand | 90% right |

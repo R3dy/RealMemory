@@ -31,6 +31,32 @@ export function errorLine(text) {
     .replace(/\s+/g, " ");
 }
 
+/** A line of a test report: a title, a count, or what an assertion found. */
+const TEST_RESULT =
+  /^(?:[✔✓✖✗×ℹ❯●⎯↓]|(?:not )?ok \d|(?:PASS|FAIL|PASSED|FAILED|SKIP|TODO)\b|E {2,}|#|Tests?:?\s|Test (?:Files|Suites)|\w*AssertionError|(?:expected|received|actual)\b)/i;
+
+/** A line of a file or a diff that the command printed. */
+const PRINTED_CODE =
+  /^(?:\d+\s*[:|\-→\t]|[\w./@+-]+[:-]\d+[:-](?!\d+\b)|\d+\s{2,}|[+\->|<*]\s?|\/[/*]|[})\]"'`]|@@|(?:import|export|const|let|var|throw|return|function|async|await|class|interface|type|if|else|for|while|try|catch|case|def|from|raise|assert|elif|except|echo|set|local)\b(?!:))|[{;,]$|=>|\)\s*[:{]$/;
+
+const NOT_THERE = /no such file|ENOENT|cannot find module|can't open|cannot open|does not exist|can't read/i;
+
+/**
+ * The same, for logs read after 2026-12-29: test results and printed code are
+ * passed over, and a missing file keeps its name, so only the same file going
+ * missing again is a repeat.
+ */
+export function namedErrorLine(text) {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !TEST_RESULT.test(l) && !PRINTED_CODE.test(l));
+  const line = lines.find((l) => ERRORISH.test(l) && !/^Exit code \d+$/.test(l));
+  if (!line || !NOT_THERE.test(line)) return line ? errorLine(line) : null;
+  const names = [...line.matchAll(/[\w.@~+-]*(?:\/[\w.@~+-]+)+/g)].map((m) => m[0].split("/").pop());
+  return `${errorLine(line)} [${names.join(" ")}]`;
+}
+
 /** The name of the studied cause, or null. */
 export function studiedCause(text) {
   return STUDIED_CAUSES.find(([, re]) => re.test(text))?.[0] ?? null;
@@ -38,10 +64,11 @@ export function studiedCause(text) {
 
 /**
  * Ids of the failures whose cause had already hit two other sessions.
- * `events` must be in time order. `mode` is "studied" or "unseen".
+ * `events` must be in time order. `mode` is "studied", "unseen" (the Codex
+ * run) or "named" (every unseen log after it).
  */
 export function repeatFailures(events, mode) {
-  const causeOf = mode === "studied" ? studiedCause : errorLine;
+  const causeOf = { studied: studiedCause, unseen: errorLine, named: namedErrorLine }[mode];
   const sessions = new Map();
   const repeats = new Map();
   for (const e of events) {
