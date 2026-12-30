@@ -195,6 +195,18 @@ describe("the brain in the service", () => {
     expect(learned().map((m) => m.status)).toEqual(["active"]);
   });
 
+  it("keeps no memory that only says something is missing, until somebody finds it", async () => {
+    const GONE = "cat: /home/sam/handbook/plan.md: No such file or directory";
+    for (const s of ["a", "b"]) ran(s, "cat /home/sam/handbook/plan.md", GONE);
+    await wake();
+    expect(brain.status().lessons[0].text).toContain("is not there");
+    expect(learned()).toEqual([]);
+    ran("c", "cat /home/sam/handbook/plan.md", GONE);
+    ran("c", "cat /home/sam/handbook/archive/plan.md");
+    await brain.poll();
+    expect(learned().map((m) => m.content)).toEqual([expect.stringContaining("found it at `~/handbook/archive/plan.md`")]);
+  });
+
   it("keeps a lesson about an unknown folder out of the memories", async () => {
     const drop = join(dir, "drop");
     mkdirSync(drop);

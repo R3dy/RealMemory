@@ -13,13 +13,13 @@ import {
   runRecallTrace,
   startBrowserServer,
   startMcpServer
-} from "./chunk-XQRDXXYB.js";
+} from "./chunk-WDVRDASD.js";
 import {
   buildReflexCache,
   decideAction,
   matchCall,
   printDoctorTable
-} from "./chunk-FEW42WMB.js";
+} from "./chunk-YRVOKE5H.js";
 import {
   resetAffect
 } from "./chunk-UJBYGW3C.js";
@@ -30,7 +30,7 @@ import {
   loadConfig,
   parseSummarizationResponse,
   scrubSecrets
-} from "./chunk-YBHYTDQQ.js";
+} from "./chunk-ARRZIAPX.js";
 import "./chunk-B5S5KXU7.js";
 import "./chunk-KBPDWWWR.js";
 import {
@@ -1242,7 +1242,7 @@ function createAgentTools(root, opts = {}) {
         const noticed = await opts.learning?.check(s, { tool: p.tool, command: p.command, filePath: p.filePath }) ?? [];
         for (const w of noticed) out.push(`WARN, learned from earlier failures: ${w}`);
         const query = [p.action, p.command, p.filePath].filter(Boolean).join(" ");
-        const related = await store.recall({ query, scope: "all", limit: 4, types: ["lesson_learned", "user_preference", "task_pattern"], traverse: false });
+        const related = await store.recall({ query, scope: "all", limit: 2, types: ["lesson_learned", "user_preference", "task_pattern"], withoutCategory: "learned", rankBy: "relevance", traverse: false });
         const oldRelated = supersededBy(db(), related.map((x) => x.memory.id));
         const extra = related.filter((r) => r.memory.id !== rule?.memoryId && !oldRelated.has(r.memory.id));
         if (extra.length) {
@@ -2162,7 +2162,14 @@ function shellSteps(command, folder, home = null) {
         at = path === null ? null : joinPath(at, path, home);
       }
       let here = at;
-      rest = rest.flatMap(braces);
+      let argsFromVariable = false;
+      rest = rest.flatMap((t) => {
+        const name = t.quoted ? null : /^\$\{?(\w+)\}?$/.exec(t.text);
+        const parts = name && vars.get(name[1])?.trim().split(/\s+/) || [];
+        if (parts.length < 2) return braces(t);
+        argsFromVariable = true;
+        return parts.map((text) => ({ ...t, text, quoted: true }));
+      });
       const args = rest.map((t) => expand(t.text, vars, at) ?? t.text);
       const dir = program === "git" ? args.indexOf("-C") : -1;
       if (dir >= 0 && args[dir + 1]) here = args[dir + 1].includes("$") ? null : joinPath(at, args[dir + 1], home);
@@ -2173,6 +2180,7 @@ function shellSteps(command, folder, home = null) {
         args,
         globs: rest.some((t) => t.glob && !t.quoted),
         fromVariable,
+        argsFromVariable,
         env: [.../* @__PURE__ */ new Set([...exported, ...env])].filter((e) => !shorthand.has(e.split("=")[0])),
         folder: here,
         wrappers,
@@ -2275,6 +2283,7 @@ function describe(step, earlier) {
   for (const e of step.env.slice(-12)) if (!OWN_SHORTHAND.test(e)) facts.add(`env:${e}`);
   for (const w of step.wrappers) facts.add(`through:${w}`);
   if (step.fromVariable) facts.add("shape:command kept in a variable");
+  if (step.argsFromVariable) facts.add("shape:several arguments kept in one variable");
   if (step.globs) facts.add("shape:unquoted wildcard");
   if (step.globs || plain3.filter((a) => !/^\d+$/.test(a)).length > 1) facts.add("shape:several arguments");
   if (NO_SUBCOMMAND.has(step.program) && plain3[0] && /^\w[\w.-]*$/.test(plain3[0]) && /[a-z]/i.test(plain3[0])) facts.add("shape:file named without a folder");
@@ -2729,7 +2738,7 @@ var LOOKS = /^run:\S+(?: \S+)? (?:view|list|ls|status|show|get|diff|log|info|des
 var LOOK_AHEAD2 = 15;
 var LOOK_AHEAD_MS2 = 45 * 6e4;
 var DROPPABLE = /^(?:option|env|through|from|shape):(?!hidden error output)/;
-var SHAPES_THAT_FAIL = /* @__PURE__ */ new Set(["shape:command kept in a variable", "shape:file from another folder", "shape:unquoted wildcard", "shape:file named without a folder", "shape:several arguments"]);
+var SHAPES_THAT_FAIL = /* @__PURE__ */ new Set(["shape:command kept in a variable", "shape:several arguments kept in one variable", "shape:file from another folder", "shape:unquoted wildcard", "shape:file named without a folder", "shape:several arguments"]);
 function recoveries(exp, failures, trigger, causes) {
   const found = [];
   const after = /* @__PURE__ */ new Map();
@@ -3191,6 +3200,7 @@ function sayFix(l, exp) {
 }
 var WITHOUT = {
   "shape:command kept in a variable": "write the command out, or use a function instead of a variable",
+  "shape:several arguments kept in one variable": "write the arguments out where they are used",
   "shape:file from another folder": "keep the file inside the project folder and run it from there",
   "shape:unquoted wildcard": "put quotes around the wildcard",
   "shape:several arguments": "run it once per argument",
@@ -4419,7 +4429,8 @@ var LearningService = class {
       if (l.stage === "tentative" || this.isForgotten(l.id)) continue;
       const link = this.links.get(l.id) ?? this.inherit(l, ids);
       const text = l.text.replace(COUNTS, "");
-      const saved = `${l.stage} ${l.project} ${l.evidence.length} ${l.right} ${l.wrong} ${text}`;
+      const isBare = l.trigger === null && l.subject !== null && l.fix.kind === "unknown" && l.why === null;
+      const saved = `${isBare ? "bare" : l.stage} ${l.project} ${l.evidence.length} ${l.right} ${l.wrong} ${text}`;
       if (link?.saved === saved) continue;
       if (link) {
         const before2 = readAnyMemory(this.root, link.memoryId);
@@ -4427,13 +4438,14 @@ var LearningService = class {
         if (link.isReported) continue;
         const isGlobal = l.project === null;
         if (isGlobal === (before2.scope === "global")) {
-          await this.update(l, text, before2);
+          if (!isBare) await this.update(l, text, before2);
+          else if (before2.status === "active" && this.lastSwitch(before2.id)?.action !== "restore") archiveMemory(this.root, before2.id, "It says what is missing but not where to find it. check_action still warns about it.", ACTOR);
           continue;
         }
         archiveMemory(this.root, before2.id, isGlobal ? "It turned out to hold in other projects too." : "It turned out to hold in one project only.", ACTOR);
         this.links.delete(l.id);
       }
-      if (l.stage !== "confirmed") continue;
+      if (l.stage !== "confirmed" || isBare) continue;
       const home = l.project === null ? null : this.projectOf(l.project);
       if (l.project !== null && !home) continue;
       const before = db.prepare("SELECT MAX(rowid) AS n FROM memories").get().n ?? 0;

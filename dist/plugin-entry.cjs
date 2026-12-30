@@ -1585,6 +1585,10 @@ var MemoryStore = class _MemoryStore {
       where.push(`${prefix}domain = ?`);
       params.push(query.domain);
     }
+    if (query.withoutCategory) {
+      where.push(`${prefix}category IS NOT ?`);
+      params.push(query.withoutCategory);
+    }
     return { whereSql: where.join(" AND "), params };
   }
   /**
@@ -1611,11 +1615,8 @@ var MemoryStore = class _MemoryStore {
         scored.push({ row, relevance: rel, matchedBy: "keyword" });
       }
     }
-    scored.sort((a, b) => {
-      const fa = a.relevance * a.row.weight;
-      const fb = b.relevance * b.row.weight;
-      return fb - fa;
-    });
+    const rank = (c) => query.rankBy === "relevance" ? c.relevance : c.relevance * c.row.weight;
+    scored.sort((a, b) => rank(b) - rank(a));
     if (query.trace) {
       query.trace.candidates = scored.slice(0, 25).map((c) => ({
         id: c.row.id,
@@ -1655,11 +1656,8 @@ var MemoryStore = class _MemoryStore {
       if (relevance < threshold) continue;
       scored.push({ row: rows[i], relevance, matchedBy: "keyword" });
     }
-    scored.sort((a, b) => {
-      const fa = a.relevance * a.row.weight;
-      const fb = b.relevance * b.row.weight;
-      return fb - fa;
-    });
+    const rank = (c) => query.rankBy === "relevance" ? c.relevance : c.relevance * c.row.weight;
+    scored.sort((a, b) => rank(b) - rank(a));
     if (query.trace) {
       query.trace.candidates = scored.slice(0, 25).map((c) => ({
         id: c.row.id,

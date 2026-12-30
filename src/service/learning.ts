@@ -458,7 +458,9 @@ export class LearningService {
       if (l.stage === "tentative" || this.isForgotten(l.id)) continue;
       const link = this.links.get(l.id) ?? this.inherit(l, ids);
       const text = l.text.replace(COUNTS, "");
-      const saved = `${l.stage} ${l.project} ${l.evidence.length} ${l.right} ${l.wrong} ${text}`;
+      // That something is missing, and nothing more, is worth a warning on the way there but no memory.
+      const isBare = l.trigger === null && l.subject !== null && l.fix.kind === "unknown" && l.why === null;
+      const saved = `${isBare ? "bare" : l.stage} ${l.project} ${l.evidence.length} ${l.right} ${l.wrong} ${text}`;
       if (link?.saved === saved) continue;
       if (link) {
         const before = readAnyMemory(this.root, link.memoryId)!;
@@ -466,13 +468,14 @@ export class LearningService {
         if (link.isReported) continue;
         const isGlobal = l.project === null;
         if (isGlobal === (before.scope === "global")) {
-          await this.update(l, text, before);
+          if (!isBare) await this.update(l, text, before);
+          else if (before.status === "active" && this.lastSwitch(before.id)?.action !== "restore") archiveMemory(this.root, before.id, "It says what is missing but not where to find it. check_action still warns about it.", ACTOR);
           continue;
         }
         archiveMemory(this.root, before.id, isGlobal ? "It turned out to hold in other projects too." : "It turned out to hold in one project only.", ACTOR);
         this.links.delete(l.id);
       }
-      if (l.stage !== "confirmed") continue;
+      if (l.stage !== "confirmed" || isBare) continue;
       const home = l.project === null ? null : this.projectOf(l.project);
       // A folder this brain was never told about has nowhere to keep a memory.
       if (l.project !== null && !home) continue;
