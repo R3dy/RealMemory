@@ -89,6 +89,22 @@ export function repeatFailures(events, mode) {
 }
 
 /**
+ * The repeats that were the first of their cause in their conversation. A
+ * warning is given once, so a loop that fails a thousand times is one chance.
+ */
+export function firstInConversation(events, repeats) {
+  const seen = new Set();
+  const first = new Set();
+  for (const e of events) {
+    const key = `${e.thread ?? e.session}\u0000${repeats.get(e.id)}`;
+    if (!repeats.has(e.id) || seen.has(key)) continue;
+    seen.add(key);
+    first.add(e.id);
+  }
+  return first;
+}
+
+/**
  * Scores warnings. Each is `{ eventId, lessonId, sameCause, shownInOutput }`,
  * where `sameCause` says the action's output shows the cause the lesson
  * describes.
@@ -106,11 +122,14 @@ export function score(events, warnings, repeats) {
   }
   const caught = new Set(right.map((w) => w.eventId).filter((id) => repeats.has(id)));
   const total = warnings.length;
+  const first = firstInConversation(events, repeats);
   return {
     actions: events.length,
     failures: events.filter((e) => e.outcome === "failed").length,
     repeatFailures: repeats.size,
     repeatFailuresWarned: caught.size,
+    oncePerConversation: first.size,
+    oncePerConversationWarned: [...caught].filter((id) => first.has(id)).length,
     warnings: total,
     right: right.length,
     rightButReportedAsSuccess: hidden.length,

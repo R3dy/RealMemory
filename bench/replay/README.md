@@ -39,6 +39,11 @@ blocks a command, or a person who declines one, is not a failure.
    the action works, or fails from something else. A failure that the log
    reports as a success but whose output shows the lesson's own error counts as
    right here, and is reported separately. It never adds to the repeat failures.
+   Counts alone, read before the OpenCode run, showed that one cause in 8
+   sessions makes up 1,295 of its 1,911 repeats. The rule and the pass mark stay.
+   A second number is reported next to them: each cause once per conversation,
+   its first failure there, because a warning is given once
+   (`firstInConversation`).
 5. No repeat failure is taken out afterwards for being hard to avoid.
 
 ## Pass mark
