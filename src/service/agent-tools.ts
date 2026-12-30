@@ -439,8 +439,8 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
         requireProject(s);
         visible(s, p.id);
         const full = await root.get(p.id, true);
-        const { embedding: _e, ...rest } = full as unknown as Record<string, unknown>;
-        return JSON.stringify(rest, null, 2);
+        // Hundreds of numbers nobody can read would fill the agent's context.
+        return JSON.stringify(full, (key, value: unknown) => (key === "embedding" ? undefined : value), 2);
       },
     },
     {

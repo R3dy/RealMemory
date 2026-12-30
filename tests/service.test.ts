@@ -258,6 +258,16 @@ describe("MCP over HTTP", () => {
     expect(res.status).toBe(403);
   });
 
+  it("reads a memory without its embedding", async () => {
+    const m = await root.forProject(appId).store({ type: "codebase_fact", content: "The API listens on port 8080.", scope: "project" });
+    root.connection().prepare("UPDATE memories SET embedding = ? WHERE id = ?").run(Buffer.from(new Float32Array([0.5, 0.25]).buffer), m.id);
+    const c = await connect(`${localUrl}/mcp/${appId}`, localToken());
+    const out = text(await c.callTool({ name: "get_memory", arguments: { id: m.id } }));
+    expect(out).toContain("port 8080");
+    expect(out).not.toContain("embedding");
+    await c.close();
+  });
+
   it("records corrections as superseding the old memory", async () => {
     const c = await connect(`${localUrl}/mcp/${appId}`, localToken());
     const first = text(await c.callTool({ name: "report", arguments: { kind: "discovery", content: "The app deploys from the release branch." } }));
