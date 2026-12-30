@@ -306,8 +306,10 @@ export class Learner {
     if (!q) return null;
     const cause = this.causes[this.causes[q.cause].joined];
     const seen = this.failuresOf(cause);
-    const guess = [...this.rules.values()].find((r) => r.cause === cause.id && r.lesson.stage === "confirmed");
-    return { id: q.id, thread, action: this.experience.actions[q.action].id, error: q.error, cause: cause.id, text: sayQuestion(q, { times: seen.length, sessions: this.sessionsOf(seen) }, guess?.lesson.text ?? null) };
+    const guess = [...this.rules.values()].find((r) => r.cause === cause.id && r.lesson.stage === "confirmed" && this.triggerMatches(q.action, r.lesson.trigger!));
+    if (guess) q.guess = { run: guess.lesson.trigger!.run, present: guess.lesson.trigger!.present, absent: guess.lesson.trigger!.absent };
+    const explained = [...this.rules.values()].filter((r) => r.cause === cause.id && r !== guess && r.lesson.why !== null && r.lesson.stage === "confirmed" && [null, this.experience.actions[q.action].project].includes(r.lesson.project)).map((r) => r.lesson.text);
+    return { id: q.id, thread, action: this.experience.actions[q.action].id, error: q.error, cause: cause.id, text: sayQuestion(q, { times: seen.length, sessions: this.sessionsOf(seen) }, guess?.lesson.text ?? null, explained) };
   }
 
   /** Which cause of a failure to ask about and how many sessions it has cost, if anything is unclear. */
@@ -351,7 +353,7 @@ export class Learner {
     };
     const [why, fix, example] = [clean(e.why), clean(e.fix), clean(e.example)];
     if (!why && !fix) return misfit("Say why it goes wrong or what to do instead.");
-    const condition = conditionOf(this.experience, q.action, e);
+    const condition = !e.command && q.guess ? q.guess : conditionOf(this.experience, q.action, e);
     if (typeof condition === "string") return misfit(condition);
     const { project } = this.experience.actions[q.action];
     const told = { ...condition, id: `a${q.id.slice(1)}`, project, why, fix, example, remedy: remedyOf(this.experience, condition, example) };

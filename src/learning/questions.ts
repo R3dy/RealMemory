@@ -1,5 +1,6 @@
 import type { Experience } from "./experience";
 import { EVERYDAY } from "./features";
+import type { Condition } from "./triggers";
 
 /** Something the brain wants to know from the agent that just went through it. */
 export interface Question {
@@ -34,6 +35,8 @@ export interface OpenQuestion extends Puzzle {
   askedAt: number;
   /** Answers so far that did not fit what was seen. */
   misfits: number;
+  /** When the brain thinks it happens. An agent can say that this is right. */
+  guess: Condition | null;
 }
 
 /** An agent that has moved on has usually found out what was wrong. */
@@ -78,7 +81,7 @@ export class Questions {
     // Unanswered, it is asked again when another session runs into it.
     this.notBefore.set(cause, sessions + 1);
     const error = (puzzle.causes.find((c) => c.cause === cause) ?? puzzle.causes[0]).error;
-    const q: OpenQuestion = { ...puzzle, cause, error, id: `q${++this.serial}`, askedAt: now, misfits: 0 };
+    const q: OpenQuestion = { ...puzzle, cause, error, id: `q${++this.serial}`, askedAt: now, misfits: 0, guess: null };
     this.open.set(q.id, q);
     return q;
   }
@@ -114,17 +117,18 @@ export class Questions {
 }
 
 /** The question as the agent reads it. */
-export function sayQuestion(q: OpenQuestion, seen: { times: number; sessions: number }, guess: string | null): string {
+export function sayQuestion(q: OpenQuestion, seen: { times: number; sessions: number }, guess: string | null, explained: string[]): string {
   return [
     `You ran into something that ${seen.sessions - 1} earlier session${seen.sessions === 2 ? "" : "s"} ran into as well, and it is not clear yet what sets it off.`,
     `Command: ${q.command}`,
     `Error: ${q.error}`,
-    ...(guess ? [`Best guess so far: ${guess}`] : []),
+    ...(guess ? [`Best guess so far: ${guess}`, "If that has the right moment, leave out command, has, without and here."] : []),
+    ...explained.map((e) => `Explained before, but it does not cover this: ${e}`),
     "If you know by now, explain it for the next agent:",
     "- command: the shortest command that goes wrong, such as `acme ship --fast`",
     "- has: text that must also be in it for this to happen, as it was typed",
     "- without: options, text or an earlier command that prevent it",
-    "- here: true if it only happens in this folder",
+    "- here: true if it only happens in this folder, or the path of the folder above that it happens in",
     "- why: one sentence",
     "- fix: what to do instead, one sentence",
     "- example: a command that works",

@@ -22,8 +22,8 @@ export interface Explanation {
   has?: string[];
   /** Text, a setting or an earlier command that prevents it. */
   without?: string[];
-  /** It only happens in the folder it ran in. */
-  here?: boolean;
+  /** It only happens in the folder it ran in, or anywhere below the folder named. */
+  here?: boolean | string;
   /** Why it goes wrong. */
   why?: string;
   /** What to do instead. */
@@ -110,9 +110,10 @@ export function conditionOf(exp: Experience, action: number, e: Explanation): Co
       }
     }
     if (e.here && !problem) {
-      const folder = names.filter((n) => n.startsWith("in:")).sort((a, b) => b.length - a.length)[0];
+      const folders = names.filter((n) => n.startsWith("in:")).sort((a, b) => b.length - a.length);
+      const folder = typeof e.here === "string" ? folders.find((f) => f === `in:${quoted(String(e.here)).replace(/\/+$/, "")}`) : folders[0];
       if (folder) c.present.push(exp.intern(folder));
-      else problem = "It is not known in which folder it ran.";
+      else problem = folders.length && typeof e.here === "string" ? `It ran in \`${folders[0].slice(3)}\`, not below \`${quoted(e.here)}\`.` : "It is not known in which folder it ran.";
     }
     if (!problem) return c;
   }

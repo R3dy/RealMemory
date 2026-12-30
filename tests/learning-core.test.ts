@@ -483,6 +483,20 @@ describe("asking the agent that was there", () => {
     expect(warn(l, "c", "jq '.orders' out.json")[0]?.text ?? "").not.toContain("plain list");
   });
 
+  it("lets the agent confirm what the brain guessed", () => {
+    const l = new Learner();
+    background(l);
+    for (const s of ["a", "b"]) {
+      l.observe(did(s, "acme order view --json shipDate", NO_FIELD));
+      for (let i = 0; i < 5; i++) l.observe(did(s, "node build.js"));
+    }
+    const q = l.ask("b", clock)!;
+    expect(q.text).toContain("Best guess so far");
+    expect(l.explain(q.id, { why: "Orders have no such field", fix: "Ask for shippedAt" }, clock).accepted).toBe(true);
+    expect(warn(l, "c", "acme order view --json shipDate")[0].text).toContain("Ask for shippedAt");
+    expect(warn(l, "c", "acme order view --json id")).toEqual([]);
+  });
+
   it("stops asking about slips", () => {
     const { l } = twice();
     expect(l.explain(l.ask("b", clock)!.id, { oneOff: true }, clock)).toEqual({ accepted: true });
@@ -537,6 +551,19 @@ describe("asking the agent that was there", () => {
     l.explain(l.ask("f", clock)!.id, { command: "git", here: true, why: "This folder is only a drop box", fix: "Do not use git here" }, clock);
     expect(warn(l, "g", "git log", drop)[0].text).toContain("only a drop box");
     expect(warn(l, "h", "git log")).toEqual([]);
+
+    // The same in every folder below one: the agent can say so.
+    const m = new Learner();
+    background(m);
+    for (const s of ["a", "b"]) {
+      const over = { folder: `/home/sam/drops/${s}` };
+      m.observe(did(s, "git status", NO_REPO, over));
+      for (let i = 0; i < 5; i++) m.observe(did(s, "node build.js", "", over));
+    }
+    const q = m.ask("b", clock)!;
+    expect(m.explain(q.id, { command: "git", here: "/home/sam/other", why: "x", fix: "y" }, clock).reason).toContain("not below");
+    m.explain(q.id, { command: "git", here: "/home/sam/drops/", why: "Drop boxes are no repositories", fix: "Do not use git here" }, clock);
+    expect(warn(m, "c", "git log", { folder: "/home/sam/drops/c" })[0].text).toContain("no repositories");
   });
 });
 
