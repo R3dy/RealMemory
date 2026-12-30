@@ -69,6 +69,33 @@ on the Claude Code logs. On the Codex logs it warned before 1,556 failures and
 That an agent acts on the warning. That needs real agents (see
 `bench/learning`).
 
+## Letting the brain ask
+
+Agreed after the OpenCode run: when a failure repeats and the brain cannot
+explain it, it asks the agent that just had it what goes wrong, when, and what
+works. The answer only becomes a lesson when its condition fits what was seen.
+
+The agents in the logs are gone, so the replay needs a stand-in. These rules
+were written down before any question was answered:
+
+1. A question comes up when the same conversation does something again within an
+   hour, after it has got past the failure. Its answer counts from two minutes
+   later. At most one question per conversation in 20 minutes.
+2. The stand-in sees the masked command, the error, and up to six steps the
+   agent took next. Nothing from later, and no score.
+3. All answers are given before the first scored run. When the brain turns one
+   down, the stand-in may answer once more, seeing only the brain's reason. No
+   answer is changed afterwards.
+4. Results are also reported with only a third of the questions delivered. In
+   the Claude Code logs since RealMemory was connected, 23 of 68 failures were
+   followed by a call to it from the same conversation within an hour. Without
+   hooks, that is how many agents it can reach.
+5. All three sets have been studied, and the stand-in has seen lessons from
+   them. **This can show progress or failure, not a pass.** The pass mark above
+   is unchanged and needs new sessions.
+
+    ASK=<private folder> DELIVERED=0.34 node bench/replay/run.mjs <actions.jsonl> named
+
 ## Results so far
 
 **The unseen OpenCode run failed too.** It ran once, with the core frozen at
