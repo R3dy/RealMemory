@@ -3,9 +3,11 @@ import { Link } from 'react-router';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown } from 'lucide-react';
 import { FIRST_DIR, PAGE_SIZES, excerpt, pageNumbers, type FilterChoice, type LibraryRow, type PageInfo, type Sort, type SortCol } from '@/lib/library';
-import { STRENGTH_LABEL, daysUntilArchive, neverFades, relativeTime } from '@/lib/memory-model';
+import { STRENGTH_LABEL, daysUntilArchive, neverFades, relativeTime, type Strength } from '@/lib/memory-model';
 import { cn } from '@/lib/utils';
-import { TypeTag, WeightBar } from './parts';
+import { Cell } from '@/components/viz/Cell';
+import { Fill } from '@/components/viz/Gauge';
+import { TypeTag } from './parts';
 import './library.css';
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -22,39 +24,58 @@ function RowText({ text, terms }: { text: string; terms: string[] }) {
   );
 }
 
-/** Strength as a bar and a word, so it never depends on color alone. */
-function StrengthCell({ row }: { row: LibraryRow }) {
+/** Strength in words and as a number; the cell next to it shows the same as a picture. */
+function StrengthText({ row }: { row: LibraryRow }) {
   const days = daysUntilArchive(row.m);
   const next = days !== null ? `Archives in about ${Math.round(days)} days if nobody uses it again.` : neverFades(row.m) ? 'You asked for this, so it stays until you change it.' : '';
-  const hint = row.m.status === 'archived' ? 'Archived' : `Weight ${row.m.weight.toFixed(2)}. ${next}`;
   return (
-    <span className={cn('rm-lib-strength', row.strength === 'weak' && 'is-weak')} title={hint}>
-      <WeightBar weight={row.m.weight} archived={row.strength === 'archived'} className="w-11 shrink-0" />
+    <span className={cn('rm-lib-strength', row.strength === 'weak' && 'is-weak')} title={row.m.status === 'archived' ? 'Archived' : next}>
       {STRENGTH_LABEL[row.strength]}
+      {row.m.status !== 'archived' && <b>{Math.round(row.m.weight * 100)}%</b>}
     </span>
   );
 }
 
+const cellOf = (r: LibraryRow, size?: number) => <Cell type={r.m.type} strength={r.m.weight} red={r.strength === 'weak'} off={r.strength === 'archived'} size={size} />;
+
 const fullDate = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-/** Phones: one memory per full-width row, the text first, everything labelled. */
+/** How many memories are strong, medium, weak or archived. Each part is a filter, and its bar is its share. */
+export function StrengthFilter({ value, counts, onChange, choices }: { value: 'all' | Strength; counts: Record<'all' | Strength, number> | null; onChange: (s: 'all' | Strength) => void; choices: ('all' | Strength)[] }) {
+  return (
+    <div className="rm-lib-levels" role="group" aria-label="Strength">
+      {choices.map((s) => (
+        <button key={s} type="button" aria-pressed={value === s} onClick={() => onChange(s)} className={s === 'weak' ? 'is-red' : undefined}>
+          <strong>{counts ? counts[s].toLocaleString() : ' '}</strong>
+          <span>{s === 'all' ? 'All' : STRENGTH_LABEL[s]}</span>
+          <Fill share={counts && counts.all ? counts[s] / counts.all : 0} red={s === 'weak'} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Phones: full-width rows. */
 export function LibraryCards({ rows, terms, hrefState }: { rows: LibraryRow[]; terms: string[]; hrefState: unknown }) {
   return (
     <ul className="rm-lib-cards">
       {rows.map((r) => (
         <li key={r.m.id} data-memory={r.m.id}>
           <Link to={`/memories/${r.m.id}`} state={hrefState} className={cn(r.strength === 'archived' && 'is-archived')}>
-            <span className="rm-lib-card-top">
-              <TypeTag type={r.m.type} />
-              {r.project && <span className="rm-lib-card-project">{r.project}</span>}
-              <time dateTime={r.m.createdAt}>{relativeTime(r.m.createdAt)}</time>
-            </span>
-            <span className="rm-lib-card-text">
-              <RowText text={r.headline} terms={terms} />
-            </span>
-            <span className="rm-lib-card-foot">
-              <StrengthCell row={r} />
-              {r.m.accessCount > 0 && <span>Recalled {r.m.accessCount}×</span>}
+            {cellOf(r, 34)}
+            <span className="rm-lib-card">
+              <span className="rm-lib-card-top">
+                <TypeTag type={r.m.type} />
+                {r.project && <span className="rm-lib-card-project">{r.project}</span>}
+                <time dateTime={r.m.createdAt}>{relativeTime(r.m.createdAt)}</time>
+              </span>
+              <span className="rm-lib-card-text">
+                <RowText text={r.headline} terms={terms} />
+              </span>
+              <span className="rm-lib-card-foot">
+                <StrengthText row={r} />
+                <span>{r.m.accessCount ? `Recalled ${r.m.accessCount}×` : 'Never recalled'}</span>
+              </span>
             </span>
           </Link>
         </li>
@@ -77,7 +98,7 @@ const COLUMNS: { col: SortCol | null; label: string; className: string }[] = [
  * the memory; the text is a real link, so it also works from the keyboard and
  * in a new tab. Up and Down move between rows.
  */
-export function LibraryTable({ rows, terms, sort, onSort, selectedId, onOpen, hrefState }: { rows: LibraryRow[]; terms: string[]; sort: Sort; onSort: (s: Sort) => void; selectedId?: string; onOpen: (id: string) => void; hrefState: unknown }) {
+export function LibraryTable({ rows, terms, sort, onSort, selectedId, onOpen, onPoint, hrefState }: { rows: LibraryRow[]; terms: string[]; sort: Sort; onSort: (s: Sort) => void; selectedId?: string; onOpen: (id: string) => void; /** The row under the mouse or with focus. */ onPoint?: (id: string | null) => void; hrefState: unknown }) {
   const onKeyDown = (e: ReactKeyboardEvent<HTMLTableSectionElement>) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     const links = [...e.currentTarget.querySelectorAll<HTMLAnchorElement>('a[data-row]')];
@@ -109,12 +130,14 @@ export function LibraryTable({ rows, terms, sort, onSort, selectedId, onOpen, hr
           })}
         </tr>
       </thead>
-      <tbody onKeyDown={onKeyDown}>
+      <tbody onKeyDown={onKeyDown} onPointerLeave={() => onPoint?.(null)}>
         {rows.map((r) => (
           <tr
             key={r.m.id}
             data-memory={r.m.id}
             className={cn(r.m.id === selectedId && 'is-open', r.strength === 'archived' && 'is-archived')}
+            onPointerEnter={(e) => e.pointerType === 'mouse' && onPoint?.(r.m.id)}
+            onFocus={() => onPoint?.(r.m.id)}
             onClick={(e) => {
               // links handle themselves; dragging to select text is not a click
               if ((e.target as HTMLElement).closest('a') || window.getSelection()?.toString()) return;
@@ -122,6 +145,7 @@ export function LibraryTable({ rows, terms, sort, onSort, selectedId, onOpen, hr
             }}
           >
             <td className="c-text">
+              {cellOf(r, 26)}
               <Link to={`/memories/${r.m.id}`} state={hrefState} replace={!!selectedId} data-row={r.m.id} aria-current={r.m.id === selectedId || undefined}>
                 <RowText text={r.headline} terms={terms} />
               </Link>
@@ -133,7 +157,7 @@ export function LibraryTable({ rows, terms, sort, onSort, selectedId, onOpen, hr
               {r.project || <span className="rm-lib-none">None</span>}
             </td>
             <td className="c-strength">
-              <StrengthCell row={r} />
+              <StrengthText row={r} />
             </td>
             <td className="c-used">{r.m.accessCount}</td>
             <td className="c-added">

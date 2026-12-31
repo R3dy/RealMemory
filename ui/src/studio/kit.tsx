@@ -1,5 +1,5 @@
 /**
- * Shared building blocks for the RealMemory app: page headers, cards, form
+ * Shared building blocks for the RealMemory app: cards, form
  * fields, buttons with busy states, switches, choice cards, status badges,
  * notices, copyable code with the machine it runs on, disclosures, dialogs
  * and an action hook for pending / success / failure feedback. Styles live in
@@ -9,40 +9,15 @@ import { cloneElement, isValidElement, useEffect, useId, useRef, useState, type 
 import type { ActionState } from './use-action';
 import { Link } from 'react-router';
 import Icon from './Icon';
-import { isLive } from './api';
-import { isBooting } from '@/lib/data';
-import { useUiStore } from '@/lib/ui-store';
 
 export type Tone = 'ok' | 'warn' | 'error' | 'info' | 'pending';
 
-/** Page title block: optional back link, eyebrow, title, one-line description, actions. */
-export function PageHeader({ title, eyebrow, lede, actions, back }: { title: string; eyebrow?: string; lede?: ReactNode; actions?: ReactNode; back?: { to: string; label: string } }) {
-  return (
-    <header className="ui-page-head">
-      <div>
-        {back && (
-          <Link className="ui-back" to={back.to}>
-            <Icon name="chevron" /> {back.label}
-          </Link>
-        )}
-        {eyebrow && <p className="ui-eyebrow">{eyebrow}</p>}
-        <h1>
-          {title}
-          <span className="ui-dot">.</span>
-        </h1>
-        {lede && <p className="ui-lede">{lede}</p>}
-      </div>
-      {actions && <div className="ui-page-actions">{actions}</div>}
-    </header>
-  );
-}
-
 /** A surface with an optional heading, description and actions. */
-export function Card({ title, description, actions, children, id, hero, level = 2, className }: { title?: ReactNode; description?: ReactNode; actions?: ReactNode; children?: ReactNode; id?: string; hero?: boolean; level?: 2 | 3; className?: string }) {
+export function Card({ title, description, actions, children, id, level = 2, className }: { title?: ReactNode; description?: ReactNode; actions?: ReactNode; children?: ReactNode; id?: string; level?: 2 | 3; className?: string }) {
   const headingId = useId();
   const H = level === 2 ? 'h2' : 'h3';
   return (
-    <section id={id} className={`ui-card${hero ? ' ui-card-hero' : ''}${className ? ` ${className}` : ''}`} aria-labelledby={title ? headingId : undefined}>
+    <section id={id} className={`ui-card${className ? ` ${className}` : ''}`} aria-labelledby={title ? headingId : undefined}>
       {(title || actions) && (
         <div className="ui-card-head">
           <div>
@@ -332,35 +307,6 @@ export function Skeleton({ lines = 3 }: { lines?: number }) {
       {Array.from({ length: lines }, (_, i) => (
         <div key={i} className="ui-skeleton" style={{ height: i === 0 ? 22 : 14, width: i === 0 ? '40%' : `${88 - i * 12}%` }} />
       ))}
-    </div>
-  );
-}
-
-/** Shown on service pages when the app is not served by a running RealMemory (demo or imported file). */
-export function NeedsService({ children, title }: { children: ReactNode; title: string }) {
-  const { dataVersion } = useUiStore(); // re-render once the data source has been detected
-  void dataVersion;
-  if (isLive()) return <>{children}</>;
-  if (isBooting()) {
-    return (
-      <div className="ui-page ui-narrow" aria-busy="true">
-        <PageHeader title={title} />
-        <Card>
-          <InlineStatus state="pending" text="Connecting to RealMemory…" />
-          <Skeleton />
-        </Card>
-      </div>
-    );
-  }
-  return (
-    <div className="ui-page ui-narrow">
-      <PageHeader title={title} />
-      <Card>
-        <EmptyState icon="server" title="This needs the RealMemory service">
-          You are looking at demo data. Start RealMemory on your computer, then open the app it serves.
-        </EmptyState>
-        <CodeBlock code={'realmemory start\nrealmemory open'} label="Start the service and open the app" />
-      </Card>
     </div>
   );
 }
