@@ -16,14 +16,6 @@
 .rm-studio .rm-truncate { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }
 .rm-studio .breadcrumb .rm-truncate { max-width: 220px; display: inline-block; vertical-align: bottom; }
 .rm-studio .rm-record-nav :is(a) { font-size: 13px; padding-top: 7px; padding-bottom: 7px; }
-.rm-studio .rm-stat-empty { color: #9BA5A7 !important; }
-
-.rm-studio .rm-inspector-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.rm-studio .rm-stepper { display: inline-flex; align-items: center; gap: 6px; font: 12px/1 var(--rh-mono, 'JetBrains Mono', monospace); color: #9BA5A7; }
-.rm-studio .rm-stepper button { width: 24px; height: 24px; border: 1px solid #584B52; border-radius: 5px; background: #252A34; color: #CDD7DC; font-size: 15px; line-height: 1; display: grid; place-items: center; }
-.rm-studio .rm-inspector-actions { display: flex; flex-direction: column; gap: 0; margin-top: auto; }
-.rm-studio .rm-inspector-actions .inspector-action { margin-top: 10px; }
-.rm-studio .rm-empty-card h3 { font-size: 16px; }
 
 .rm-studio #brain-canvas { position: absolute; inset: 0; z-index: 2; }
 .rm-studio #brain-canvas > div { position: absolute; inset: 0; }
@@ -103,8 +95,6 @@
 .rm-studio .rm-record-nav :is(a) { font-size: 13px; padding-top: 6px; padding-bottom: 6px; color: #9BA5A7; }
 .rm-studio .rm-record-nav :is(a) i svg { width: 14px; height: 14px; }
 .rm-studio .sidebar-bottom { padding-top: 18px; }
-.rm-studio .rm-inspector-row .overline { white-space: nowrap; }
-.rm-studio .rm-stepper span { white-space: nowrap; }
 @media (max-height: 940px) and (min-width: 901px) {
   .rm-studio .sidebar .sidebar-divider { margin-top: 12px; margin-bottom: 14px; }
   .rm-studio .memory-system-list button { padding-top: 6px; padding-bottom: 6px; }
@@ -125,8 +115,6 @@
 /* Knowledge on phones: pick a rule from a list, read one column at a time. */
 
 /* A number without its unit says nothing: keep the note under it at every width. */
-.rm-studio .brain-stats > div strong, .rm-studio .brain-stats > button strong { flex-wrap: wrap; column-gap: 7px; }
-.rm-studio .brain-stats > div small { display: inline; }
 
 @media (max-width: 640px) {
   .rm-studio .studio-dialog .dialog-header button { width: 44px; height: 44px; border-radius: 10px; }

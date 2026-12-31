@@ -183,7 +183,7 @@ function Frame() {
             </div>
           </header>
 
-          <main id="main" ref={mainRef} tabIndex={-1} className={`studio-main${isRecord ? ' rm-records-main' : ''}`}>
+          <main id="main" ref={mainRef} tabIndex={-1} className={`studio-main${isRecord ? ' rm-records-main' : ''}${pathname === '/' ? ' is-stage' : ''}`}>
             {svc.restarted && !svc.phase && (
               <div className="ui-restarted">
                 <Notice tone="info" title="RealMemory restarted" action={<Button size="sm" variant="primary" onClick={() => window.location.reload()}>Reload</Button>}>

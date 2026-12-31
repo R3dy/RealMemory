@@ -113,6 +113,13 @@ describe("browser server — UI serving (issue #46)", () => {
     const art = await request("/studio/brain-anatomy-brand-v3.webp");
     expect(art.status).toBe(200);
     expect(art.contentType).toContain("image/webp");
+    const brain = await request("/studio/brain.bin");
+    expect(brain.status).toBe(200);
+    expect(brain.contentType).toContain("application/octet-stream");
+    // The template's license asks for its notice in every copy.
+    const notice = await request("/studio/brain-notice.txt");
+    expect(notice.contentType).toContain("text/plain");
+    expect(notice.body).toContain("McConnell Brain Imaging Centre");
   });
 
   it("GET /health returns 200 with { ok: true } (NOT hijacked by SPA fallback)", async () => {

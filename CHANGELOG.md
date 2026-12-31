@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **The Overview is a brain you can turn, and every light in it is one of your memories.** Drag to turn it, tap a light to read the memory. The kind of memory decides the region, the project decides the neighbourhood. What an agent got last glows red, and new recalls light up while you watch. Ask a question and see the real recall run through it. Drag along the bottom, or press play, to see how the memories built up. On devices without 3D graphics there is a still picture instead. The surface comes from a public brain template (credit in `ui/public/studio/brain-notice.txt`); the fibres are simulated.
 - **RealMemory decides for itself what to believe.** Rules on the Knowledge page no longer wait for approval. A rule is a hunch until two separate sessions show it, then agents get it. It goes into doubt the moment a memory behind it is corrected or removed, and agents stop getting it. You can still say a rule is wrong at any time. Drafts you already had start as hunches, or in doubt.
   - Rules form in the background, from memories grouped by meaning. By default only when sessions say nearly the same thing. **Settings > Maintenance > Find rules with the processing model** lets it see the same rule in different words. It is off until you turn it on, because it sends memory text to your provider.
   - The Knowledge page is a map: what is believed, in doubt and suspected, above the memories each one came from. There is a list view too.

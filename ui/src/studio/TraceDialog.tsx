@@ -18,11 +18,16 @@ const LINKED_SHOWN = 5;
  * Ask the question an agent would ask and see which memories it gets. Runs the
  * same recall in the project you pick, and shows how each match was ranked.
  */
-export default function TraceDialog({ open, onClose, onTraced }: { open: boolean; onClose: () => void; onTraced?: (t: RecallTrace) => void }) {
+export default function TraceDialog({ open, onClose, show }: { open: boolean; onClose: () => void; /** A recall made elsewhere, to explain here. */ show?: RecallTrace | null }) {
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [trace, setTrace] = useState<RecallTrace | null>(null);
+  const [trace, setTrace] = useState<RecallTrace | null>(show ?? null);
+  const [shown, setShown] = useState(show);
+  if (show !== shown) {
+    setShown(show);
+    setTrace(show ?? null);
+  }
   const project = useProjectChoice(open);
   const history = useStudio<{ traces: RecallTrace[] }>(open ? '/api/traces' : null);
   const allowed = canCommand();
@@ -34,7 +39,6 @@ export default function TraceDialog({ open, onClose, onTraced }: { open: boolean
     try {
       const t = await command<RecallTrace>('trace', { query, projectId: project.projectId, limit: RECALL_LIMIT });
       setTrace(t);
-      onTraced?.(t);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

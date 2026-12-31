@@ -578,7 +578,6 @@
 .rm-studio .ui-nav-more > summary > i:first-child svg { width: 17px; height: 17px; }
 .rm-studio .ui-clamp-3 { color: var(--ui-body); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 /* Long ids and paths wrap instead of widening the phone layout. */
-.rm-studio .knowledge-inspector :where(h3, p, code) { overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   /* Safety net: nothing inside the content column may widen the page (iOS would zoom out to desktop layout). */
   .rm-studio .ui-main-col { overflow-x: clip; }
@@ -588,16 +587,9 @@
 .rm-studio .ui-nav-more > summary.ui-nav-item { padding-left: 10px; }
 
 /* Overview: the heading grows with its description instead of overlapping the stats. */
-.rm-studio .studio-view.brain-view { grid-template-rows: auto auto minmax(365px, 1fr) auto; }
-.rm-studio .rm-inspector-row { flex-wrap: wrap; row-gap: 8px; }
 @media (max-width: 900px) {
   /* Narrow: the brain on top, the selected system's details below it at full width. */
-  .rm-studio .studio-view.brain-view { display: flex; flex-direction: column; height: auto; }
-  .rm-studio .brain-view .brain-workbench { display: flex; flex-direction: column; overflow: hidden; }
-  .rm-studio .brain-view .brain-scene { height: clamp(360px, 100vw, 480px); min-height: 0; flex: none; }
   /* Keep the anatomy picture centred in the scene, like the desktop view. */
-  .rm-studio .brain-view .brain-scene .anatomy-image { width: 120%; max-width: none; left: -10%; }
-  .rm-studio .brain-view .knowledge-inspector { border-left: 0; border-top: 1px solid #584B5280; }
 }
 
 /* Focus and in-page jumps land below the sticky top bar; dialogs scroll inside themselves when the keyboard is up. */

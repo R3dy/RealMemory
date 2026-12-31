@@ -126,6 +126,7 @@ const MIME_TYPES: Record<string, string> = {
   ".ttf": "font/ttf",
   ".otf": "font/otf",
   ".wasm": "application/wasm",
+  ".bin": "application/octet-stream",
   ".map": "application/json; charset=utf-8",
 };
 

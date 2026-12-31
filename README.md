@@ -11,7 +11,7 @@ Long-term memory for AI coding agents. Open source, from RealHax.
 
 </div>
 
-<img src="./docs/screenshots/brain-studio.jpg" alt="Brain Studio, the RealMemory UI" width="100%"/>
+<img src="./docs/screenshots/brain-studio.jpg" alt="The Overview: a brain where every light is a stored memory (demo data)" width="100%"/>
 
 Every new agent session starts from zero. RealMemory gives your agents a
 shared, local memory of what they have learned about a project: your
@@ -159,7 +159,7 @@ forward it to a network you trust.
 
 | | |
 |---|---|
-| **Brain Studio** shows your memory by kind: experiences, facts, how-tos and what's in the agent's context right now. Click **Trace a recall** to see exactly which memories a question would pull up, and why. | <img src="./docs/screenshots/recall-trace.jpg" width="100%"/> |
+| The **Overview** is a brain where every light is one stored memory, placed by kind and project. Turn it, tap a light to read the memory, or ask a question to see which memories an agent would get, and why. Whatever an agent just recalled glows red. | <img src="./docs/screenshots/overview-kind.jpg" width="100%"/> |
 | **Knowledge** is what RealMemory concludes from related experiences. It believes a rule once two separate sessions show it, and only then do agents get it. It doubts the rule the moment something behind it is corrected. You can say a rule is wrong at any time, but you never have to approve one. | <img src="./docs/screenshots/knowledge.jpg" width="100%"/> |
 | **Learning Lab** runs a set of test tasks twice, with memory off and with memory on, and shows what improved and what got worse. | <img src="./docs/screenshots/learning-lab.jpg" width="100%"/> |
 | Open any memory to **reinforce, weaken, link, archive or delete** it. Before deleting, it shows everything the delete will touch. | <img src="./docs/screenshots/purge-reach.jpg" width="100%"/> |

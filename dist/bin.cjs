@@ -4889,6 +4889,7 @@ var MIME_TYPES = {
   ".ttf": "font/ttf",
   ".otf": "font/otf",
   ".wasm": "application/wasm",
+  ".bin": "application/octet-stream",
   ".map": "application/json; charset=utf-8"
 };
 function mimeFor(filename) {

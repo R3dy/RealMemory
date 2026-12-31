@@ -27,6 +27,12 @@ describe("ui panels — Phase 8 honesty (no data-driving Math.random)", () => {
     "components/cortex/CortexView.tsx",
     "components/cortex/LiveCortex.tsx",
     "lib/cortex-layout.ts",
+    "studio/BrainStudio.tsx",
+    "components/brain/BrainView.tsx",
+    "components/brain/brain-scene.ts",
+    "components/brain/brain-shaders.ts",
+    "lib/brain-places.ts",
+    "lib/memory-timeline.ts",
   ];
 
   for (const file of DATA_DRIVING_FILES) {
