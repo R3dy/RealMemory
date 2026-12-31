@@ -2,7 +2,7 @@ import {
   VERSION,
   createMcpTools,
   startMcpServer
-} from "./chunk-CFYAFL36.js";
+} from "./chunk-2G4G7HXT.js";
 import {
   classifyIntent,
   dynamicLimit,

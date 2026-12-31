@@ -311,6 +311,8 @@ export interface EvalRun {
     recall: { scope: string; limit: number; traverse: boolean };
     budget: { maxOutputChars: number; contextChars: number };
     rubric: string;
+    /** How many cases the run answers; missing on older runs. */
+    cases?: number;
   };
   snapshot: { takenAt?: string; sha256?: string; memories?: number; activeMemories?: number; activeKnowledge?: number; projectId?: string | null };
   summary: EvalSummary | null;

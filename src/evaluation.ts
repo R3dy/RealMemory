@@ -61,6 +61,8 @@ export interface EvalConfig {
   recall: { scope: "all"; limit: number; traverse: boolean };
   budget: { maxOutputChars: number; contextChars: number };
   rubric: string;
+  /** How many cases the run will answer, so progress has a real total. Missing on older runs. */
+  cases?: number;
 }
 
 export interface EvalRunRow {
@@ -277,6 +279,7 @@ export function createEvaluation(store: MemoryStore, opts: StartOptions): { runI
     recall: { scope: "all", limit: opts.limit ?? 5, traverse: true },
     budget: { maxOutputChars: opts.maxOutputChars ?? 4000, contextChars: 6000 },
     rubric: "deterministic: mustInclude all, mustNotInclude none; knownFailure regex; evidence = cited [mem:ID] retrieved, active, in scope, pre-snapshot",
+    cases: opts.taskSet.cases.length,
   };
   const snapshot = {
     takenAt: createdAt,
@@ -318,7 +321,8 @@ export async function executeEvaluation(
       const r = sdb.prepare("SELECT status, project_id FROM memories WHERE id = ?").get(id) as { status: string; project_id: string | null } | undefined;
       if (!r) return "not in the snapshot";
       if (r.status !== "active") return "archived in the snapshot";
-      if (r.project_id && r.project_id !== store.projectId) return "belongs to another project";
+      // the app runs on the whole brain, where every project's memories are in reach
+      if (r.project_id && !store.browsesAllProjects && r.project_id !== store.projectId) return "belongs to another project";
       return null;
     };
     const cap = (s: string) => s.slice(0, run.config.budget.maxOutputChars);
@@ -421,6 +425,8 @@ export function summarize(cases: EvalCaseRow[], taskSet?: TaskSet): EvalSummary 
 }
 
 function rowToRun(r: Record<string, unknown>): EvalRunRow {
+  // The column starts as '{}': a run that has not finished, or was cut off, has no summary.
+  const summary = j<Partial<EvalSummary> | null>(r.summary, null);
   return {
     id: String(r.id),
     status: r.status as EvalRunRow["status"],
@@ -428,7 +434,7 @@ function rowToRun(r: Record<string, unknown>): EvalRunRow {
     taskSetVersion: String(r.task_set_version),
     config: j(r.config, {} as EvalConfig),
     snapshot: j(r.snapshot, {}),
-    summary: j(r.summary, null),
+    summary: summary?.paired ? (summary as EvalSummary) : null,
     error: (r.error as string | null) ?? null,
     createdAt: String(r.created_at),
     finishedAt: (r.finished_at as string | null) ?? null,
