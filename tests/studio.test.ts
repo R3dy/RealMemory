@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { MemoryStore } from "../src/store";
 import { generateUlid } from "../src/db/ulid";
 import {
@@ -226,9 +227,9 @@ describe("guarded command path", () => {
 
   beforeEach(async () => {
     store = await open();
-    port = 30000 + Math.floor(Math.random() * 10000);
-    server = startBrowserServer(store, { port, ownLifecycle: false });
+    server = startBrowserServer(store, { port: 0, ownLifecycle: false });
     await new Promise<void>((r) => server.once("listening", r));
+    port = (server.address() as AddressInfo).port;
   });
   afterEach(async () => {
     server.close();
@@ -274,10 +275,10 @@ describe("guarded command path", () => {
   });
 
   it("serves the page and accepts commands under a host added to allowedHosts", async () => {
-    const p2 = 30000 + Math.floor(Math.random() * 10000);
     const allowedHosts = ["box.tail1234.ts.net"];
-    const s2 = startBrowserServer(store, { port: p2, ownLifecycle: false, allowedHosts });
+    const s2 = startBrowserServer(store, { port: 0, ownLifecycle: false, allowedHosts });
     await new Promise<void>((r) => s2.once("listening", r));
+    const p2 = (s2.address() as AddressInfo).port;
     const at = (p: number, path: string, o: { method?: string; headers?: Record<string, string>; body?: string } = {}) =>
       new Promise<{ status: number; body: string }>((resolve, reject) => {
         const req = httpRequest({ host: "127.0.0.1", port: p, path, method: o.method ?? "GET", headers: o.headers }, (res) => {

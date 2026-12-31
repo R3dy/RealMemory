@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { get } from "node:http";
 import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { MemoryStore } from "../src/store";
 import { startBrowserServer } from "../src/browser/server";
 import { generateUlid } from "../src/db/ulid";
@@ -54,15 +55,15 @@ function request(
 
 beforeEach(async () => {
   tempDir = mkdtempSync(join(tmpdir(), "realmemory-bm-"));
-  port = 20000 + Math.floor(Math.random() * 10000);
   const store = await freshStore();
   // Seed some metrics so the endpoint has data to return.
   await store.recordMetric("recall_hit", 1.0);
   await store.recordMetric("recall_hit", 0.5);
   await store.recordMetric("duplicate_rate", 0.1);
-  server = startBrowserServer(store, { port });
+  server = startBrowserServer(store, { port: 0 });
   // Wait for the server to be listening.
   await new Promise<void>((resolve) => server.once("listening", resolve));
+  port = (server.address() as AddressInfo).port;
 });
 
 afterEach(() => {
@@ -118,10 +119,9 @@ describe("GET /api/metrics", () => {
       embeddingModel: null,
     });
     await store2.init();
-    const port2 = 30000 + Math.floor(Math.random() * 10000);
-    const server2 = startBrowserServer(store2, { port: port2 });
+    const server2 = startBrowserServer(store2, { port: 0 });
     await new Promise<void>((resolve) => server2.once("listening", resolve));
-    const res = await request("/api/metrics", "GET", port2);
+    const res = await request("/api/metrics", "GET", (server2.address() as AddressInfo).port);
     expect(res.status).toBe(200);
     expect(JSON.parse(res.body)).toEqual([]);
     server2.close();

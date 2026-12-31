@@ -16,6 +16,7 @@ import { providerName } from "../src/summarize";
 import { createProject } from "../src/service/projects";
 import { lastMaintenance, scheduleFirstMaintenance } from "../src/service/maintenance";
 import { startBrowserServer } from "../src/browser/server";
+import type { AddressInfo } from "node:net";
 
 const CLAUDE = "agent:maintainer@claude-code 2.1.4";
 
@@ -32,9 +33,9 @@ beforeEach(async () => {
   await root.init();
   shop = createProject(root.connection(), { name: "storefront" }).id;
   billing = createProject(root.connection(), { name: "billing" }).id;
-  port = 30000 + Math.floor(Math.random() * 10000);
-  server = startBrowserServer(root, { port, ownLifecycle: false });
+  server = startBrowserServer(root, { port: 0, ownLifecycle: false });
   await new Promise<void>((r) => server.once("listening", r));
+  port = (server.address() as AddressInfo).port;
 });
 afterEach(async () => {
   server.closeAllConnections();

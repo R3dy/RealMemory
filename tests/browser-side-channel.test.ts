@@ -363,12 +363,11 @@ describe("browser side channel (issue #12)", () => {
       embeddingModel: null,
     });
     await store.init();
-    const port = 31000 + Math.floor(Math.random() * 8000);
     const beforeSigint = process.listenerCount("SIGINT");
     const beforeSigterm = process.listenerCount("SIGTERM");
 
     const srv = browserServerModule.startBrowserServer(store, {
-      port,
+      port: 0,
       ownLifecycle: false,
     });
     await new Promise<void>((r) => srv.once("listening", () => r()));
@@ -388,10 +387,9 @@ describe("browser side channel (issue #12)", () => {
     });
     await store.init();
     const closeSpy = vi.spyOn(store, "close");
-    const port = 31000 + Math.floor(Math.random() * 8000);
 
     const srv = browserServerModule.startBrowserServer(store, {
-      port,
+      port: 0,
       ownLifecycle: false,
     });
     await new Promise<void>((r) => srv.once("listening", () => r()));
@@ -419,9 +417,8 @@ describe("browser side channel (issue #12)", () => {
     const closeSpy = vi.spyOn(store, "close");
     const beforeSigint = process.listenerCount("SIGINT");
     const beforeSigterm = process.listenerCount("SIGTERM");
-    const port = 31000 + Math.floor(Math.random() * 8000);
 
-    const srv = browserServerModule.startBrowserServer(store, { port }); // ownLifecycle defaults true
+    const srv = browserServerModule.startBrowserServer(store, { port: 0 }); // ownLifecycle defaults true
     await new Promise<void>((r) => srv.once("listening", () => r()));
 
     expect(process.listenerCount("SIGINT")).toBe(beforeSigint + 1);

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { get } from "node:http";
 import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { MemoryStore } from "../src/store";
 import { startBrowserServer } from "../src/browser/server";
 import { generateUlid } from "../src/db/ulid";
@@ -51,11 +52,11 @@ function request(path: string, method = "GET"): Promise<{ status: number; body: 
 
 beforeEach(async () => {
   tempDir = mkdtempSync(join(tmpdir(), "realmemory-bs-"));
-  port = 20000 + Math.floor(Math.random() * 10000);
   const store = await freshStore();
-  server = startBrowserServer(store, { port });
+  server = startBrowserServer(store, { port: 0 });
   // Wait for the server to be listening.
   await new Promise<void>((resolve) => server.once("listening", resolve));
+  port = (server.address() as AddressInfo).port;
 });
 
 afterEach(() => {
