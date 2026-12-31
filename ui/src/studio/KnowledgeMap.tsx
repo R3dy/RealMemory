@@ -1,4 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useCanvas } from '@/components/viz/motion';
+import type { Memory } from '@/lib/data';
+import { firingOf, hash } from '@/lib/firing';
 import { dotAt, layoutKnowledge, type Layer, type MapDot, type MapNode, type PlacedNode } from '@/lib/knowledge-layout';
 
 const LAYER_COPY: Record<Layer, { title: string; line: string; none?: string }> = {
@@ -16,6 +19,9 @@ export interface Correction {
 
 export type Selection = { kind: 'node'; key: string } | { kind: 'memory'; id: string } | null;
 
+/** Room around the drawing for the glow of lights at its edge. */
+const PAD = 16;
+
 /** How a rule or lesson looks. Shape and outline carry the meaning, color only helps. */
 export function Glyph({ layer, shape, size = 20 }: { layer: Layer | 'gone'; shape: 'rule' | 'lesson'; size?: number }) {
   return (
@@ -27,12 +33,15 @@ export function Glyph({ layer, shape, size = 20 }: { layer: Layer | 'gone'; shap
 
 /**
  * THE KNOWLEDGE MAP. One mark per rule and lesson, one dot per memory, one
- * thread for every "this rests on that". Nothing on it is decoration: hover or
- * pick a mark and the threads show where it comes from and what disputes it.
+ * thread for every "this rests on that". Hover or pick a mark and the threads
+ * show where it comes from and what disputes it. Each dot is as bright as its
+ * memory is strong and fires as often as it gets recalled; the impulses on the
+ * threads run from the evidence to the rule.
  */
 export default function KnowledgeMap({
   nodes,
   memories,
+  byId,
   corrected,
   corrections,
   selection,
@@ -41,6 +50,7 @@ export default function KnowledgeMap({
 }: {
   nodes: MapNode[];
   memories: MapDot[];
+  byId: Map<string, Memory>;
   /** Memories a newer one corrects. */
   corrected: Set<string>;
   corrections: Correction[];
@@ -75,6 +85,63 @@ export default function KnowledgeMap({
     return on;
   }, [nodes, corrections, focusNode, focusMemory]);
 
+  const lights = useMemo(
+    () =>
+      memories.map((m) => {
+        const at = byId.get(m.id);
+        return { id: m.id, strength: at?.weight ?? 0.3, fire: firingOf(m.id, at?.accessCount ?? 0) };
+      }),
+    [memories, byId],
+  );
+  const draw = useCallback(
+    (g: CanvasRenderingContext2D, _w: number, _h: number, t: number) => {
+      if (!map) return;
+      const still = t > 1e3;
+      // Pointing at something quiets the rest; what stays picked only steps forward.
+      const quiet = hover ? 0.24 : focus ? 0.62 : 1;
+      const r = map.dotRadius;
+      g.save();
+      g.translate(PAD, PAD);
+      for (const l of lights) {
+        const p = map.dots.get(l.id);
+        if (!p) continue;
+        // They arrive from the left.
+        const born = still ? 1 : Math.min(1, Math.max(0, t * 1.6 - (p.x / map.width) * 1.1));
+        if (!born) continue;
+        const bad = corrected.has(l.id);
+        const on = lit.has(l.id);
+        const beat = !still && l.fire.every ? (t + l.fire.offset) % l.fire.every : 99;
+        const fire = hover && !on ? 0 : Math.min(1, beat / 0.05) * Math.exp(-Math.max(0, beat - 0.05) * 4.5);
+        if (fire > 0.04 || on) {
+          const size = r * (on ? 4 + fire * 2 : 2 + fire * 3.4);
+          const glow = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, size);
+          const a = on ? 0.55 : fire * 0.8;
+          glow.addColorStop(0, bad ? `rgba(250,47,76,${a})` : `rgba(220,232,248,${a})`);
+          glow.addColorStop(1, 'rgba(220,232,248,0)');
+          g.fillStyle = glow;
+          g.beginPath();
+          g.arc(p.x, p.y, size, 0, 7);
+          g.fill();
+        }
+        g.globalAlpha = born * (on ? 1 : Math.min(1, (0.26 + l.strength * 0.7) * quiet + fire));
+        g.beginPath();
+        g.arc(p.x, p.y, on ? r + 1 : r * (0.82 + 0.3 * l.strength), 0, 7);
+        if (bad && !on) {
+          g.strokeStyle = '#fa2f4c';
+          g.lineWidth = 1.3;
+          g.stroke();
+        } else {
+          g.fillStyle = bad ? '#fa2f4c' : on || fire > 0.3 ? '#ffffff' : '#cdd7dc';
+          g.fill();
+        }
+        g.globalAlpha = 1;
+      }
+      g.restore();
+    },
+    [map, lights, lit, corrected, focus, hover],
+  );
+  const canvas = useCanvas(draw);
+
   const spot = (id: string) => {
     const dot = map?.dots.get(id);
     if (dot) return { ...dot, up: -4 };
@@ -97,6 +164,7 @@ export default function KnowledgeMap({
 
   return (
     <div className={`km${focus ? ' km-focus' : ''}`} ref={box}>
+      {map && <canvas ref={canvas} className="km-lights" style={{ width: map.width + 2 * PAD, height: map.height + 2 * PAD, left: -PAD, top: -PAD }} aria-hidden="true" />}
       {map && (
         <svg width={map.width} height={map.height} viewBox={`0 0 ${map.width} ${map.height}`} role="group" aria-label={`Map of ${nodes.length} rules and lessons above ${memories.length} memories`}>
           <g className="km-threads" aria-hidden="true">
@@ -106,7 +174,14 @@ export default function KnowledgeMap({
                 if (!p) return null;
                 const on = focusNode === n.key || focusMemory === id;
                 const mid = (p.y - n.y) / 2;
-                return <path key={`${n.key}-${id}-${on}`} pathLength={1} className={`km-thread${on ? ' on' : ''}${n.layer === 'doubt' ? ' km-thread-doubt' : ''}`} d={`M${p.x},${p.y - 4}C${p.x},${p.y - mid} ${n.x},${n.y + mid} ${n.x},${n.y + 11}`} />;
+                const d = `M${p.x},${p.y - 4}C${p.x},${p.y - mid} ${n.x},${n.y + mid} ${n.x},${n.y + 11}`;
+                const own = hash(n.key + id);
+                return (
+                  <g key={`${n.key}-${id}-${on}`} className={`${on ? 'on' : ''}${n.layer === 'doubt' ? ' km-doubted' : ''}`}>
+                    <path pathLength={1} className={`km-thread${on ? ' on' : ''}${n.layer === 'doubt' ? ' km-thread-doubt' : ''}`} d={d} />
+                    <path pathLength={1} className="km-impulse" d={d} style={{ animationDuration: `${3.4 + (own % 100) / 40}s`, animationDelay: `-${(own >>> 8) % 60 / 10}s` }} />
+                  </g>
+                );
               }),
             )}
             {corrections.map((c) => {
@@ -136,12 +211,6 @@ export default function KnowledgeMap({
             <text x={0} y={map.memoriesY + 31}>{corrected.size ? 'By topic. Red ring: corrected since.' : 'By topic.'}</text>
           </g>
 
-          <g className="km-dots" aria-hidden="true">
-            {memories.map((m) => {
-              const p = map.dots.get(m.id)!;
-              return <circle key={m.id} cx={p.x} cy={p.y} r={lit.has(m.id) ? map.dotRadius + 1 : map.dotRadius} className={`${corrected.has(m.id) ? 'bad' : ''}${lit.has(m.id) ? ' on' : ''}`} />;
-            })}
-          </g>
           {map.topics.map((t) => {
             const name = t.topic ?? `${t.topics} more topics`;
             const fits = Math.max(3, Math.floor(t.width / 6.6));

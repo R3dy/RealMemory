@@ -1,18 +1,26 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
+import { MemoryFade, MemoryGauges, MemoryNeuron } from '@/components/memory/MemoryFace';
 import { whoDid } from '@/lib/activity';
-import { getMemory } from '@/lib/data';
+import { getMemory, getRelationships } from '@/lib/data';
+import { TYPE_LABEL } from '@/lib/memory-model';
 import { projectLabel, reachOf } from '@/lib/projects';
 import StudioDialog from './Dialog';
 import Icon from './Icon';
+import { inCode } from './kit';
 import { canCommand, command, getJSON, isLive, useStudio, type InspectRecord, type PurgeReach } from './api';
-import { codeFor, fmtTime } from './systems';
+import { fmtTime } from './systems';
 
 type Action = 'reinforce' | 'deweight' | 'archive' | 'restore' | 'purge' | 'relate' | null;
 
 /** What the brain makes of a rule this memory belongs to. */
 const RULE_STATUS: Record<string, string> = { active: 'believed', candidate: 'hunch', needs_review: 'in doubt', superseded: 'replaced', rejected: 'wrong', retired: 'no longer used' };
 const SOURCE_LABEL: Record<string, string> = { session: 'Session', ref: 'Reference', refType: 'Reference type' };
+
+/** How a link reads: "This supports …", "Supports this". */
+const LINK_VERB: Record<string, string> = { reinforces: 'supports', contradicts: 'contradicts', extends: 'adds to', exception_to: 'is an exception to', derived_from: 'was concluded from' };
+const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const pct = (v: unknown) => `${Math.round((v as { weight: number }).weight * 100)}%`;
 
 const ACTION_COPY: Record<Exclude<Action, null>, { title: string; verb: string; help: string }> = {
   reinforce: { title: 'Reinforce', verb: 'Reinforce', help: 'Counts as one more confirmation: raises its reinforcement count and recomputes its weight.' },
@@ -24,8 +32,8 @@ const ACTION_COPY: Record<Exclude<Action, null>, { title: string; verb: string; 
 };
 
 /**
- * Inspect one memory (any status): content, provenance, ranking inputs,
- * links, the knowledge it feeds, traces it appeared in, and its audit log.
+ * One memory (any status), as a living nerve cell: what it says, how strong it
+ * is, its links, the rules it feeds, what it was recalled for and what changed it.
  * Lifecycle actions need a reason and go through the guarded command path.
  */
 export default function MemoryDialog({ id, onClose }: { id: string | null; onClose: () => void }) {
@@ -49,6 +57,11 @@ function MemoryDialogInner({ id, onClose }: { id: string | null; onClose: () => 
   useEffect(() => {
     if (action === 'purge' && id) getJSON<PurgeReach>(`/api/purge-reach/${id}`).then(setReach).catch((e: Error) => setError(e.message));
   }, [action, id]);
+  // The form opens below the buttons, often out of sight. Its whole reach has to be seen before a purge.
+  const form = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (action) form.current?.scrollIntoView({ block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }, [action, reach]);
 
   const listed = id ? getMemory(id) : undefined;
   const m = rec.data?.memory ?? (listed ? { ...listed, source: listed.source ?? {} } : null);
@@ -78,32 +91,21 @@ function MemoryDialogInner({ id, onClose }: { id: string | null; onClose: () => 
   };
 
   return (
-    <StudioDialog title={m ? `Memory ${codeFor(m)}` : 'Memory'} open={!!id} onClose={onClose} wide>
+    <StudioDialog title={m ? TYPE_LABEL[m.type as keyof typeof TYPE_LABEL] ?? 'Memory' : 'Memory'} open={!!id} onClose={onClose} wide>
       {!m ? (
         <p className="rm-muted">{done ?? (rec.loading ? 'Loading…' : rec.error ?? 'Not found.')}</p>
       ) : (
-        <>
-          <div className="rm-chips">
-            <span className="source-tag">{m.type.replace(/_/g, ' ').toUpperCase()}</span>
-            {listed && <span className="source-tag">{projectLabel(listed).toUpperCase()}</span>}
-            <span className={`source-tag${m.status === 'archived' ? ' rm-tag-warn' : ''}`}>{m.status.toUpperCase()}</span>
+        <div className="mm">
+          <MemoryNeuron m={m} links={rec.data ? rec.data.relationships.map((r) => ({ key: r.id, red: r.type === 'contradicts' })) : getRelationships(m.id).map((r) => ({ key: r.id, red: r.type === 'contradicts' }))} />
+          <div className="mm-says">
+            <p className="mm-kind">
+              {listed && <span>{projectLabel(listed)}</span>}
+              {m.status === 'archived' && <span className="mm-red">Archived</span>}
+              <time dateTime={m.createdAt}>{fmtTime(m.createdAt)}</time>
+            </p>
+            <h2 className="mm-text">{inCode(m.content)}</h2>
           </div>
-          <h2 className="rm-memory-text">{m.content}</h2>
-          <div className="rm-kv">
-            <span>Weight</span>
-            <b>{m.weight.toFixed(3)}</b>
-            <span>Confidence</span>
-            <b>{m.confidence.toFixed(2)}</b>
-            <span>Recalled</span>
-            <b>{m.accessCount}×</b>
-            <span>Reinforced</span>
-            <b>{m.reinforcementCount}×</b>
-            <span>Recorded</span>
-            <b>{fmtTime(m.createdAt)}</b>
-            <span>Updated</span>
-            <b>{fmtTime(m.updatedAt)}</b>
-          </div>
-          <p className="rm-muted">{[listed && reachOf(listed), m.domain && `Topic: ${m.domain}`, ...Object.entries(m.source ?? {}).filter(([k]) => k !== 'project').map(([k, v]) => `${SOURCE_LABEL[k] ?? k}: ${String(v)}`)].filter(Boolean).join(' · ')}</p>
+          <MemoryGauges m={m} />
           {done && <p className="rm-ok" role="status">{done}</p>}
 
           {allowed && !done?.startsWith('Purged') && (
@@ -125,6 +127,9 @@ function MemoryDialogInner({ id, onClose }: { id: string | null; onClose: () => 
 
           {action && action !== 'purge' && (
             <form
+              ref={(el) => {
+                form.current = el;
+              }}
               className="rm-action-form"
               onSubmit={(e) => {
                 e.preventDefault();
@@ -163,7 +168,12 @@ function MemoryDialogInner({ id, onClose }: { id: string | null; onClose: () => 
           )}
 
           {action === 'purge' && (
-            <div className="rm-action-form rm-purge">
+            <div
+              ref={(el) => {
+                form.current = el;
+              }}
+              className="rm-action-form rm-purge"
+            >
               <h3>Purge permanently</h3>
               {!reach ? (
                 <p className="rm-muted">Checking what this would reach…</p>
@@ -202,71 +212,107 @@ function MemoryDialogInner({ id, onClose }: { id: string | null; onClose: () => 
           )}
           {error && <p className="rm-error" role="alert">{error}</p>}
 
-          {rec.data && (
-            <>
-              <h3>Links ({rec.data.relationships.length})</h3>
-              {rec.data.relationships.length === 0 ? (
-                <p className="rm-muted">No stored relationships.</p>
-              ) : (
-                <ul className="rm-list">
-                  {rec.data.relationships.map((r) => (
-                    <li key={r.id}>
-                      <span className="rm-muted">{r.direction === 'outgoing' ? 'this →' : '← '}{r.type}{r.direction === 'outgoing' ? '' : ' → this'}</span>{' '}
-                      {r.other.content.length > 110 ? `${r.other.content.slice(0, 109)}…` : r.other.content}
-                      {r.other.status !== 'active' && <span className="rm-muted"> ({r.other.status})</span>}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {rec.data.knowledge.length > 0 && (
-                <>
-                  <h3>Knowledge</h3>
-                  <ul className="rm-list">
-                    {rec.data.knowledge.map((k) => (
-                      <li key={k.id}>
-                        <button type="button" className="rm-linkish" onClick={() => { onClose(); navigate(`/forge?k=${k.id}`); }}>
-                          {k.code} v{k.version}
-                        </button>{' '}
-                        {k.title} <span className="rm-muted">({k.role}, {RULE_STATUS[k.status] ?? k.status})</span>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-              <h3>Audit log</h3>
-              {rec.data.events.length === 0 ? (
-                <p className="rm-muted">No lifecycle actions recorded for this memory yet.</p>
-              ) : (
-                <ul className="rm-list">
-                  {rec.data.events.map((e) => (
-                    <li key={e.seq}>
-                      <b>{e.action}</b> <span className="rm-muted">· {fmtTime(e.recordedAt)} · {whoDid(e.actor)}</span>
-                      {e.reason && <> · {e.reason}</>}
-                      {e.detail.before && e.detail.after ? (
-                        <span className="rm-muted">
-                          {' '}
-                          (weight {(e.detail.before as { weight: number }).weight} → {(e.detail.after as { weight: number }).weight})
-                        </span>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {rec.data.traces.length > 0 && (
-                <>
-                  <h3>Recently recalled for</h3>
-                  <ul className="rm-list">
-                    {rec.data.traces.map((t) => (
-                      <li key={t.id}>
-                        “{t.query}” <span className="rm-muted">· {fmtTime(t.created_at)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-            </>
+          {rec.data && rec.data.relationships.length > 0 && (
+            <section>
+              <h3>
+                Linked memories <em>{rec.data.relationships.length}</em>
+              </h3>
+              <ul className="mm-links">
+                {rec.data.relationships.map((r) => (
+                  <li key={r.id} className={r.type === 'contradicts' ? 'is-red' : undefined}>
+                    <small>
+                      {r.direction === 'outgoing' ? `This ${LINK_VERB[r.type] ?? 'links to'}` : `${sentence(LINK_VERB[r.type] ?? 'links to')} this`}
+                      {r.other.status !== 'active' && ` · ${r.other.status}`}
+                    </small>
+                    <span>{r.other.content}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
-        </>
+          {rec.data && rec.data.knowledge.length > 0 && (
+            <section>
+              <h3>Rules it supports</h3>
+              <ul className="mm-links">
+                {rec.data.knowledge.map((k) => (
+                  <li key={k.id}>
+                    <button type="button" onClick={() => { onClose(); navigate(`/forge?k=${k.id}`); }}>
+                      <small>{sentence(RULE_STATUS[k.status] ?? k.status)}</small>
+                      <span>{k.title}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {listed && m.status === 'active' && (
+            <section>
+              <h3>If it's never used again</h3>
+              <MemoryFade m={{ ...listed, weight: m.weight }} />
+            </section>
+          )}
+          {rec.data && rec.data.traces.length > 0 && (
+            <section>
+              <h3>Recently recalled for</h3>
+              <ul className="mm-log">
+                {rec.data.traces.map((t) => (
+                  <li key={t.id}>
+                    <time dateTime={t.created_at}>{fmtTime(t.created_at)}</time>
+                    <span>{t.query}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {rec.data && rec.data.events.length > 0 && (
+            <section>
+              <h3>What changed it</h3>
+              <ul className="mm-log">
+                {rec.data.events.map((e) => (
+                  <li key={e.seq}>
+                    <time dateTime={e.recordedAt}>{fmtTime(e.recordedAt)}</time>
+                    <span>
+                      <b>{sentence(e.action.replace(/_/g, ' '))}</b> by {whoDid(e.actor)}
+                      {e.reason && `. ${e.reason}`}
+                      {e.detail.before && e.detail.after ? ` Strength ${pct(e.detail.before)} to ${pct(e.detail.after)}.` : ''}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <details className="mm-fold">
+            <summary>Where it came from</summary>
+            <dl className="mm-facts">
+              {listed && (
+                <>
+                  <dt>Who gets it</dt>
+                  <dd>{reachOf(listed)}</dd>
+                </>
+              )}
+              {m.domain && (
+                <>
+                  <dt>Topic</dt>
+                  <dd>{m.domain}</dd>
+                </>
+              )}
+              {Object.entries(m.source ?? {})
+                .filter(([k]) => k !== 'project')
+                .map(([k, v]) => (
+                  <Fragment key={k}>
+                    <dt>{SOURCE_LABEL[k] ?? k}</dt>
+                    <dd>{String(v)}</dd>
+                  </Fragment>
+                ))}
+              <dt>Updated</dt>
+              <dd>{fmtTime(m.updatedAt)}</dd>
+              <dt>ID</dt>
+              <dd>
+                <code>{m.id}</code>
+              </dd>
+            </dl>
+          </details>
+        </div>
       )}
     </StudioDialog>
   );

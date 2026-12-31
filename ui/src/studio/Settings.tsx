@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router';
+import BrainHero from '@/components/brain/BrainHero';
+import { Axon } from '@/components/viz/Axon';
+import { Count, Gauge } from '@/components/viz/Gauge';
+import { Heartbeat, type Beat } from '@/components/viz/Heartbeat';
 import Icon from './Icon';
 import { command, getJSON, useStudio } from './api';
 import {
@@ -13,17 +17,17 @@ import {
   Field,
   InlineStatus,
   KeyValues,
-  NeedsService,
   Notice,
-  PageHeader,
   Segmented,
   Skeleton,
   Switch,
 } from './kit';
+import { NeedsService } from './NeedsService';
 import { useAction } from './use-action';
 import { useService } from './service-context';
 import type { PublicSettings, ServiceStatus, TokenInfo } from './service-api';
 import { ago, uptime } from './service-api';
+import { useNow } from '@/lib/use-now';
 
 type Provider = PublicSettings['processing']['provider'];
 
@@ -163,11 +167,55 @@ function SettingsPage() {
     }
   };
 
-  if (life.kind !== 'running') return <LifecycleView life={life} host={svc.host} />;
+  const { beats, ms } = usePulse();
+  const down = life.kind === 'restarting' || life.kind === 'stopped' || life.kind === 'restart-slow';
+  const away = life.kind === 'running' && !!svc.error;
+  const title = life.kind === 'running' ? (away ? 'The service is not responding' : st ? 'RealMemory is running' : 'Checking the service…') : LIFE_TITLE[life.kind];
+  const note =
+    life.kind === 'running'
+      ? away
+        ? `Start it from a terminal on ${svc.host} with realmemory start, then reload this page.`
+        : st
+          ? `On ${svc.host}, up ${uptime(st.uptimeSeconds)}, version ${st.version}.`
+          : undefined
+      : lifeNote(life, svc.host);
+  const hero = (
+    <BrainHero title={title} note={note} life={down || away ? 0 : 1} size="low" className="is-settings">
+      <div className="set-pulse">
+        <Heartbeat beats={beats} />
+        <span>{ms === null ? 'No answer' : ms === undefined ? 'Listening…' : `Last answer took ${ms < 1 ? 'under 1' : Math.round(ms)} ms`}</span>
+      </div>
+      {life.kind === 'running' && (
+        <div className="bh-actions">
+          {away ? (
+            <Button icon="rotate" onClick={() => window.location.reload()}>Reload</Button>
+          ) : (
+            <>
+              <Button icon="rotate" onClick={() => setConfirm('restart')} disabled={!st}>Restart</Button>
+              <Button variant="danger" icon="stop" onClick={() => setConfirm('stop')} disabled={!st}>Stop</Button>
+            </>
+          )}
+        </div>
+      )}
+    </BrainHero>
+  );
+
+  if (life.kind !== 'running') {
+    return (
+      <>
+        {hero}
+        <div className="pg">
+          <LifecycleView life={life} host={svc.host} />
+        </div>
+      </>
+    );
+  }
 
   return (
+    <>
+    {hero}
+    <div className="pg">
     <div className="ui-page">
-      <PageHeader title="Settings" lede="The RealMemory service, this brain, the models it uses and who can reach it." />
       <div className="ui-settings">
         <nav className="ui-settings-nav" aria-label="Settings sections">
           {SECTIONS.map((x) => (
@@ -179,7 +227,7 @@ function SettingsPage() {
         </nav>
         <div className="ui-stack">
           {lifeError && <Notice tone="error">{lifeError}</Notice>}
-          <ServiceCard st={st} error={svc.error} host={svc.host} restartRequired={s.data?.restartRequired ?? []} onRestart={() => setConfirm('restart')} onStop={() => setConfirm('stop')} />
+          <ServiceNumbers st={st} restartRequired={s.data?.restartRequired ?? []} onRestart={() => setConfirm('restart')} />
           <AutostartCard st={st} refresh={svc.refresh} />
           <BrainCard cur={cur} st={st} refresh={s.refresh} />
           <h2 className="ui-section-title" id="models">Models</h2>
@@ -200,95 +248,93 @@ function SettingsPage() {
         <p className="ui-small">An agent connected through the local bridge also starts it the next time the agent launches.</p>
       </ConfirmDialog>
     </div>
+    </div>
+    </>
   );
 }
 
+const LIFE_TITLE: Record<Exclude<Lifecycle['kind'], 'running'>, string> = {
+  restarting: 'Restarting RealMemory',
+  back: 'Back online',
+  stopped: 'RealMemory is stopped',
+  'restart-slow': "RealMemory hasn't come back",
+  'running-again': 'RealMemory is running again',
+};
+
+function lifeNote(life: Lifecycle, host: string): string {
+  switch (life.kind) {
+    case 'restarting':
+      return `Waiting for the service on ${host} to come back. Agents reconnect on their own.`;
+    case 'back':
+      return 'RealMemory restarted. Reloading the app…';
+    case 'stopped':
+      return 'Agents have no memory access until it runs again.';
+    case 'restart-slow':
+      return 'The restart is taking longer than expected.';
+    default:
+      return 'Reload to reconnect this app to the service.';
+  }
+}
+
+const BEAT_MS = 2000;
+
+/** Asks the service whether it is there, every two seconds while the page is open, and keeps how long each answer took. */
+function usePulse(): { beats: Beat[]; ms: number | null | undefined } {
+  const [beats, setBeats] = useState<Beat[]>([]);
+  useEffect(() => {
+    let open = true;
+    const ask = async () => {
+      if (document.hidden) return;
+      const start = performance.now();
+      const ms = await getJSON('/api/service/ping').then(() => performance.now() - start, () => null);
+      if (open) setBeats((b) => [...b.slice(-19), { at: Date.now(), ms }]);
+    };
+    void ask();
+    const t = window.setInterval(() => void ask(), BEAT_MS);
+    return () => {
+      open = false;
+      window.clearInterval(t);
+    };
+  }, []);
+  return { beats, ms: beats.length ? beats[beats.length - 1].ms : undefined };
+}
+
+/** What to do while the service is away. The heading above says what happened. */
 function LifecycleView({ life, host }: { life: Lifecycle; host: string }) {
   return (
-    <div className="ui-page ui-narrow">
-      <Card>
-        <div className="ui-blocker" role="status" aria-live="polite">
-          {life.kind === 'restarting' && (
-            <>
-              <span className="ui-health-icon pending"><span className="ui-spinner ui-spinner-lg" aria-hidden="true" /></span>
-              <h2>Restarting RealMemory</h2>
-              <p>Waiting for the service on {host} to come back. Agents reconnect on their own.</p>
-            </>
+    <div className="ui-page ui-narrow" role="status" aria-live="polite">
+      {(life.kind === 'stopped' || life.kind === 'restart-slow') && (
+        <Card title={`Start it from a terminal on ${host}`} description="This page notices when it's running and lets you back in.">
+          <CodeBlock code="realmemory start" machine={host} />
+          {life.kind === 'stopped' && (
+            <Details summary="Without the realmemory command on your PATH" plain>
+              <CodeBlock code={life.startCommand} machine={host} />
+            </Details>
           )}
-          {life.kind === 'back' && (
-            <>
-              <span className="ui-health-icon"><Icon name="check" /></span>
-              <h2>Back online</h2>
-              <p>RealMemory restarted. Reloading the app…</p>
-            </>
-          )}
-          {(life.kind === 'stopped' || life.kind === 'restart-slow') && (
-            <>
-              <span className="ui-health-icon error"><Icon name="stop" /></span>
-              <h2>{life.kind === 'stopped' ? 'RealMemory is stopped' : "RealMemory hasn't come back"}</h2>
-              <p>
-                {life.kind === 'stopped' ? 'Agents have no memory access until it runs again. ' : 'The restart is taking longer than expected. '}
-                Start it from a terminal on {host}. This page notices when it's running and lets you back in.
-              </p>
-              <CodeBlock code="realmemory start" machine={host} />
-              {life.kind === 'stopped' && (
-                <Details summary="Without the realmemory command on your PATH" plain>
-                  <CodeBlock code={life.startCommand} machine={host} />
-                </Details>
-              )}
-              <p className="ui-small ui-muted" style={{ display: 'flex', alignItems: 'center', gap: 8 }}><span className="ui-spinner" aria-hidden="true" style={{ width: 12, height: 12 }} /> Checking every few seconds</p>
-            </>
-          )}
-          {life.kind === 'running-again' && (
-            <>
-              <span className="ui-health-icon"><Icon name="check" /></span>
-              <h2>RealMemory is running again</h2>
-              <p>Reload to reconnect this app to the service.</p>
-              <Button variant="primary" icon="rotate" onClick={() => window.location.reload()}>Reload app</Button>
-            </>
-          )}
-        </div>
-      </Card>
+          <InlineStatus state="pending" text="Checking every few seconds" />
+        </Card>
+      )}
+      {life.kind === 'running-again' && <Button variant="primary" size="lg" icon="rotate" onClick={() => window.location.reload()}>Reload app</Button>}
     </div>
   );
 }
 
-function ServiceCard({ st, error, host, restartRequired, onRestart, onStop }: { st: ServiceStatus | null; error: string | null; host: string; restartRequired: string[]; onRestart: () => void; onStop: () => void }) {
-  const ok = !!st && !error;
+function ServiceNumbers({ st, restartRequired, onRestart }: { st: ServiceStatus | null; restartRequired: string[]; onRestart: () => void }) {
   return (
-    <section id="service" className="ui-card ui-card-hero" aria-labelledby="service-h">
-      <div className="ui-health">
-        <span className={`ui-health-icon${ok ? '' : error ? ' error' : ' pending'}`}>{ok ? <Icon name="check" /> : error ? <Icon name="warning" /> : <span className="ui-spinner" />}</span>
-        <div>
-          <h2 id="service-h">{ok ? 'RealMemory is running' : error ? 'The service is not responding' : 'Checking the service…'}</h2>
-          <p>{ok && st ? `On ${host} · up ${uptime(st.uptimeSeconds)} · version ${st.version}` : error ? `Start it from a terminal on ${host} with realmemory start, then reload this page.` : 'One moment.'}</p>
-        </div>
-        <div className="ui-card-actions">
-          {error ? (
-            <Button icon="rotate" onClick={() => window.location.reload()}>Reload</Button>
-          ) : (
-            <>
-              <Button icon="rotate" onClick={onRestart} disabled={!ok}>Restart</Button>
-              <Button variant="danger" icon="stop" onClick={onStop} disabled={!ok}>Stop</Button>
-            </>
-          )}
-        </div>
-      </div>
+    <section id="service" aria-label="Service" className="ui-stack">
       {restartRequired.length > 0 && (
         <Notice tone="warn" title="Restart to apply your changes" action={<Button size="sm" variant="primary" onClick={onRestart}>Restart now</Button>}>
           The {restartRequired.join(' and ')} setting changes when the service restarts.
         </Notice>
       )}
-      {st ? (
+      {st && (
         <div className="ui-stats">
-          <div><span>Memories</span><strong>{st.memories.toLocaleString()}</strong></div>
-          <div><span>Projects</span><strong>{st.projects}</strong></div>
-          <div><span>Agents connected now</span><strong>{st.openSessions}</strong></div>
-          <div><span>Remote access</span><strong style={{ fontSize: 17, paddingTop: 5 }}>{st.remote.enabled ? (st.remote.listening ? 'On' : 'Error') : 'Off'}</strong></div>
+          <div><strong><Count value={st.memories} /></strong><span>memories</span></div>
+          <div><strong><Count value={st.projects} /></strong><span>{st.projects === 1 ? 'project' : 'projects'} set up here</span></div>
+          <div><strong><Count value={st.openSessions} /></strong><span>{st.openSessions === 1 ? 'agent' : 'agents'} connected now</span></div>
+          <div><strong>{st.remote.enabled ? (st.remote.listening ? 'On' : 'Error') : 'Off'}</strong><span>remote access</span></div>
         </div>
-      ) : !error ? (
-        <Skeleton lines={2} />
-      ) : null}
+      )}
     </section>
   );
 }
@@ -491,6 +537,17 @@ function RemoteCard({ cur, st, refresh }: { cur: PublicSettings | null; st: Serv
         </div>
         {st && <Badge tone={!st.remote.enabled ? undefined : st.remote.listening ? 'ok' : 'error'}>{!st.remote.enabled ? 'Off' : st.remote.listening ? 'Listening' : 'Not listening'}</Badge>}
       </div>
+      {st && (
+        <Axon
+          steps={1}
+          done={st.remote.enabled ? 1 : 0}
+          state={!st.remote.enabled ? 'growing' : st.remote.listening ? 'linked' : 'waiting'}
+          from={<Icon name="laptop" />}
+          to={<Icon name="brain" />}
+          fromLabel="Other computers"
+          toLabel={st.brain.brainName}
+        />
+      )}
       <Switch label="Accept agents from other computers" description={r.enabled ? 'Agents need a token you create in Connect an agent.' : 'Off by default.'} checked={r.enabled} onChange={(v) => setR({ ...r, enabled: v })} />
       {st?.remote.enabled && st.remote.listening && <Notice tone="ok">Listening at <code>{st.remote.base}</code>.</Notice>}
       {st?.remote.enabled && !st.remote.listening && <Notice tone="error" title="Not listening">{st.remote.error ?? 'Unknown error.'}</Notice>}
@@ -584,6 +641,8 @@ function MaintenanceCard({ cur, st, refresh }: { cur: PublicSettings | null; st:
   const [hours, setHours] = useState('');
   const saveHours = useAction();
   const model = useAction();
+  // A run that just finished can be newer than the clock's last tick.
+  const now = Math.max(useNow(30_000), Date.parse(st?.maintenance.last?.finishedAt ?? '') || 0);
   useEffect(() => {
     if (cur) setHours(String(cur.maintenance.intervalHours));
   }, [cur?.maintenance.intervalHours]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -604,9 +663,25 @@ function MaintenanceCard({ cur, st, refresh }: { cur: PublicSettings | null; st:
           <Button icon="play" busy={run.busy} onClick={() => void run.run(() => command<{ duplicatesMerged?: number; rulesFormed?: number }>('service-maintenance-run', {}), { success: (r) => `Finished: ${tidied(r.duplicatesMerged ?? 0, r.rulesFormed ?? 0)}.` }).then(refresh)}>Run now</Button>
         </div>
       </div>
+      <div className="set-clean">
+        <Gauge
+          value={last && cur.maintenance.enabled ? Math.min(cur.maintenance.intervalHours, (now - Date.parse(last.finishedAt)) / 3600_000) : null}
+          max={cur.maintenance.intervalHours}
+          label="Since the last clean-up"
+          note={cur.maintenance.enabled ? `It runs every ${cur.maintenance.intervalHours === 1 ? 'hour' : `${cur.maintenance.intervalHours} hours`}` : 'The schedule is off'}
+        >
+          {run.busy ? <span className="ui-spinner ui-spinner-lg" /> : last ? <SinceText ms={now - Date.parse(last.finishedAt)} /> : '–'}
+        </Gauge>
+        {last && (
+          <div className="ui-stats">
+            <div><strong><Count value={last.duplicatesMerged} /></strong><span>{last.duplicatesMerged === 1 ? 'duplicate' : 'duplicates'} merged last time</span></div>
+            <div><strong><Count value={last.rulesFormed} /></strong><span>{last.rulesFormed === 1 ? 'rule' : 'rules'} formed or reworded</span></div>
+          </div>
+        )}
+      </div>
       <Switch
         label="Run on a schedule"
-        description={last ? `Last run ${ago(last.finishedAt)}: ${tidied(last.duplicatesMerged, last.rulesFormed)}.` : 'No run yet. The first one starts shortly after the service starts.'}
+        description={last ? `Last run ${ago(last.finishedAt)}.` : 'No run yet. The first one starts shortly after the service starts.'}
         checked={cur.maintenance.enabled}
         busy={toggle.busy}
         onChange={(v) => void toggle.run(() => command('service-settings', { patch: { maintenance: { enabled: v } } }), { success: v ? 'Scheduled maintenance is on.' : 'Scheduled maintenance is off.' }).then(refresh)}
@@ -671,6 +746,20 @@ function DiagnosticsCard({ st }: { st: ServiceStatus | null }) {
         <CodeBlock machine={st.host ?? undefined} code={'realmemory status    # is it running, and where\nrealmemory logs      # recent log lines\nrealmemory restart\nrealmemory stop\nrealmemory start'} />
       </Details>
     </section>
+  );
+}
+
+/** "42 min", "3 h": how long ago, short enough for the middle of a dial. */
+function SinceText({ ms }: { ms: number }) {
+  // Rounded like "Last run 2 h ago" below it.
+  const min = Math.max(0, Math.round(ms / 60_000));
+  const h = Math.round(min / 60);
+  const [n, unit] = min < 60 ? [min, 'min'] : min < 1440 ? [h, h === 1 ? 'hour' : 'hours'] : [Math.round(min / 1440), min < 2160 ? 'day' : 'days'];
+  return (
+    <>
+      {n}
+      <small>{unit}</small>
+    </>
   );
 }
 

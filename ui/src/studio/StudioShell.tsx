@@ -15,7 +15,9 @@ import './studio-extra.css';
 import './ui.css';
 
 /** The older record views keep their own design tokens inside `.rm-records`. */
-const RECORD_ROUTES = new Set(['/memories', '/atlas', '/live', '/memory-health']);
+const RECORD_ROUTES = new Set(['/memories', '/atlas']);
+/** Pages whose numbers are counted from the memories this app has loaded. */
+const COUNTING_ROUTES = new Set(['', 'memories', 'atlas', 'live', 'memory-health', 'projects', 'forge']);
 const GROUP_LABEL: Record<NavItem['group'], string> = { brain: 'Brain', setup: 'Setup', more: 'More views', settings: 'Service' };
 
 /**
@@ -67,12 +69,12 @@ function BrainCard({ onNavigate }: { onNavigate?: () => void }) {
   const b = useBrainIdentity();
   return (
     <Link className="ui-brain-card" to="/settings" aria-label={`${b.name}, ${b.sub}. Open settings`} title="Brain and service settings" onClick={onNavigate}>
-      <span className="ui-avatar">{(b.name[0] ?? 'R').toUpperCase()}</span>
+      <span className={`ui-avatar is-${b.tone}`} aria-hidden="true"><Icon name="brain" /></span>
       <div>
         <strong>{b.name}</strong>
         <span className="ui-brain-sub">
           <Dot tone={b.tone} />
-          {b.sub}
+          <span>{b.sub}</span>
         </span>
       </div>
       <Icon name="chevron" className="ui-chev" />
@@ -100,7 +102,7 @@ function Frame() {
   const isRecord = RECORD_ROUTES.has('/' + (pathname.split('/')[1] ?? ''));
   const b = useBrainIdentity();
   const { demo, svc } = b;
-  const countsMemories = isRecord || pathname === '/' || pathname.startsWith('/projects');
+  const countsMemories = COUNTING_ROUTES.has(pathname.split('/')[1] ?? '');
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -171,7 +173,7 @@ function Frame() {
               {demo && isBooting() ? (
                 <span className="ui-status-pill ui-desk-only"><Dot tone="pending" /> Connecting…</span>
               ) : demo ? (
-                <span className="rm-records rm-source ui-desk-only">
+                <span className="ui-desk-only">
                   <SourceMenu />
                 </span>
               ) : (
@@ -183,7 +185,7 @@ function Frame() {
             </div>
           </header>
 
-          <main id="main" ref={mainRef} tabIndex={-1} className={`studio-main${isRecord ? ' rm-records-main' : ''}${pathname === '/' ? ' is-stage' : ''}`}>
+          <main id="main" ref={mainRef} tabIndex={-1} className={`studio-main${isRecord ? ' rm-records-main' : ''} is-stage`}>
             {svc.restarted && !svc.phase && (
               <div className="ui-restarted">
                 <Notice tone="info" title="RealMemory restarted" action={<Button size="sm" variant="primary" onClick={() => window.location.reload()}>Reload</Button>}>
@@ -206,9 +208,7 @@ function Frame() {
       <NavDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} group={current.group} demo={demo} />
 
       {paletteOpen && (
-        <div className="rm-records">
-          <CommandPalette onClose={() => setPaletteOpen(false)} />
-        </div>
+        <CommandPalette onClose={() => setPaletteOpen(false)} />
       )}
     </div>
   );
@@ -319,7 +319,7 @@ function NavDrawer({ open, onClose, group, demo }: { open: boolean; onClose: () 
           </button>
         </div>
         {demo && (
-          <div className="rm-records rm-source ui-drawer-source">
+          <div className="ui-drawer-source">
             <SourceMenu />
           </div>
         )}

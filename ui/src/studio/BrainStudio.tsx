@@ -1,23 +1,22 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import type { BrainHandle, Region } from '@/components/brain/BrainView';
-import { webglAvailable } from '@/components/cortex/webgl';
-import { whoDid, type ActivityItem } from '@/lib/activity';
-import { getDataSourceInfo, getMemory, initDataSource, isBooting, type Memory } from '@/lib/data';
-import { useLiveFeed } from '@/lib/live-events';
+import type { BrainHandle, BrainLabel } from '@/components/brain/BrainView';
+import { webglAvailable } from '@/lib/webgl';
+import { REGION_POINT } from '@/lib/brain-regions';
+import { getMemory, isBooting, type Memory } from '@/lib/data';
 import { TYPE_LABEL } from '@/lib/memory-model';
 import { timeSteps } from '@/lib/memory-timeline';
 import { countProjects, projectLabel } from '@/lib/projects';
 import { useUiStore } from '@/lib/ui-store';
-import { useActivity } from '@/lib/use-activity';
 import { useMemories } from '@/lib/use-memories';
 import Icon from './Icon';
 import MemoryDialog from './MemoryDialog';
 import TraceDialog from './TraceDialog';
-import { canCommand, command, useStudio, type EvalRun, type InspectRecord, type Knowledge, type RecallTrace, type SystemInfo } from './api';
+import { canCommand, command, isLive, useStudio, type EvalRun, type InspectRecord, type Knowledge, type RecallTrace } from './api';
 import { DEMO_EVAL, demoRules } from './demo';
 import { ago } from './service-api';
 import { SYSTEM_COPY, SYSTEM_ORDER, SYSTEM_TYPES, fmtDate, fmtPct, splitContent, type SystemKey } from './systems';
+import { useLastRecall, type Recall } from './use-last-recall';
 import { SHARED, useProjectChoice } from './use-project-choice';
 import './overview.css';
 
@@ -27,17 +26,6 @@ const BrainView = lazy(() => import('@/components/brain/BrainView'));
 const RECALL_LIMIT = 6;
 const INTRO_MS = 2600;
 const PLAY_MS = 7000;
-
-/** A recall on screen: the last one an agent made, or the one just asked here. */
-interface Recall {
-  key: string;
-  who: string;
-  query: string | null;
-  at: string;
-  ids: string[];
-  /** Set when it was asked here. */
-  trace?: RecallTrace;
-}
 
 /**
  * OVERVIEW: the brain, with every stored memory as a light in it. The last
@@ -54,18 +42,19 @@ export default function BrainStudio() {
   const brain = useRef<BrainHandle>(null);
   const [drawn, setDrawn] = useState(() => webglAvailable());
   const [ready, setReady] = useState(false);
+  /** The brain builds itself up only once, when the app opens. */
+  const [fresh, setFresh] = useState(true);
   const [turned, setTurned] = useState(false);
   const [step, setStep] = useState(0);
   const [touched, setTouched] = useState(false);
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [why, setWhy] = useState(false);
 
-  const systems = useStudio<{ systems: SystemInfo[] }>('/api/systems', { pollMs: 10_000 });
-  const live = systems.live;
+  const live = isLive();
   const active = useMemo(() => memories.filter((m) => m.status === 'active'), [memories]);
 
   // ---- the recall on screen ---------------------------------------------------
-  const last = useLastRecall(systems.data?.systems.find((s) => s.key === 'working'));
+  const last = useLastRecall();
   const [asked, setAsked] = useState<Recall | null>(null);
   const recall = asked ?? last.recall;
   // The first recall appears with its result. Later ones happen while you watch, so show them happen, once.
@@ -80,7 +69,7 @@ export default function BrainStudio() {
   const loaded = memories.length > 0;
   useEffect(() => {
     if (!ready || !loaded || !recallKey || started.current === recallKey) return;
-    const intro = started.current === null && !isQuestion && !reducedMotion;
+    const intro = fresh && started.current === null && !isQuestion && !reducedMotion;
     const t = window.setTimeout(
       () => {
         started.current = recallKey;
@@ -90,7 +79,7 @@ export default function BrainStudio() {
       intro ? INTRO_MS + 200 : 0,
     );
     return () => window.clearTimeout(t);
-  }, [ready, recallKey, recallIds, isQuestion, over, loaded, reducedMotion]);
+  }, [ready, fresh, recallKey, recallIds, isQuestion, over, loaded, reducedMotion]);
   /** Put the question away. What an agent asked meanwhile is over by now. */
   const done = () => {
     const back = last.recall?.key;
@@ -167,17 +156,22 @@ export default function BrainStudio() {
   const stage = useRef<HTMLDivElement>(null);
   const insets = useInsets(stage);
 
-  const count = useCountUp(active.length, ready || !drawn, reducedMotion || !drawn);
+  const count = useCountUp(active.length, ready || !drawn, reducedMotion || !drawn || !fresh);
   const empty = !memories.length && !isBooting();
-  const regions = useMemo<Region[]>(
+  const regions = useMemo<BrainLabel[]>(
     () =>
       SYSTEM_ORDER.map((key) => ({
         key,
+        className: `ov-region ov-region-${key}`,
+        at: REGION_POINT[key],
+        pressed: region === key,
+        onClick: () => open(region === key ? null : key),
         label: key === 'working' && recall?.trace ? 'Your question' : SHORT[key],
-        note: key === 'working' ? (recall ? plural(recall.ids.length, 'memory', 'memories') : 'None yet') : `${active.filter((m) => SYSTEM_TYPES[key].includes(m.type)).length.toLocaleString()} · ${SYSTEM_COPY[key].small}`,
+        note: key === 'working' ? (recall ? plural(recall.count, 'memory', 'memories') : 'None yet') : `${active.filter((m) => SYSTEM_TYPES[key].includes(m.type)).length.toLocaleString()} · ${SYSTEM_COPY[key].small}`,
       })),
-    [active, recall],
+    [active, recall, region, open],
   );
+  const shown = useMemo(() => (region && region !== 'working' ? new Set(memories.filter((m) => SYSTEM_TYPES[region].includes(m.type)).map((m) => m.id)) : null), [memories, region]);
 
   return (
     <section className="ov" aria-labelledby="ov-heading">
@@ -187,21 +181,24 @@ export default function BrainStudio() {
             <BrainView
               ref={brain}
               memories={memories}
-              regions={regions}
-              region={region}
+              labels={regions}
+              shown={shown}
+              lookAt={region && region !== 'working' ? REGION_POINT[region] : null}
               focusId={region && current && (region !== 'working' || touched) ? current.id : null}
               until={then?.end ?? null}
               insets={insets}
               still={reducedMotion}
-              onRegion={(k) => open(region === k ? null : k)}
               onPick={pick}
               onTurned={() => setTurned(true)}
-              onReady={() => setReady(true)}
+              onReady={(f) => {
+                setFresh(f);
+                setReady(true);
+              }}
               onFailed={() => setDrawn(false)}
             />
           </Suspense>
         ) : (
-          <FlatBrain regions={regions} region={region} onRegion={(k) => open(region === k ? null : k)} />
+          <FlatBrain regions={regions} />
         )}
 
         <header className="ov-count" data-inset="top">
@@ -257,7 +254,7 @@ export default function BrainStudio() {
               busy={travelling}
               onAsked={(t) => {
                 open(null);
-                setAsked({ key: t.createdAt, who: 'You', query: t.query, at: t.createdAt, ids: t.selected.map((s) => s.id), trace: t });
+                setAsked({ key: t.createdAt, who: 'You', query: t.query, at: t.createdAt, ids: t.selected.map((s) => s.id), count: t.selected.length, trace: t });
               }}
             />
           )}
@@ -324,54 +321,18 @@ function fmtMoment(ms: number): string {
 }
 
 /** Without WebGL: the same page around a still picture. */
-function FlatBrain({ regions, region, onRegion }: { regions: Region[]; region: SystemKey | null; onRegion: (k: SystemKey) => void }) {
+function FlatBrain({ regions }: { regions: BrainLabel[] }) {
   return (
     <>
       <img className="ov-flat" src={`${import.meta.env.BASE_URL}studio/brain-anatomy-brand-v3.webp`} alt="" width={1536} height={1024} />
       {regions.map((r) => (
-        <button key={r.key} type="button" className={`ov-region ov-region-${r.key}`} aria-pressed={region === r.key} onClick={() => onRegion(r.key)}>
+        <button key={r.key} type="button" className={r.className} aria-pressed={!!r.pressed} onClick={r.onClick}>
           <span>{r.label}</span>
           <small>{r.note}</small>
         </button>
       ))}
     </>
   );
-}
-
-const NO_EVENTS: Parameters<typeof useLiveFeed>[0] = { events: [], badge: 'empty' };
-
-/** The last recall any agent made, and which memories were just saved or changed while the page is open. */
-function useLastRecall(working: SystemInfo | undefined): { recall: Recall | null; touched: string[] } {
-  const activity = useActivity();
-  const feed = useLiveFeed(NO_EVENTS);
-  const items = activity.data?.items;
-  const [touched, setTouched] = useState<string[]>([]);
-  const seen = useRef<Set<string> | null>(null);
-  useEffect(() => {
-    if (!items) return;
-    const known = seen.current;
-    seen.current = new Set(items.map((i) => i.id));
-    const fresh = known ? items.filter((i) => !known.has(i.id) && i.kind !== 'recall') : [];
-    if (!fresh.length) return;
-    const ids = fresh.flatMap((i) => i.memoryIds);
-    // A memory this page has not loaded yet: load it, then let it appear.
-    const load = ids.some((id) => !getMemory(id)) ? initDataSource(getDataSourceInfo().baseUrl || undefined) : Promise.resolve();
-    void load.then(() => setTouched(ids));
-  }, [items]);
-
-  const recall = useMemo<Recall | null>(() => {
-    // Questions asked in this app are not an agent's. The time tells recalls apart: both lists have it.
-    const a = items?.find((i: ActivityItem) => i.kind === 'recall' && i.actor !== 'ui' && i.memoryIds.length > 0);
-    if (a && !(working?.at && working.ids?.length && working.at > a.at)) return { key: a.at, who: whoDid(a.actor), query: a.text, at: a.at, ids: a.memoryIds };
-    if (working?.ids?.length && working.at) return { key: working.at, who: 'An agent', query: working.query ?? null, at: working.at, ids: working.ids };
-    // Demo data: the labelled replay.
-    if (!feed.isReplay) return null;
-    const i = feed.events.map((e) => e.kind).lastIndexOf('wm.assembled');
-    const ev = feed.events[i];
-    const ask = feed.events.slice(0, i).reverse().find((e) => e.kind === 'perceive.intent');
-    return ev ? { key: `demo-${ev.seq}`, who: 'Example agent', query: String(ask?.payload.textSnippet ?? ''), at: ev.recordedAt, ids: (ev.payload.delivered as string[]) ?? [] } : null;
-  }, [items, working, feed.isReplay, feed.events]);
-  return { recall, touched };
 }
 
 /** Counts up while the lights come on. */
@@ -467,9 +428,10 @@ function RecallCard({ recall, travelling, onShow, onWhy, onDone }: { recall: Rec
               </li>
             ))}
           </ol>
+          {recall.count > recall.ids.length && <p className="ov-dim ov-first">The first {recall.ids.length} of {recall.count}.</p>}
           <div className="ov-actions">
             <button type="button" className="ov-show" onClick={() => onShow(0)}>
-              {plural(got.length, 'memory', 'memories')} came back
+              {plural(recall.count, 'memory', 'memories')} came back
               <Icon name="chevron" />
             </button>
             {mine && (
@@ -547,7 +509,7 @@ function MemoryCard({
           <Icon name="close" />
         </button>
       </div>
-      <p className="ov-dim ov-about">{recall ? (recall.query ? `“${recall.query}”` : `Given to ${recall.who} ${ago(recall.at)}`) : `${SYSTEM_COPY[region].description} Strongest first.`}</p>
+      <p className="ov-dim ov-about">{recall ? `${recall.query ? `“${recall.query}”` : `Given to ${recall.who} ${ago(recall.at)}`}${recall.count > recall.ids.length ? ` First ${recall.ids.length} of ${recall.count}.` : ''}` : `${SYSTEM_COPY[region].description} Strongest first.`}</p>
       {memory ? (
         <button type="button" className="ov-body" key={memory.id} onClick={onOpen} aria-label={`Open this memory: ${head}`}>
           <h2>{head}</h2>

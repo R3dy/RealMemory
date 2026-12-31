@@ -1,13 +1,23 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
+import BrainHero from '@/components/brain/BrainHero';
+import type { Pose } from '@/components/brain/brain-scene';
+import Section from '@/components/brain/Section';
+import { Count, Gauge } from '@/components/viz/Gauge';
+import { REGION_POINT } from '@/lib/brain-regions';
+import Icon from './Icon';
 import { command, useStudio } from './api';
-import { Badge, Button, Card, ConfirmDialog, Details, EmptyState, InlineStatus, inCode, NeedsService, Notice, PageHeader, Skeleton, Switch } from './kit';
+import { Badge, Button, ConfirmDialog, EmptyState, InlineStatus, inCode, Notice, Switch } from './kit';
+import { NeedsService } from './NeedsService';
 import type { LearnedLesson, LearningStatus } from './service-api';
 import { ago } from './service-api';
 import { fmtDate, fmtTime } from './systems';
 import { useAction } from './use-action';
 
 const PAGE = 20;
+
+/** Turned so the back of the brain faces you: that is where what it learned by doing sits. */
+const POSE: Pose = { yaw: 1.02, pitch: 0.2, zoom: 1.02 };
 
 /** LEARNING: what the brain noticed by itself in agents' sessions, how well it does, and the switch for it. */
 export default function Learning() {
@@ -21,54 +31,152 @@ export default function Learning() {
 function LearningPage() {
   const r = useStudio<LearningStatus>('/api/service/learning', { pollMs: 5000 });
   const d = r.data;
+  const lessons = useMemo(() => (d?.lessons ?? []).filter((l) => l.stage === 'confirmed').sort((a, b) => (b.lastSeen ?? '').localeCompare(a.lastSeen ?? '')), [d]);
+  const saved = lessons.flatMap((l) => l.memoryId ?? []).join(' ');
+  const [over, setOver] = useState<string | null>(null);
+  const marked = useMemo(() => (saved ? new Set(saved.split(' ')) : null), [saved]);
+  const nSaved = saved ? saved.split(' ').length : 0;
   return (
-    <div className="ui-page">
-      <PageHeader title="Learning" lede="Mistakes RealMemory noticed by itself in your agents' sessions, and what it learned from them. No agent has to report anything." />
-      <div className="ui-stack">
+    <>
+      <BrainHero
+        title="Learning"
+        figure={d ? <Count value={lessons.length} /> : ''}
+        unit={d ? (lessons.length === 1 ? 'mistake it learned from' : 'mistakes it learned from') : ''}
+        note={d ? (d.actionsKept ? `Noticed by itself in ${d.actionsKept.toLocaleString()} actions from ${d.sessions.toLocaleString()} ${d.sessions === 1 ? 'session' : 'sessions'}.` : 'It learns by itself from what goes wrong in your agents\' sessions.') : undefined}
+        pose={POSE}
+        marked={marked}
+        focusId={over}
+        life={d && !d.enabled ? 0.55 : 1}
+        labels={nSaved ? [{ key: 'saved', label: `${nSaved} saved`, note: nSaved === 1 ? 'as a memory' : 'as memories', at: REGION_POINT.procedural, className: 'bh-tag at-br' }] : undefined}
+      >
+        {d && <SwitchRow d={d} refresh={r.refresh} />}
+      </BrainHero>
+      <div className="pg">
         {r.error && <Notice tone="error" title="Couldn't load this">{r.error}</Notice>}
-        {!d && !r.error && <Card><Skeleton lines={4} /></Card>}
-        {d && (
-          <>
-            <SourceCard d={d} refresh={r.refresh} />
-            {d.enabled && d.state === 'watching' && <ScoreCard d={d} />}
-            {d.enabled && <Lessons d={d} refresh={r.refresh} />}
-          </>
-        )}
+        {d?.error && <Notice tone="error" title="It could not read the sessions">{d.error}</Notice>}
+        {d?.state === 'starting' && <Starting d={d} />}
+        {d?.enabled && d.state === 'watching' && <Score d={d} />}
+        {d?.enabled && <Lessons d={d} active={lessons} refresh={r.refresh} onPoint={setOver} />}
+        {d && <Kept d={d} refresh={r.refresh} />}
       </div>
-    </div>
+    </>
   );
 }
 
-function SourceCard({ d, refresh }: { d: LearningStatus; refresh: () => void }) {
+function SwitchRow({ d, refresh }: { d: LearningStatus; refresh: () => void }) {
   const act = useAction();
-  const erase = useAction();
-  const [asking, setAsking] = useState(false);
-  const p = d.progress;
   return (
-    <Card>
+    <div className="lr-switch">
       <Switch
         label="Learn from Claude Code sessions"
-        description="Reads the session logs Claude Code already keeps on this computer. Secrets are masked before anything is saved, and nothing is sent anywhere. Other agents can use what it learns, but it does not read their sessions yet."
         checked={d.enabled}
         busy={act.busy}
         onChange={(v) => void act.run(() => command('service-settings', { patch: { learning: { readSessionLogs: v } } }), { success: v ? 'It is learning.' : 'It stopped reading. What it learned stays.' }).then(refresh)}
       />
       {act.state !== 'idle' && <InlineStatus state={act.state} text={act.message} />}
-      {d.error && <Notice tone="error" title="It could not read the sessions">{d.error}</Notice>}
-      {d.state === 'starting' && (
-        <p className="ui-small ui-muted" role="status">
-          {p ? `${p.step}: ${p.done.toLocaleString()}${p.of ? ` of ${p.of.toLocaleString()}` : ''}` : 'Starting'}…
-        </p>
+    </div>
+  );
+}
+
+/** Reading the sessions for the first time. */
+function Starting({ d }: { d: LearningStatus }) {
+  const p = d.progress;
+  return (
+    <div className="lr-start" role="status">
+      <Gauge size="lg" value={p?.of ? p.done / p.of : null} label={p?.step ?? 'Starting'} note={p?.of ? `${p.done.toLocaleString()} of ${p.of.toLocaleString()}` : undefined}>
+        {p?.of ? <Count value={(p.done / p.of) * 100} suffix="%" /> : ''}
+      </Gauge>
+    </div>
+  );
+}
+
+/** Each dial is a part of the one before it. */
+function Score({ d }: { d: LearningStatus }) {
+  const l = d.live;
+  const judged = l.right + l.wrong;
+  return (
+    <Section title="How well it does" note={l.since ? `Since ${fmtTime(l.since)}, over ${l.actions.toLocaleString()} new ${l.actions === 1 ? 'action' : 'actions'}.` : undefined}>
+      <div className="pg-gauges">
+        <Gauge value={l.actions ? l.mistakes / l.actions : null} red label="failed" note={`Of ${l.actions.toLocaleString()} actions`}>
+          <Count value={l.mistakes} />
+        </Gauge>
+        <Gauge value={l.mistakes ? l.repeats / l.mistakes : null} red label="made before" note={l.mistakes ? `Of ${l.mistakes} that failed, in another session` : 'No failures yet'}>
+          <Count value={l.repeats} />
+        </Gauge>
+        <Gauge value={l.repeats ? l.caught / l.repeats : null} label="warning was ready" note={l.repeats ? `Of ${l.repeats} it had seen before` : 'Nothing repeated yet'}>
+          <Count value={l.caught} />
+        </Gauge>
+        <Gauge value={judged ? l.right / judged : null} label="warnings right" note={judged ? `${l.right} of ${judged}` : 'None checked yet'}>
+          {judged ? <Count value={(l.right / judged) * 100} suffix="%" /> : ''}
+        </Gauge>
+      </div>
+    </Section>
+  );
+}
+
+function Lessons({ d, active, refresh, onPoint }: { d: LearningStatus; active: LearnedLesson[]; refresh: () => void; onPoint: (id: string | null) => void }) {
+  const [shown, setShown] = useState(PAGE);
+  const quiet = d.lessons.filter((l) => l.stage === 'quiet');
+  if (!d.lessons.length) {
+    if (d.state === 'starting') return null;
+    return (
+      <EmptyState icon="pulse" title="Nothing learned yet">
+        It needs to see two sessions make the same mistake before it says anything.
+      </EmptyState>
+    );
+  }
+  return (
+    <>
+      <Section title="Lessons" count={active.length} note="Each mistake was made by at least two sessions. Agents see these when they call get_context or check_action.">
+        <ul className="lr-list pg-enter">
+          {active.slice(0, shown).map((l) => (
+            <LessonRow key={l.id} l={l} refresh={refresh} onPoint={onPoint} />
+          ))}
+        </ul>
+        {active.length > shown && (
+          <button type="button" className="pg-link" onClick={() => setShown((n) => n + PAGE)}>
+            Show {Math.min(PAGE, active.length - shown)} more
+          </button>
+        )}
+      </Section>
+      {quiet.length > 0 && (
+        <Section title="Gone quiet" count={quiet.length} note="Their warnings were wrong too often. They come back only when they prove right again.">
+          <ul className="lr-list is-quiet">
+            {quiet.map((l) => (
+              <LessonRow key={l.id} l={l} refresh={refresh} onPoint={onPoint} />
+            ))}
+          </ul>
+        </Section>
       )}
-      <Details summary="What it keeps" plain>
-        <p className="ui-small ui-muted">
-          The commands your agents ran, with secrets masked, and the errors they got: {d.actionsKept.toLocaleString()} actions from {d.sessions.toLocaleString()} {d.sessions === 1 ? 'session' : 'sessions'}, for up to 90 days. They are in a private folder on this computer, apart from your memories. Logs are read from <code>{d.source}</code>.
+    </>
+  );
+}
+
+/** What it keeps on disk, and the way to delete it. */
+function Kept({ d, refresh }: { d: LearningStatus; refresh: () => void }) {
+  const erase = useAction();
+  const [asking, setAsking] = useState(false);
+  return (
+    <Section
+      title="What it keeps"
+      note={
+        <>
+          The commands your agents ran and the errors they got, for up to 90 days, in a private folder on this computer. Secrets are masked first and nothing is sent anywhere. It reads the session logs Claude Code already writes to <code>{d.source}</code>. Every agent can use what it learns, but it reads no other agent's sessions yet.
+        </>
+      }
+    >
+      <div className="lr-kept">
+        <p>
+          <strong>
+            <Count value={d.actionsKept} />
+          </strong>{' '}
+          actions from {d.sessions.toLocaleString()} {d.sessions === 1 ? 'session' : 'sessions'}
         </p>
-        <div className="ui-row">
-          <Button size="sm" variant="danger" icon="trash" onClick={() => setAsking(true)} disabled={!d.actionsKept}>Delete what it kept</Button>
-          {erase.state !== 'idle' && <InlineStatus state={erase.state} text={erase.message} />}
-        </div>
-      </Details>
+        <Button variant="danger" icon="trash" onClick={() => setAsking(true)} disabled={!d.actionsKept}>
+          Delete what it kept
+        </Button>
+        {erase.state !== 'idle' && <InlineStatus state={erase.state} text={erase.message} />}
+      </div>
       <ConfirmDialog
         open={asking}
         danger
@@ -80,111 +188,95 @@ function SourceCard({ d, refresh }: { d: LearningStatus; refresh: () => void }) 
       >
         <p>This deletes every command and error the brain kept. It starts again from the next session. Lessons already saved as memories stay, and you can archive them one by one.</p>
       </ConfirmDialog>
-    </Card>
+    </Section>
   );
 }
 
-function ScoreCard({ d }: { d: LearningStatus }) {
-  const l = d.live;
-  const judged = l.right + l.wrong;
+/** One mark per warning that could be checked: steel when it was right, red when it was not. */
+function Verdicts({ right, wrong }: { right: number; wrong: number }) {
+  const all = right + wrong;
+  const n = Math.min(60, all);
+  const reds = all ? Math.min(wrong ? Math.max(1, Math.round((wrong / all) * n)) : 0, n) : 0;
   return (
-    <Card
-      title="How well it does"
-      description={l.since ? `Counted since ${fmtTime(l.since)}, over ${l.actions.toLocaleString()} new ${l.actions === 1 ? 'action' : 'actions'}. Agents see a warning when they call get_context or check_action.` : undefined}
-    >
-      <div className="ui-stats">
-        <div><span>Failed commands</span><strong>{l.mistakes.toLocaleString()}</strong></div>
-        <div><span>Made before by another session</span><strong>{l.repeats.toLocaleString()}</strong></div>
-        <div><span>Had the right warning ready</span><strong>{l.repeats ? `${l.caught} of ${l.repeats}` : '0'}</strong></div>
-        <div><span>Warnings that were right</span><strong>{judged ? `${l.right} of ${judged}` : 'None yet'}</strong></div>
-      </div>
-    </Card>
+    <span className="lr-marks" aria-hidden="true">
+      {Array.from({ length: n }, (_, i) => (
+        <i key={i} className={i >= n - reds ? 'is-red' : undefined} style={{ animationDelay: `${i * 18}ms` }} />
+      ))}
+    </span>
   );
 }
 
-function Lessons({ d, refresh }: { d: LearningStatus; refresh: () => void }) {
-  const [shown, setShown] = useState(PAGE);
-  const active = d.lessons.filter((l) => l.stage === 'confirmed').sort((a, b) => (b.lastSeen ?? '').localeCompare(a.lastSeen ?? ''));
-  const quiet = d.lessons.filter((l) => l.stage === 'quiet');
-  if (!d.lessons.length) {
-    if (d.state === 'starting') return null;
-    return (
-      <Card>
-        <EmptyState icon="pulse" title="Nothing learned yet">It needs to see two sessions make the same mistake before it says anything.</EmptyState>
-      </Card>
-    );
-  }
-  return (
-    <>
-      <Card title={`Lessons (${active.length})`} description="Each was made by at least two sessions. An agent sees them when it calls get_context or check_action.">
-        <ul className="ui-list">
-          {active.slice(0, shown).map((l) => <LessonRow key={l.id} l={l} refresh={refresh} />)}
-        </ul>
-        {active.length > shown && <Button block onClick={() => setShown((n) => n + PAGE)}>Show {Math.min(PAGE, active.length - shown)} more</Button>}
-      </Card>
-      {quiet.length > 0 && (
-        <Card title={`Gone quiet (${quiet.length})`} description="Their warnings were wrong too often. They come back only when they prove right again.">
-          <ul className="ui-list">{quiet.map((l) => <LessonRow key={l.id} l={l} refresh={refresh} />)}</ul>
-        </Card>
-      )}
-    </>
-  );
-}
-
-function LessonRow({ l, refresh }: { l: LearnedLesson; refresh: () => void }) {
+function LessonRow({ l, refresh, onPoint }: { l: LearnedLesson; refresh: () => void; onPoint: (id: string | null) => void }) {
   const act = useAction();
   const [asking, setAsking] = useState(false);
+  const [open, setOpen] = useState(false);
   const judged = l.right + l.wrong;
   return (
-    <li>
-      <div className="ui-stack-sm" style={{ flex: 1 }}>
-        <p style={{ overflowWrap: 'anywhere' }}>{inCode(l.text)}</p>
-        <p className="ui-small ui-muted">
-          {[
-            l.project ? l.project.name : 'Every project',
-            `${l.times} times in ${l.sessions} sessions`,
-            judged ? `warnings right ${l.right} of ${judged} times` : null,
-            l.lastSeen ? `last ${ago(l.lastSeen)}` : null,
-          ].filter(Boolean).join(' · ')}
-        </p>
-        {(l.explained || !l.memoryId) && (
-          <div className="ui-row">
-            {l.explained && <Badge tone="ok">Explained by an agent</Badge>}
-            {!l.memoryId && l.stage === 'confirmed' && <Badge>{l.project && !l.project.id ? 'Not saved: this folder is not one of your projects' : 'Not saved as a memory'}</Badge>}
-          </div>
-        )}
-        <Details summary="Where it learned this" plain>
-          <ul className="ui-list">
+    <li className={open ? 'is-open' : undefined} onPointerEnter={(e) => e.pointerType === 'mouse' && l.memoryId && onPoint(l.memoryId)} onPointerLeave={() => onPoint(null)}>
+      <button type="button" className="lr-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <span className="lr-times">
+          <Count value={l.times} />
+          <small>{l.times === 1 ? 'time' : 'times'}</small>
+        </span>
+        <span className="lr-what">
+          <span className="lr-text">{inCode(l.text)}</span>
+          <small>
+            {[l.project ? l.project.name : 'Every project', `${l.sessions} sessions`, l.lastSeen ? `last ${ago(l.lastSeen)}` : null].filter(Boolean).join(' · ')}
+          </small>
+          {judged > 0 && (
+            <span className="lr-judged">
+              <Verdicts right={l.right} wrong={l.wrong} />
+              <small>
+                Warnings right {l.right} of {judged} times
+              </small>
+            </span>
+          )}
+        </span>
+        <Icon name="chevron" />
+      </button>
+      {open && (
+        <div className="lr-more">
+          {(l.explained || !l.memoryId) && (
+            <div className="ui-row">
+              {l.explained && <Badge tone="ok">Explained by an agent</Badge>}
+              {!l.memoryId && l.stage === 'confirmed' && <Badge>{l.project && !l.project.id ? 'Not saved: this folder is not one of your projects' : 'Not saved as a memory'}</Badge>}
+            </div>
+          )}
+          <ol className="lr-seen">
             {l.evidence.map((e, i) => (
               <li key={i}>
-                <div className="ui-stack-sm" style={{ minWidth: 0 }}>
-                  <span className="ui-small ui-muted" title={fmtDate(e.at)}>{fmtTime(e.at)} · {e.project}</span>
-                  <code style={{ overflowWrap: 'anywhere' }}>{e.command}</code>
-                  {e.error && <span className="ui-small ui-muted" style={{ overflowWrap: 'anywhere' }}>{e.error}</span>}
-                </div>
+                <small title={fmtDate(e.at)}>
+                  {fmtTime(e.at)} · {e.project}
+                </small>
+                <code>{e.command}</code>
+                {e.error && <span>{e.error}</span>}
               </li>
             ))}
-          </ul>
-          {l.times > l.evidence.length && <p className="ui-small ui-muted">The latest {l.evidence.length} of {l.times}.</p>}
-        </Details>
-        <div className="ui-row">
-          {l.memoryId && <Link className="ui-small" to={`/memories/${l.memoryId}`}>Open its memory</Link>}
-          <Button size="sm" onClick={() => setAsking(true)}>Forget</Button>
-          {act.state !== 'idle' && <InlineStatus state={act.state} text={act.message} />}
+          </ol>
+          {l.times > l.evidence.length && <p className="pg-dim">The latest {l.evidence.length} of {l.times}.</p>}
+          <div className="ui-row">
+            {l.memoryId && (
+              <Link className="ui-btn ui-btn-secondary" to={`/memories/${l.memoryId}`}>
+                Open its memory
+              </Link>
+            )}
+            <Button onClick={() => setAsking(true)}>Forget this lesson</Button>
+            {act.state !== 'idle' && <InlineStatus state={act.state} text={act.message} />}
+          </div>
         </div>
-        <ConfirmDialog
-          open={asking}
-          danger
-          busy={act.busy}
-          title="Forget this lesson?"
-          confirmLabel="Forget"
-          onCancel={() => setAsking(false)}
-          onConfirm={() => void act.run(() => command('service-learning-forget', { id: l.id, text: l.text }), { success: 'Forgotten.' }).then(() => { setAsking(false); refresh(); })}
-        >
-          <p style={{ overflowWrap: 'anywhere' }}>{inCode(l.text)}</p>
-          <p>It stops warning about this, and these failures never bring it back.{l.memoryId ? ' The memory it made is archived.' : ''}</p>
-        </ConfirmDialog>
-      </div>
+      )}
+      <ConfirmDialog
+        open={asking}
+        danger
+        busy={act.busy}
+        title="Forget this lesson?"
+        confirmLabel="Forget"
+        onCancel={() => setAsking(false)}
+        onConfirm={() => void act.run(() => command('service-learning-forget', { id: l.id, text: l.text }), { success: 'Forgotten.' }).then(() => { setAsking(false); refresh(); })}
+      >
+        <p style={{ overflowWrap: 'anywhere' }}>{inCode(l.text)}</p>
+        <p>It stops warning about this, and these failures never bring it back.{l.memoryId ? ' The memory it made is archived.' : ''}</p>
+      </ConfirmDialog>
     </li>
   );
 }

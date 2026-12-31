@@ -1,5 +1,5 @@
-/** True when the browser can run the 3D cortex (WebGL 2). Kept apart from the
- * scene so the home page can check without loading three.js. */
+/** True when the browser can draw the 3D brain (WebGL 2). Kept apart from the
+ * scene, so a page can check without loading three.js. */
 export function webglAvailable(): boolean {
   try {
     const c = document.createElement('canvas');

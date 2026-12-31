@@ -1,8 +1,10 @@
 /* The Overview page: the brain fills the screen, everything else floats on it. */
 .rm-studio .ui-main-col > .studio-main.is-stage { padding: 0; overflow-x: clip; }
-.rm-studio .is-stage > .ui-restarted { padding: 12px 16px 0; }
+.rm-studio .is-stage > .ui-restarted { padding: 12px 16px 0; margin-bottom: 0; }
+.rm-studio .is-stage > .ui-page { padding: 28px 36px 60px; }
+@media (max-width: 900px) { .rm-studio .is-stage > .ui-page { padding: 20px 20px calc(60px + env(safe-area-inset-bottom)); } }
 
-.ov { --ov-line: #cdd7dc24; --ov-dim: #97a3ab; --ov-steel: #cdd7dc; --ov-bone: #f4f2ee; --ov-red: #fa2f4c; color: var(--ov-steel); }
+.ov { color: var(--ov-steel); }
 .ov-stage { --ov-room-top: 88px; --ov-room-right: 0px; --ov-room-left: 0px; --ov-room-bottom: 50px; position: relative; height: calc(100svh - 56px - env(safe-area-inset-top)); min-height: 580px; overflow: hidden; background: #0b0f14; isolation: isolate; user-select: none; -webkit-user-select: none; }
 .ov-canvas { position: absolute; inset: 0; cursor: grab; }
 .ov-canvas canvas { outline: none; }
@@ -73,7 +75,7 @@
 .ov-stepper button { display: grid; place-items: center; width: 40px; height: 44px; margin: -10px 0; background: none; color: var(--ov-steel); }
 .ov-stepper button:first-child svg { transform: rotate(180deg); }
 .ov-stepper svg { width: 15px !important; height: 15px !important; }
-.ov-about { display: none; }
+.ov-about, .rm-studio .ov-card .ov-first { display: none; }
 .ov-body { display: block; width: 100%; padding: 0; background: none; text-align: left; animation: ov-swap .35s ease; }
 @keyframes ov-swap { from { opacity: 0; transform: translateX(8px); } }
 .rm-studio .ov-body > p { color: #aeb9c0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
@@ -149,7 +151,7 @@
   .ov-picks button:hover { background: #cdd7dc12; }
   .ov-picks span { -webkit-line-clamp: 2; line-clamp: 2; }
   .ov-recall .ov-show { display: none; }
-  .ov-about { display: block; }
+  .ov-about, .rm-studio .ov-card .ov-first { display: block; }
   .rm-studio .ov-card .ov-about { font-size: 13px; margin: 4px 0 14px; }
   .rm-studio .ov-body > p { -webkit-line-clamp: 9; line-clamp: 9; }
   .ov-meta { margin-top: 14px; font-size: 13px; }

@@ -9,9 +9,8 @@ import type { GraphEdge, Memory } from "../ui/src/lib/data";
 import { EDGES, MEMORIES, getDataSourceInfo, getMetrics, getProjectName, initDataSource, normalizeMemory, resetToDemo } from "../ui/src/lib/data";
 import { NO_PROJECT, ProjectNames, countProjects, projectLabel, projectOf, reachOf } from "../ui/src/lib/projects";
 import { mapScope } from "../ui/src/lib/map-groups";
-import { layoutCortex } from "../ui/src/lib/cortex-layout";
-import { layoutField } from "../ui/src/lib/field-layout";
-import { claim, slideClear, type LabelBox } from "../ui/src/lib/label-boxes";
+import { layoutTissue } from "../ui/src/lib/tissue-layout";
+import { claim, type LabelBox } from "../ui/src/lib/label-boxes";
 import { dotAt, layoutKnowledge } from "../ui/src/lib/knowledge-layout";
 import { demoRules } from "../ui/src/studio/demo";
 import { clientName, describeActivity, whoDid, type ActivityItem } from "../ui/src/lib/activity";
@@ -99,9 +98,7 @@ describe("the map", () => {
 
   it("puts the number of active memories on a label, as the picker does", () => {
     const { groupOf } = mapScope({ memories: messy, edges }, null);
-    const count = (groups: { name: string; count: number }[]) => groups.find((g) => g.name === "billing")?.count;
-    expect(count(layoutCortex(messy, groupOf).lobes)).toBe(1);
-    expect(count(layoutField(messy, groupOf).islands)).toBe(1);
+    expect(layoutTissue(messy, groupOf).colonies.find((c) => c.name === "billing")?.count).toBe(1);
   });
 
   it("draws a label only where no other one sits", () => {
@@ -110,14 +107,6 @@ describe("the map", () => {
     expect(claim(taken, { x: 90, y: 10, w: 100, h: 20 })).toBe(false);
     expect(claim(taken, { x: 0, y: 40, w: 100, h: 20 })).toBe(true);
     expect(taken).toHaveLength(2);
-  });
-
-  it("slides a label out from under the controls, but never far from its group", () => {
-    const controls = [{ x: 0, y: 100, w: 200, h: 30 }, { x: 0, y: 135, w: 80, h: 30 }];
-    expect(slideClear(controls, { x: 300, y: 100, w: 50, h: 20 })).toBe(0);
-    expect(slideClear(controls, { x: 100, y: 110, w: 50, h: 20 })).toBe(23);
-    expect(slideClear(controls, { x: 10, y: 110, w: 50, h: 20 })).toBe(58);
-    expect(slideClear(controls, { x: 10, y: 110, w: 50, h: 20 }, 40)).toBeNull();
   });
 });
 

@@ -1,10 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router';
-import Icon from './Icon';
-import { countProjects } from '@/lib/projects';
+import BrainHero from '@/components/brain/BrainHero';
+import type { Pose } from '@/components/brain/brain-scene';
+import Section from '@/components/brain/Section';
+import { Colonies, type Colony } from '@/components/viz/Colonies';
+import { Columns } from '@/components/viz/Columns';
+import { Count, Gauge } from '@/components/viz/Gauge';
+import type { Memory } from '@/lib/data';
+import { NO_PROJECT, countProjects } from '@/lib/projects';
 import { useMemories } from '@/lib/use-memories';
+import Icon from './Icon';
 import { command, useStudio } from './api';
-import { Badge, Button, ButtonLink, Card, Details, Dot, EmptyState, Field, InlineStatus, KeyValues, NeedsService, Notice, PageHeader, Skeleton } from './kit';
+import { Button, ButtonLink, Card, Details, EmptyState, Field, InlineStatus, KeyValues, Notice, Skeleton } from './kit';
+import { NeedsService } from './NeedsService';
 import { useAction } from './use-action';
 import { useService } from './service-context';
 import type { AgentSessionRow, ProfileInfo, ProjectInfo } from './service-api';
@@ -18,73 +26,131 @@ export default function Projects() {
   return <NeedsService title="Projects">{id ? <ProjectDetail id={id} /> : <ProjectList />}</NeedsService>;
 }
 
+const POSE: Pose = { yaw: 0.3, pitch: 0.16, zoom: 1 };
+
 function ProjectList() {
   const r = useStudio<{ projects: ProjectInfo[] }>('/api/service/projects');
-  const projects = r.data?.projects ?? [];
+  const { memories } = useMemories();
   const { host } = useService();
+  const [picked, setPicked] = useState<string | null>(null);
+  const setUp = useMemo(() => r.data?.projects ?? [], [r.data]);
   const total = useProjectTotals();
+  const colonies = useMemo<Colony[]>(
+    () => countProjects(memories).filter((p) => p.count > 0).map((p) => ({ key: p.name, name: p.name || NO_PROJECT, memories: memories.filter((m) => m.status === 'active' && (m.project ?? '') === p.name) })),
+    [memories],
+  );
+  const named = colonies.filter((c) => c.key).length;
+  const one = picked === null ? undefined : colonies.find((c) => c.key === picked);
+  const shown = useMemo(() => (one ? new Set(one.memories.map((m) => m.id)) : null), [one]);
+  const add = (
+    <ButtonLink to="/projects/new" variant={setUp.length ? 'secondary' : 'primary'} icon="plus">
+      Add a project
+    </ButtonLink>
+  );
+
   return (
-    <div className="ui-page">
-      <PageHeader
+    <>
+      <BrainHero
         title="Projects"
-        lede={`The codebases, docs and folders this brain remembers. Each agent works inside one project.`}
-        actions={projects.length > 0 && <ButtonLink to="/projects/new" variant="primary" icon="plus">Add a project</ButtonLink>}
-      />
-      {r.error && <Notice tone="error" title="Couldn't load projects">{r.error}</Notice>}
-      {!r.data && !r.error && (
-        <div className="ui-project-grid">
-          {[0, 1, 2].map((i) => <div key={i} className="ui-project"><Skeleton lines={3} /></div>)}
-        </div>
-      )}
-      {r.data && projects.length === 0 && (
-        <Card>
-          <EmptyState icon="folder" title="Add your first project" actions={<ButtonLink to="/projects/new" variant="primary" icon="plus" size="lg">Add a project</ButtonLink>}>
-            Point RealMemory at a repository or folder on {host}. It learns the README, docs and conventions, then writes the instructions agents read. No model or agent history needed.
-          </EmptyState>
-        </Card>
-      )}
-      {projects.length > 0 && (
-        <div className="ui-project-grid">
-          {projects.map((p) => (
-            <Link key={p.id} className="ui-project" to={`/projects/${p.id}`}>
-              <div className="ui-project-top">
-                <strong>{p.name}</strong>
-                <Badge>{KIND_LABEL[p.kind]}</Badge>
-              </div>
-              <p>{p.purpose || 'No summary yet. Open the project to add one.'}</p>
-              <div className="ui-project-meta">
-                <span><Icon name="memory" /> {total(p).toLocaleString()} memories</span>
-                <span>Active {ago(p.lastActivity ?? p.updatedAt)}</span>
-              </div>
-            </Link>
-          ))}
-        </div>
-      )}
-      {r.data && <NamedOnly registered={projects} />}
-    </div>
+        className="is-split"
+        size="tall"
+        pose={POSE}
+        shown={shown}
+        figure={one ? one.memories.length.toLocaleString() : <Count value={named} />}
+        unit={one ? (one.key ? <>from {one.name}</> : 'without a project') : named === 1 ? 'project in this brain' : 'projects in this brain'}
+      >
+        {colonies.length > 0 && <Colonies colonies={colonies} picked={picked} onPick={(k) => setPicked((was) => (was === k ? null : k))} maxHeight={420} />}
+        {one && <Picked colony={one} project={setUp.find((p) => p.name === one.key)} loaded={!!r.data} onClose={() => setPicked(null)} />}
+      </BrainHero>
+      <div className="pg">
+        {r.error && <Notice tone="error" title="Couldn't load projects">{r.error}</Notice>}
+        <Section title="Set up here" count={r.data ? setUp.length : undefined} note="Agents can work in these." action={setUp.length ? add : undefined}>
+          {!r.data && !r.error ? (
+            <Skeleton lines={3} />
+          ) : setUp.length === 0 ? (
+            <div className="pg-glass">
+              <EmptyState icon="folder" title="Add your first project" actions={add}>
+                Point RealMemory at a repository or folder on {host}. It learns the README, docs and conventions, then writes the instructions agents read. No model or agent history needed.
+              </EmptyState>
+            </div>
+          ) : (
+            <div className="pj-cards">
+              {setUp.map((p) => (
+                <Link key={p.id} className="pg-glass pj-card" to={`/projects/${p.id}`} onPointerEnter={(e) => e.pointerType === 'mouse' && colonies.some((c) => c.key === p.name) && setPicked(p.name)}>
+                  <div className="pj-top">
+                    <strong>{p.name}</strong>
+                    <span>{KIND_LABEL[p.kind]}</span>
+                  </div>
+                  <p className="pg-clamp">{p.purpose || 'No summary yet. Open the project to add one.'}</p>
+                  <Growth memories={colonies.find((c) => c.key === p.name)?.memories ?? NONE} />
+                  <div className="pj-meta">
+                    <span>
+                      <b>
+                        <Count value={total(p)} />
+                      </b>{' '}
+                      memories
+                    </span>
+                    <span>Active {ago(p.lastActivity ?? p.updatedAt)}</span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
+        </Section>
+      </div>
+    </>
   );
 }
 
-/** Projects that memories mention but nobody set up here. The map and the Memories list show them, so this page has to explain them. */
-function NamedOnly({ registered }: { registered: ProjectInfo[] }) {
-  const { memories } = useMemories();
-  const known = new Set(registered.map((p) => p.name));
-  const others = countProjects(memories).filter((c) => c.name && c.count > 0 && !known.has(c.name));
-  if (!others.length) return null;
-  const shared = !memories.some((m) => m.project && m.projectId && !known.has(m.project));
+const NONE: Memory[] = [];
+const DAYS = 28;
+
+/** Memories saved per day over the last four weeks. */
+function Growth({ memories, height = 44 }: { memories: Memory[]; height?: number }) {
+  const items = useMemo(() => {
+    const today = new Date();
+    return Array.from({ length: DAYS }, (_, i) => {
+      const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (DAYS - 1 - i));
+      const next = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
+      const value = memories.filter((m) => Date.parse(m.createdAt) >= day.getTime() && Date.parse(m.createdAt) < next.getTime()).length;
+      const label = day.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      return { key: String(i), label, value, text: `${label}: ${value} saved` };
+    });
+  }, [memories]);
+  return <Columns items={items} height={height} labels="ends" />;
+}
+
+/** What the picked colony is, and the way in. */
+function Picked({ colony, project, loaded, onClose }: { colony: Colony; project: ProjectInfo | undefined; loaded: boolean; onClose: () => void }) {
+  const others = colony.memories.some((m) => m.projectId);
   return (
-    <Card
-      title={`Named on memories only (${others.length})`}
-      description={`These memories came from projects that are not set up here. No agent can work in one until you add it.${shared ? ' Until then, agents in every project can get these memories.' : ''}`}
-    >
-      <div className="ui-chips">
-        {others.map((c) => (
-          <Link key={c.name} className="ui-chip" to={memoriesLink(c.name)}>
-            {c.name} <span className="ui-list-meta">{c.count.toLocaleString()}</span>
+    <div className="pg-glass pj-picked" key={colony.key}>
+      <div>
+        <strong>{colony.name}</strong>
+        <p>
+          {project
+            ? project.purpose || 'No summary yet.'
+            : !colony.key
+              ? 'Nobody recorded where these came from.'
+              : loaded
+                ? `Not set up here, so no agent can work in it yet.${others ? '' : ' Agents in every project can get these memories.'}`
+                : ''}
+        </p>
+        <div className="pj-go">
+          {project && (
+            <Link className="pg-link" to={`/projects/${project.id}`}>
+              Open <Icon name="chevron" />
+            </Link>
+          )}
+          <Link className="pg-link" to={memoriesLink(colony.key)}>
+            Read the memories <Icon name="chevron" />
           </Link>
-        ))}
+        </div>
       </div>
-    </Card>
+      <button type="button" className="ov-x" aria-label="Show all projects" onClick={onClose}>
+        <Icon name="close" />
+      </button>
+    </div>
   );
 }
 
@@ -128,40 +194,59 @@ function ProjectDetail({ id }: { id: string }) {
 
   useEffect(() => setPurpose(null), [id]);
 
+  const { memories } = useMemories();
+  const name = d?.project.name;
+  const mine = useMemo(() => (name ? memories.filter((m) => m.status === 'active' && m.project === name) : NONE), [memories, name]);
+  const shown = useMemo(() => (name ? new Set(mine.map((m) => m.id)) : null), [mine, name]);
+  const back = { to: '/projects', label: 'Projects' };
+
   if (r.error) {
     return (
-      <div className="ui-page">
-        <PageHeader title="Project" back={{ to: '/projects', label: 'Projects' }} />
-        <Notice tone="error" title="Couldn't load this project">{r.error}</Notice>
-      </div>
+      <>
+        <BrainHero title="Project" back={back} pose={POSE} size="low" />
+        <div className="pg">
+          <Notice tone="error" title="Couldn't load this project">{r.error}</Notice>
+        </div>
+      </>
     );
   }
-  if (!d) {
-    return (
-      <div className="ui-page">
-        <PageHeader title="Loading project" back={{ to: '/projects', label: 'Projects' }} />
-        <Card><Skeleton lines={4} /></Card>
-      </div>
-    );
-  }
+  if (!d) return <BrainHero title="Loading…" back={back} pose={POSE} />;
   const p = d.project;
   const purposeDirty = purpose !== null && purpose !== p.purpose;
   const recorded = total(p);
+  const used = mine.filter((m) => m.accessCount > 0).length;
+  const on = d.sessions.filter((s) => sessionState(s).tone === 'ok').length;
 
   return (
-    <div className="ui-page">
-      <PageHeader
-        back={{ to: '/projects', label: 'Projects' }}
+    <>
+      <BrainHero
+        back={back}
         title={p.name}
-        lede={<>{KIND_LABEL[p.kind]} · <Link to={memoriesLink(p.name)}>{recorded.toLocaleString()} memories</Link>{recorded > d.memories ? `, ${(recorded - d.memories).toLocaleString()} of them shared with every project` : ''}{p.rootHint ? <> · on {host}</> : ''}</>}
+        pose={POSE}
+        shown={shown}
+        note={<>{KIND_LABEL[p.kind]}{p.rootHint ? ` on ${host}` : ''}. <Link to={memoriesLink(p.name)}>{recorded.toLocaleString()} memories</Link>{recorded > d.memories ? `, ${(recorded - d.memories).toLocaleString()} of them shared with every project` : ''}.</>}
         actions={
           <>
-            {p.rootHint && <ButtonLink to={`/projects/new?path=${encodeURIComponent(p.rootHint)}`} icon="rotate">Run setup again</ButtonLink>}
             <ButtonLink to={`/connect?project=${p.id}`} variant="primary" icon="link">Connect an agent</ButtonLink>
+            {p.rootHint && <ButtonLink to={`/projects/new?path=${encodeURIComponent(p.rootHint)}`} icon="rotate">Run setup again</ButtonLink>}
           </>
         }
       />
 
+      <div className="pg">
+        <div className="pg-2 pj-facts">
+          <Section title="Saved per day" note={`The last ${DAYS} days.`}>
+            <Growth memories={mine} height={120} />
+          </Section>
+          <div className="pg-gauges">
+            <Gauge value={mine.length ? used : null} max={mine.length} label="recalled so far" note={`${used.toLocaleString()} of ${mine.length.toLocaleString()} memories`}>
+              {mine.length ? <Count value={(used / mine.length) * 100} suffix="%" /> : '–'}
+            </Gauge>
+            <Gauge value={d.sessions.length ? on : null} max={d.sessions.length} label={on === 1 ? 'agent active' : 'agents active'} note={d.sessions.length ? `Last one ${ago(d.sessions[0].last_seen_at)}` : 'None has connected yet'}>
+              {d.sessions.length ? <Count value={on} /> : '–'}
+            </Gauge>
+          </div>
+        </div>
       <div className="ui-grid-main">
         <div className="ui-stack">
           <Card title="Summary" description="The first thing every agent reads about this project.">
@@ -221,7 +306,7 @@ function ProjectDetail({ id }: { id: string }) {
                   const st = sessionState(s);
                   return (
                     <li key={s.id}>
-                      <Dot tone={st.tone} />
+                      <span className={`pj-agent${st.tone === 'ok' ? ' is-on' : ''}`} aria-hidden="true" />
                       <div>
                         <strong>{s.client?.replace(/\s+\d[\w.-]*$/, '') ?? 'MCP client'}</strong>
                         <div className="ui-list-meta">
@@ -297,6 +382,7 @@ function ProjectDetail({ id }: { id: string }) {
           </Card>
         </div>
       </div>
-    </div>
+      </div>
+    </>
   );
 }
