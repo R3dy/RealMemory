@@ -83,7 +83,7 @@ function Agents() {
   const { data, refresh } = useStudio<{ agents: AgentInfo[] }>('/api/service/agents', { pollMs: 3000 });
   const agents = useMemo(() => {
     const all = (data?.agents ?? []).map((a) => (error ? { ...a, open: 0 } : a));
-    const known = (a: AgentInfo) => Number(AGENTS.some((x) => x.value === a.key));
+    const known = (a: AgentInfo) => Number(AGENTS.some((x) => x.title === nameOf(a.key)));
     return all.sort((a, b) => Number(b.open > 0) - Number(a.open > 0) || known(b) - known(a) || b.calls - a.calls);
   }, [data, error]);
   // Links from a project go straight to the setup of a new agent.
@@ -469,8 +469,7 @@ function Setup({ onChange }: { onChange: (s: { name: string; reach: number; live
 
 function nameOf(client: string | null): string {
   if (!client || client === UNNAMED) return 'Unnamed client';
-  const name = clientName(client);
-  return AGENTS.find((a) => a.value === name)?.title ?? name;
+  return clientName(client);
 }
 
 function ProjectStep({ list, loading, project, setProjectId, profileSlug, setProfile, where, host, pin, setPin, onContinue, onSkip }: {

@@ -150,7 +150,9 @@ describe("activity", () => {
 
   it("names who did it", () => {
     expect(whoDid("ui")).toBe("You, in this app");
-    expect(whoDid("agent:maintainer@claude-code 2.1.4")).toBe("claude-code");
+    expect(whoDid("agent:maintainer@claude-code 2.1.4")).toBe("Claude Code");
+    // What Codex, Cursor and an agent nobody has heard of send.
+    expect(["codex-mcp-client 0.177.4", "cursor-vscode 1.0.0", "my-tool v3"].map(clientName)).toEqual(["Codex", "Cursor", "my-tool"]);
     expect(whoDid("agent")).toBe("An agent");
     expect(clientName(null)).toBe("An agent");
   });
