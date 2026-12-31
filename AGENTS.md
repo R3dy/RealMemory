@@ -72,8 +72,11 @@ Commit the rebuilt output with the source change.
 | `src/evaluation.ts` | Learning Lab paired evaluation on a snapshot |
 | `src/browser/server.ts` | localhost HTTP server, static files, read API |
 | `src/browser/local-api.ts` | studio read endpoints and the guarded command path |
-| `ui/` | Vite + React 19 + Tailwind UI. `ui/src/studio/` is Brain Studio, Knowledge (the map in `KnowledgeMap.tsx`, placed by the pure `ui/src/lib/knowledge-layout.ts`), Lab and the service pages (`Onboard`, `Projects`, `Connect`, `Settings`); `ui/src/pages/` are the older record views |
-| `ui/src/studio/BrainStudio.tsx`, `ui/src/components/brain/` | the Overview: a three.js brain where every light is a stored memory. `lib/brain-places.ts` decides where a light sits, `lib/memory-timeline.ts` counts the timeline. It must work without WebGL (still picture) and with reduced motion |
+| `ui/` | Vite + React 19 + Tailwind UI. `ui/src/studio/` is Brain Studio, Knowledge (the map in `KnowledgeMap.tsx`, placed by the pure `ui/src/lib/knowledge-layout.ts`), Lab and the service pages (`Onboard`, `Projects`, `Connect`, `Settings`); `ui/src/pages/` are Memories, Map, Activity (`Brain.tsx`) and Memory health |
+| `ui/src/components/brain/` | the living brain. One three.js scene (`brain-scene.ts`) for the whole app; each page borrows it through `BrainHero`. Every light is a stored memory: `lib/brain-places.ts` decides where it sits, `lib/firing.ts` how often it fires (from its recall count, never at random). It must work without WebGL (still picture) and with reduced motion |
+| `ui/src/components/viz/` | the moving graphs (gauges, curves, spikes, heartbeat, colonies, nerve cells). `motion.ts` has the shared timing and `useCanvas`; draw through it, because it resets the canvas every frame (some WebKit builds need that) |
+| `ui/src/pages/Home.tsx`, `ui/src/components/tissue/` | the Map: plain Canvas 2D, laid out by the pure `lib/tissue-layout.ts` |
+| `ui/src/studio/BrainStudio.tsx` | the Overview. `lib/memory-timeline.ts` counts its timeline |
 | `scripts/brain-asset/build.py` | rebuilds `ui/public/studio/brain.bin` (surface, fibres, places) from the MNI template; `brain-notice.txt` must ship beside it |
 | `skills/` | OpenCode skills shipped with the plugin |
 | `tests/` | vitest suite |

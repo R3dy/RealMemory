@@ -161,16 +161,20 @@ forward it to a network you trust.
 |---|---|
 | The **Overview** is a brain where every light is one stored memory, placed by kind and project. Turn it, tap a light to read the memory, or ask a question to see which memories an agent would get, and why. Whatever an agent just recalled glows red. | <img src="./docs/screenshots/overview-kind.jpg" width="100%"/> |
 | **Knowledge** is what RealMemory concludes from related experiences. It believes a rule once two separate sessions show it, and only then do agents get it. It doubts the rule the moment something behind it is corrected. You can say a rule is wrong at any time, but you never have to approve one. | <img src="./docs/screenshots/knowledge.jpg" width="100%"/> |
-| **Learning Lab** runs a set of test tasks twice, with memory off and with memory on, and shows what improved and what got worse. | <img src="./docs/screenshots/learning-lab.jpg" width="100%"/> |
+| The **Map** shows every memory as a cell, grouped by project. Zoom in to read them, search them, or press play to watch the brain grow from its first memory. When an agent gets a memory, a red wave leaves its cell. | <img src="./docs/screenshots/map.jpg" width="100%"/> |
+| **Evaluations** run a set of test tasks twice, with memory off and with memory on, and show what improved and what got worse. The numbers in this picture are made up. | <img src="./docs/screenshots/learning-lab.jpg" width="100%"/> |
 | Open any memory to **reinforce, weaken, link, archive or delete** it. Before deleting, it shows everything the delete will touch. | <img src="./docs/screenshots/purge-reach.jpg" width="100%"/> |
 
-The older views are still there under Records: a searchable memory list, a 3D
-map of memories by topic, a live event feed and a health report.
+The same brain runs behind every page. A memory fires more often the more often
+agents have recalled it, and one that was never recalled stays silent. There is
+also a **Memories** page to search, sort and filter everything, **Learning** from
+failed commands, **Activity** with every recall and save, and **Memory health**,
+which shows what fades and when it would be archived.
 
 ### Running an evaluation
 
 Put a task file in `~/.config/realmemory/evals/`, then click **Run evaluation**
-in the Learning Lab:
+under Evaluations:
 
 ```json
 {

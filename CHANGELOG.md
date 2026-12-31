@@ -2,6 +2,13 @@
 
 ### Unreleased
 
+- **Every page is alive now.** The brain from the Overview runs behind the whole app and moves with you from page to page. Its cells fire: the more often agents recalled a memory, the more often it fires, and one that was never recalled stays silent.
+  - Graphs draw themselves, gauges fill, and all of it is your own data: a heartbeat in Settings that beats once per answer from the service and goes flat when it stops, every recall and save as a signal under Activity, how your memories fade over the next 90 days under Memory health, your projects as colonies of cells, memory off against memory on under Evaluations.
+  - The Map is new. Memories are nerve cells grouped by project. Zoom until you can read them, search, colour by strength or kind, or play back how the brain grew. When an agent gets a memory, a red wave leaves its cell. It no longer needs 3D graphics.
+  - Each memory has its own nerve cell, drawn from its links, strength and recalls.
+  - A recall shows up in the app within 5 seconds, not 10.
+  - Before you purge a memory, the list of what goes scrolls into view. It used to open below the edge of the dialog.
+  - With "reduce motion" switched on nothing moves, and without 3D graphics there is a still picture.
 - **The Overview is a brain you can turn, and every light in it is one of your memories.** Drag to turn it, tap a light to read the memory. The kind of memory decides the region, the project decides the neighbourhood. What an agent got last glows red, and new recalls light up while you watch. Ask a question and see the real recall run through it. Drag along the bottom, or press play, to see how the memories built up. On devices without 3D graphics there is a still picture instead. The surface comes from a public brain template (credit in `ui/public/studio/brain-notice.txt`); the fibres are simulated.
 - **RealMemory decides for itself what to believe.** Rules on the Knowledge page no longer wait for approval. A rule is a hunch until two separate sessions show it, then agents get it. It goes into doubt the moment a memory behind it is corrected or removed, and agents stop getting it. You can still say a rule is wrong at any time. Drafts you already had start as hunches, or in doubt.
   - Rules form in the background, from memories grouped by meaning. By default only when sessions say nearly the same thing. **Settings > Maintenance > Find rules with the processing model** lets it see the same rule in different words. It is off until you turn it on, because it sends memory text to your provider.
