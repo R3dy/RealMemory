@@ -160,7 +160,7 @@ forward it to a network you trust.
 | | |
 |---|---|
 | **Brain Studio** shows your memory by kind: experiences, facts, how-tos and what's in the agent's context right now. Click **Trace a recall** to see exactly which memories a question would pull up, and why. | <img src="./docs/screenshots/recall-trace.jpg" width="100%"/> |
-| **Knowledge Forge** turns related experiences into a rule you can review. You see the sources it came from and anything that contradicts it, and nothing is used until you promote it. | <img src="./docs/screenshots/knowledge-forge.jpg" width="100%"/> |
+| **Knowledge** is what RealMemory concludes from related experiences. It believes a rule once two separate sessions show it, and only then do agents get it. It doubts the rule the moment something behind it is corrected. You can say a rule is wrong at any time, but you never have to approve one. | <img src="./docs/screenshots/knowledge.jpg" width="100%"/> |
 | **Learning Lab** runs a set of test tasks twice, with memory off and with memory on, and shows what improved and what got worse. | <img src="./docs/screenshots/learning-lab.jpg" width="100%"/> |
 | Open any memory to **reinforce, weaken, link, archive or delete** it. Before deleting, it shows everything the delete will touch. | <img src="./docs/screenshots/purge-reach.jpg" width="100%"/> |
 

@@ -379,7 +379,7 @@ function ProcessingCard({ cur, refresh }: { cur: PublicSettings | null; refresh:
     <Card
       title="Processing model"
       level={3}
-      description="Optional. Drafts rules on the Knowledge page, writes project summaries during setup and runs evaluations. For that, the text of the memories or files involved is sent to this provider. Keys stay on this computer and are never sent back to the browser."
+      description="Optional. Looks for rules in your memories, writes project summaries during setup and runs evaluations. For that, the text of the memories or files involved is sent to this provider. Keys stay on this computer and are never sent back to the browser."
       actions={configured ? <Badge tone={test.state === 'error' ? 'error' : 'ok'}><Dot tone={test.state === 'error' ? 'error' : 'ok'} /> {PROVIDER_LABEL[c.provider].split(' ')[0]} · {c.model || 'no model'}</Badge> : <Badge>Not set up</Badge>}
     >
       <div className="ui-grid-2">
@@ -583,11 +583,13 @@ function MaintenanceCard({ cur, st, refresh }: { cur: PublicSettings | null; st:
   const toggle = useAction();
   const [hours, setHours] = useState('');
   const saveHours = useAction();
+  const model = useAction();
   useEffect(() => {
     if (cur) setHours(String(cur.maintenance.intervalHours));
   }, [cur?.maintenance.intervalHours]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!cur) return null;
   const last = st?.maintenance.last;
+  const modelReady = cur.processing.provider !== 'none' && !!cur.processing.model && cur.processing.apiKeySet;
   const n = Number(hours);
   const hoursDirty = hours !== '' && n !== cur.maintenance.intervalHours;
   const valid = Number.isFinite(n) && n >= 1 && n <= 168;
@@ -596,15 +598,15 @@ function MaintenanceCard({ cur, st, refresh }: { cur: PublicSettings | null; st:
       <div className="ui-card-head">
         <div>
           <h2 id="maint-h">Maintenance</h2>
-          <p>Keeps memory tidy in the background: weakens and archives what nobody uses (never your preferences), merges duplicates, and, with search by meaning on, forms rules from lessons that repeat. Agents get those rules right away; only rules drafted on the Knowledge page wait for your approval.</p>
+          <p>Keeps memory tidy in the background: weakens and archives what nobody uses (never your preferences), merges duplicates, and, with search by meaning on, forms rules from what separate sessions show.</p>
         </div>
         <div className="ui-card-actions">
-          <Button icon="play" busy={run.busy} onClick={() => void run.run(() => command<{ duplicatesMerged?: number; rulesFormed?: number }>('service-maintenance-run', {}), { success: (r) => `Finished: ${r.duplicatesMerged ?? 0} duplicates merged, ${r.rulesFormed ?? 0} rules formed.` }).then(refresh)}>Run now</Button>
+          <Button icon="play" busy={run.busy} onClick={() => void run.run(() => command<{ duplicatesMerged?: number; rulesFormed?: number }>('service-maintenance-run', {}), { success: (r) => `Finished: ${tidied(r.duplicatesMerged ?? 0, r.rulesFormed ?? 0)}.` }).then(refresh)}>Run now</Button>
         </div>
       </div>
       <Switch
         label="Run on a schedule"
-        description={last ? `Last run ${ago(last.finishedAt)}: ${last.duplicatesMerged} duplicates merged, ${last.rulesFormed} rules formed.` : 'No run yet. The first one starts shortly after the service starts.'}
+        description={last ? `Last run ${ago(last.finishedAt)}: ${tidied(last.duplicatesMerged, last.rulesFormed)}.` : 'No run yet. The first one starts shortly after the service starts.'}
         checked={cur.maintenance.enabled}
         busy={toggle.busy}
         onChange={(v) => void toggle.run(() => command('service-settings', { patch: { maintenance: { enabled: v } } }), { success: v ? 'Scheduled maintenance is on.' : 'Scheduled maintenance is off.' }).then(refresh)}
@@ -619,8 +621,22 @@ function MaintenanceCard({ cur, st, refresh }: { cur: PublicSettings | null; st:
           {!valid && <span className="ui-error-text">Between 1 and 168 hours.</span>}
         </div>
       )}
-      {[run, toggle, saveHours].some((x) => x.state !== 'idle') && (
-        <InlineStatus state={[run, toggle, saveHours].find((x) => x.state !== 'idle')!.state} text={[run, toggle, saveHours].find((x) => x.state !== 'idle')!.message} />
+      {cur.maintenance.enabled && (
+        <Switch
+          label="Find rules with the processing model"
+          description={
+            modelReady
+              ? `Lets it see the same rule in memories that use different words. Sends groups of related memories to ${cur.processing.model}, at most five groups per run and each group once. Your provider may charge for this.`
+              : 'Lets RealMemory see the same rule in memories that use different words. Set up a processing model first. Until then it only finds rules that separate sessions put in nearly the same words.'
+          }
+          checked={cur.maintenance.useModel && modelReady}
+          disabled={!modelReady}
+          busy={model.busy}
+          onChange={(v) => void model.run(() => command('service-settings', { patch: { maintenance: { useModel: v } } }), { success: v ? 'Rules are now looked for with the processing model.' : 'The processing model is no longer used in the background.' }).then(refresh)}
+        />
+      )}
+      {[run, toggle, saveHours, model].some((x) => x.state !== 'idle') && (
+        <InlineStatus state={[run, toggle, saveHours, model].find((x) => x.state !== 'idle')!.state} text={[run, toggle, saveHours, model].find((x) => x.state !== 'idle')!.message} />
       )}
     </section>
   );
@@ -657,3 +673,6 @@ function DiagnosticsCard({ st }: { st: ServiceStatus | null }) {
     </section>
   );
 }
+
+/** What a maintenance run did. A rule counts when it is new or was put in better words. */
+const tidied = (merged: number, rules: number) => `${merged} ${merged === 1 ? 'duplicate' : 'duplicates'} merged, ${rules} ${rules === 1 ? 'rule' : 'rules'} formed or reworded`;

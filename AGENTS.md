@@ -57,19 +57,22 @@ Commit the rebuilt output with the source change.
 | `src/service/mcp-http.ts`, `agent-tools.ts` | MCP over HTTP, session binding and auth, and the agent tools |
 | `src/service/bridge.ts` | `realmemory mcp`: stdio relay to the service (auto-start, project detection, reconnect) |
 | `src/service/projects.ts`, `auth.ts` | stable project ids and aliases, profiles, local and connection tokens |
+| `src/service/learning.ts`, `session-logs.ts`, `journal.ts` | the brain at work: follows session logs, keeps what it lived through, saves lessons as memories, asks agents |
 | `src/service/onboarding.ts` | folder scan, ingestion jobs, AGENTS.md/SOUL.md/CLAUDE.md generation |
 | `src/service/settings.ts`, `paths.ts`, `control.ts`, `autostart.ts`, `client-config.ts`, `maintenance.ts` | settings, start/stop/status, login autostart per OS, client snippets, background maintenance |
 | `src/reflex.ts`, `predict.ts`, `working-memory.ts`, `consolidate.ts`, `self.ts`, `traits.ts`, `brain-events.ts` | the "synthetic brain" layers (see `docs/architecture/`) |
 | `src/lifecycle.ts` | audited reinforce, deweight, archive, restore, purge (with reach) |
 | `src/lexical.ts` | whether a text says anything new; duplicate detection must pass it, so a corrected value is never merged into the wrong one |
+| `src/learning/` | the learning core: turns finished agent actions into lessons nobody reported. `learner.ts` (`advise`, `observe`, `lessons`) is the entry; `readers/` are the thin senses for session logs; it does no input or output and knows no agent |
+| `bench/replay/` | replays private session logs through the learning core; `README.md` holds the pass mark, `referee.mjs` the scoring (shares no code with the core) |
 | `bench/learning/` | the learning experiment: real agents, controls, protocol and results |
 | `src/recall-trace.ts` | saved recall traces |
 | `src/activity.ts` | what agents and people did, from traces, the audit log and sessions |
-| `src/knowledge.ts` | Knowledge Forge consolidation, versions, promote/reject |
+| `src/knowledge.ts` | Knowledge: rules drawn from memories, and whether the evidence makes each a hunch, a belief or a doubt (`weigh`, `settleKnowledge`) |
 | `src/evaluation.ts` | Learning Lab paired evaluation on a snapshot |
 | `src/browser/server.ts` | localhost HTTP server, static files, read API |
 | `src/browser/local-api.ts` | studio read endpoints and the guarded command path |
-| `ui/` | Vite + React 19 + Tailwind UI. `ui/src/studio/` is Brain Studio, Forge, Lab and the service pages (`Onboard`, `Projects`, `Connect`, `Settings`); `ui/src/pages/` are the older record views |
+| `ui/` | Vite + React 19 + Tailwind UI. `ui/src/studio/` is Brain Studio, Knowledge (the map in `KnowledgeMap.tsx`, placed by the pure `ui/src/lib/knowledge-layout.ts`), Lab and the service pages (`Onboard`, `Projects`, `Connect`, `Settings`); `ui/src/pages/` are the older record views |
 | `skills/` | OpenCode skills shipped with the plugin |
 | `tests/` | vitest suite |
 
@@ -184,7 +187,7 @@ project. `get_context` returns them; SOUL.md is generated from them.
 
 | Tool | What it does |
 |---|---|
-| `get_context` | Project, profile, rules (preferences, promoted knowledge), and the memories most relevant to the task. Call first. |
+| `get_context` | Project, profile, rules (preferences, rules the brain believes), and the memories most relevant to the task. Call first. |
 | `recall` | Ranked recall for a question, saved as a recall trace. |
 | `report` | Record what was learned. `kind`: discovery, decision, correction (`supersedes` links and deweights the old memory), preference, lesson (optional `command`/`filePath` for check_action), procedure, checkpoint. Duplicates reinforce. |
 | `check_action` | allow, warn or block for a planned command or file edit, from stored lessons (the old reflex layer). |
@@ -194,6 +197,37 @@ project. `get_context` returns them; SOUL.md is generated from them.
 The server also sends the workflow as MCP `instructions` in the initialize
 response.
 
+### The brain
+
+`src/learning/` is the thinking (no input or output of its own, see
+`bench/replay/README.md`); `src/service/learning.ts` runs it. Off until the
+user turns on `learning.readSessionLogs`.
+
+- **In:** `session-logs.ts` follows `~/.claude/projects/**/*.jsonl` by reading
+  only. A thin reader per tool (`src/learning/readers/`) masks each action
+  before anything else sees it. There is no endpoint that takes in events.
+- **Kept:** `<home>/experience/YYYY-MM.jsonl` (0600, 90 days): masked actions,
+  answers, and what a person rejected. The brain relives it at start, so its
+  state survives restarts and code changes. It is not in the memory database.
+- **Out:** confirmed lessons are ordinary `lesson_learned` memories (category
+  `learned`, `metadata.learnedBy: "brain"`), changed only through
+  `lifecycle.ts` with actor `brain`. `get_context` lists the strongest,
+  `check_action` knows them all. A lesson finds its memory again by the
+  failures it came from (`metadata.learnedFrom`), because lesson ids change.
+- **Rejecting:** "Forget" on the Learning page (`service-learning-forget`, id
+  and text must match), or archive, purge or correct the memory, and the brain never
+  brings that lesson back.
+- **Asking:** after a failure it cannot explain, the brain adds a question to
+  the next tool answer of the conversation that had it, and takes the answer
+  through `report` `explains`. Claude Code logs a call only when it is over, so
+  a connection is placed by the ids of its earlier calls
+  (`_meta["claudecode/toolUseId"]`), never by the running one; the first call of
+  a connection is unplaced, and nothing is asked while a subagent works beside it.
+- **Not a memory:** a lesson that only says a file is missing. `check_action`
+  warns about it; it becomes a memory once somebody finds the file elsewhere.
+- **Score:** `GET /api/service/learning` counts, from the moment it went live,
+  repeat failures and whether a right warning was ready before they happened.
+
 ### What replaced the plugin hooks
 
 | Hook behavior | Service equivalent | Guaranteed? |
@@ -202,9 +236,9 @@ response.
 | Recall on `chat.message` | `recall` | Agent cooperation |
 | Auto-capture in `tool.execute.after` | `report` | Agent cooperation. The service never sees tool calls. |
 | Reflex block/rewrite/warn | `check_action` | Agent cooperation. Advisory: it cannot stop a command. |
-| Decay, dedup, consolidation in `session.compacting`, telemetry cap | maintenance timer in the service (`maintenance.intervalHours`, first run 30s after start) | Guaranteed while the service runs |
+| Decay, dedup, consolidation in `session.compacting`, telemetry cap | maintenance timer in the service (`maintenance.intervalHours`, first run 30s after start). Rules form there from memories close in meaning (`formRules` in `src/knowledge.ts`); it asks the processing model only when `maintenance.useModel` is on (off by default, because it sends memory text out and can cost money) | Guaranteed while the service runs |
 | Storage, ranking, scoping, audit trail, token checks | service | Guaranteed |
-| Prediction error (bash/read surprise) | not carried over | Needs tool results; plugin only |
+| Prediction error (bash/read surprise) | the brain (`src/service/learning.ts`) reads Claude Code's session logs, expects from experience and learns from failures | Guaranteed for Claude Code sessions on this machine once "Learn from Claude Code sessions" is on. Other tools: not yet. |
 
 ### Platforms
 
@@ -230,7 +264,7 @@ run alongside the service (SQLite WAL). Their config is
 - **Storage** — a local SQLite database holds every memory as a typed record with content, tags, scope, confidence, weight, timestamps, and an optional vector embedding. Full-text search (FTS5) and the embedding column are indexed alongside the row table.
 - **Weighting** — every memory carries a composite weight in `[0, 1]`, computed as `recencyFactor × relevanceFactor × frequencyFactor × confidenceFactor`. Recency decays exponentially (half-life configurable), counted from the last use (`last_used_at`: recalled, reinforced, or listed by `get_context`) or from creation if never used; frequency scales logarithmically with a 0.5 baseline so fresh memories are never zero-weighted; confidence is adjusted up by `reinforces` edges and down by `contradicts` edges. Memories below the archive threshold are auto-archived by `decay()`. What the user asked for is exempt (`askedFor()`: preferences, and whatever replaced one): it has no age, is never archived for age, and `get_context` lists all of it in full. The product's promise is that people never have to say something twice, so don't trade that away for shorter output.
 - **Relationships** — a directed graph of typed edges between memories (`reinforces`, `contradicts`, `extends`, `exception_to`, `derived_from`). `reinforces` boosts the source's confidence; `contradicts` decays the target's. Recall traverses one hop in both directions to surface structurally-related context that pure similarity search would miss.
-- **Recall** — hybrid. When an embedding provider is configured, the query is embedded and scored by cosine similarity against every matching memory's vector; memories without embeddings fall back to FTS5 keyword matching. When no provider is configured (or it failed to load), recall is keyword-only via FTS5 bm25. Results are ranked by `relevance × storedWeight`, then augmented with related memories.
+- **Recall** — hybrid. When an embedding provider is configured, the query is embedded and scored by cosine similarity against every matching memory's vector; memories without embeddings fall back to FTS5 keyword matching. When no provider is configured (or it failed to load), recall is keyword-only via FTS5 bm25. Results are ranked by `recallScore` in `src/weighting.ts` (`relevance × weight^0.3`: what fits comes first, use only breaks near-ties), a memory that was corrected gives its place to its correction, then related memories are added. Multiplying by the full weight let a few often-used memories crowd out the answer.
 - **Synthetic brain** — four cognitive subsystems on top of the store: a **reflex layer** that blocks/rewrites/warns on tool calls based on stored rules, **prediction-error** tracking that records surprise when bash/read outcomes diverge from expectation, a **working-memory window** that injects a rolling view of recent memories into every turn, and **offline consolidation** that clusters episodic memories and promotes repeated patterns into durable `task_pattern` rules.
 - **Hooks** — the OpenCode plugin wires recall to `session.created` (auto-recall on startup), `chat.message` (auto-recall on user messages), `session.idle` (preference-compliance evaluation + summarization), `session.compacting` (dedup + decay + consolidation), `tool.execute.after` (auto-capture + reflex evaluation + prediction-error recording), and `experimental.chat.system.transform` (recall injection into the system prompt — merged into the host's single system-prompt message, never a second system message).
 - **MCP server** — twelve tools exposed over stdio, so the memory is accessible from any MCP client — other agents, automation scripts, or other tools in the ecosystem.

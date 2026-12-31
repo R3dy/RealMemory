@@ -21,14 +21,14 @@ import {
   recordLandsOutcome,
   resetProbeForSession,
   resolveHostVersion
-} from "./chunk-UAQL3MWT.js";
+} from "./chunk-5ZKX2SXT.js";
 import {
   inferDomainFromPath,
   isSustainedNegative,
   loadAffect,
   recordAffect,
   valenceTemperatureReduction
-} from "./chunk-UJBYGW3C.js";
+} from "./chunk-MQIYNO7I.js";
 import {
   classifyIntent,
   dynamicLimit,
@@ -41,9 +41,9 @@ import {
   formatRecallResults,
   loadConfig,
   parseSummarizationResponse
-} from "./chunk-TPCMJFWZ.js";
+} from "./chunk-EOWHHAUQ.js";
 import "./chunk-B5S5KXU7.js";
-import "./chunk-KBPDWWWR.js";
+import "./chunk-BKNYWHYV.js";
 import {
   loadTraits,
   saveTraits,
@@ -69,7 +69,8 @@ var BRAIN_EVENT_KINDS = [
   "decay.run",
   "arousal.change",
   "trait.drift",
-  "affect.record"
+  "affect.record",
+  "learn.asked"
 ];
 var KIND_SET = new Set(BRAIN_EVENT_KINDS);
 var ring = null;
@@ -1682,7 +1683,7 @@ async function realmemoryPlugin(ctx) {
           await store.recordMetric("memory_bloat_ratio", await store.getBloatRatio());
           const brainConfig = state.config;
           if (brainConfig.brain?.schemaFormation !== false) {
-            const { consolidatePass } = await import("./consolidate-BZ2NHLQG.js");
+            const { consolidatePass } = await import("./consolidate-GVQGGQEN.js");
             const rules = await consolidatePass(
               store,
               state.config

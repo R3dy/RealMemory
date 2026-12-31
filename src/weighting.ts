@@ -21,6 +21,16 @@ export function computeWeight(
 }
 
 /**
+ * What comes first in recall: how well a memory fits the question, and only
+ * then how much it is used. Weight counts softly, because multiplying by it in
+ * full let a few often-used memories push out the one that answers the
+ * question, and every such recall raised their weight again.
+ */
+export function recallScore(relevance: number, weight: number): number {
+  return clamp01(relevance) * clamp01(weight) ** 0.3;
+}
+
+/**
  * Recency factor using exponential decay.
  * recencyFactor = exp(-ageDays / halfLifeDays)
  * A 0-day-old memory -> factor = 1.0

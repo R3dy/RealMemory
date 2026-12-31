@@ -11,11 +11,12 @@ import { MemoryStore } from "../src/store";
 import { archiveMemory, listEvents, recordEvent, reinforceMemory, relateMemories, trueActor } from "../src/lifecycle";
 import { readActivity } from "../src/activity";
 import { runRecallTrace } from "../src/recall-trace";
-import { promoteKnowledge } from "../src/knowledge";
+import { getKnowledge, settleKnowledge } from "../src/knowledge";
 import { providerName } from "../src/summarize";
 import { createProject } from "../src/service/projects";
 import { lastMaintenance, scheduleFirstMaintenance } from "../src/service/maintenance";
 import { startBrowserServer } from "../src/browser/server";
+import type { AddressInfo } from "node:net";
 
 const CLAUDE = "agent:maintainer@claude-code 2.1.4";
 
@@ -32,9 +33,9 @@ beforeEach(async () => {
   await root.init();
   shop = createProject(root.connection(), { name: "storefront" }).id;
   billing = createProject(root.connection(), { name: "billing" }).id;
-  port = 30000 + Math.floor(Math.random() * 10000);
-  server = startBrowserServer(root, { port, ownLifecycle: false });
+  server = startBrowserServer(root, { port: 0, ownLifecycle: false });
   await new Promise<void>((r) => server.once("listening", r));
+  port = (server.address() as AddressInfo).port;
 });
 afterEach(async () => {
   server.closeAllConnections();
@@ -123,9 +124,35 @@ describe("draft rules", () => {
     expect(json.knowledge[0]).toMatchObject({ projectId: shop, status: "candidate" });
     expect(json.knowledge[0].sourceIds).not.toContain(other.id);
 
-    const rule = await promoteKnowledge(root, json.knowledge[0].id, "Checked against the runbook");
+    expect((await read("/api/knowledge")).knowledge[0].standing).toMatchObject({ stand: "hunch", sessions: 0, needed: 2, why: "No session is known to show it yet." });
+
+    const shows = json.knowledge[0].evidence.find((e: { shows?: boolean }) => e.shows).memoryId;
+    for (const session of ["s1", "s2"]) await reinforceMemory(root, shows, "Held again", CLAUDE, session);
+    await settleKnowledge(root);
+    const rule = getKnowledge(root.connection(), json.knowledge[0].id)!;
+    expect(rule.status).toBe("active");
     const row = root.connection().prepare("SELECT project_id FROM memories WHERE id = ?").get(rule.memoryId!) as { project_id: string };
     expect(row.project_id).toBe(shop);
+  });
+
+  it("reacts to what someone does in the app, and takes no approval", async () => {
+    const at = root.forProject(shop);
+    const said = (type: "lesson_learned" | "contextual_note", session: string) => at.store({ content: "Run the migrations before the deploy", type, scope: "project", domain: "release", source: { session } });
+    const a = await said("lesson_learned", "s1");
+    await said("contextual_note", "s2");
+    const { json } = await command("consolidate", { projectId: shop });
+    const rule = json.knowledge[0];
+    expect(rule.status).toBe("active");
+    const standing = async () => (await read(`/api/knowledge/${rule.id}`)).knowledge.standing;
+    expect(await standing()).toMatchObject({ stand: "belief", why: "2 separate sessions show it, and nothing disputes it." });
+    await command("archive", { id: a.id, reason: "Not true here" });
+    expect(await standing()).toMatchObject({ stand: "doubt", why: "A memory it was built on was archived." });
+    await command("restore", { id: a.id, reason: "It was true" });
+    expect((await read(`/api/knowledge/${rule.id}`)).knowledge.status).toBe("active");
+
+    expect((await command("knowledge-promote", { id: rule.id })).status).toBe(404);
+    expect((await command("knowledge-reject", { id: rule.id, reason: "We deploy first now" })).json.status).toBe("rejected");
+    expect((await read("/api/knowledge")).knowledge).toEqual([]);
   });
 
   it("finds the project of hand-picked memories, and never mixes two", async () => {
@@ -223,11 +250,11 @@ describe("where text goes", () => {
 describe("the clean-up switch", () => {
   it("stops the pass after start too, even when it is switched off while that pass is waiting", async () => {
     let on = true;
-    scheduleFirstMaintenance(root, () => on, 30);
+    scheduleFirstMaintenance(root, () => on, { delayMs: 30 });
     on = false;
     await new Promise((r) => setTimeout(r, 120));
     expect(await lastMaintenance(root)).toBeNull();
-    scheduleFirstMaintenance(root, () => true, 1);
+    scheduleFirstMaintenance(root, () => true, { delayMs: 1 });
     await expect.poll(() => lastMaintenance(root)).toMatchObject({ decayed: true });
   });
 });

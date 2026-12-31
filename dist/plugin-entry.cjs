@@ -691,6 +691,9 @@ function computeWeight(memory, relevanceScore, config) {
   const confidenceFactor = clamp01(memory.confidence);
   return clamp01(recencyFactor * relevanceFactor * frequencyFactor * confidenceFactor);
 }
+function recallScore(relevance, weight) {
+  return clamp01(relevance) * clamp01(weight) ** 0.3;
+}
 function computeRecencyFactor(createdAt, halfLifeDays, now = /* @__PURE__ */ new Date()) {
   const ageMs = now.getTime() - new Date(createdAt).getTime();
   const ageDays = ageMs / (1e3 * 60 * 60 * 24);
@@ -1523,9 +1526,9 @@ var MemoryStore = class _MemoryStore {
    * Recall memories relevant to a natural-language query. Uses semantic
    * (cosine-similarity) recall when an embedding provider is available, and
    * falls back to FTS5 keyword (bm25) recall otherwise. Results are ranked by
-   * `relevance × storedWeight`, their `accessCount` is bumped and weight
-   * recomputed, and one-hop related memories are attached when `traverse` is
-   * true (default). Applies scope/type/tag filters and a relevance threshold.
+   * `recallScore` (relevance first, weight softly), a corrected memory gives
+   * its place to its correction, `accessCount` is bumped and weight recomputed,
+   * and one-hop related memories are attached when `traverse` is true (default). Applies scope/type/tag filters and a relevance threshold.
    */
   async recall(query) {
     const db = this.requireDb();
@@ -1585,6 +1588,10 @@ var MemoryStore = class _MemoryStore {
       where.push(`${prefix}domain = ?`);
       params.push(query.domain);
     }
+    if (query.withoutCategory) {
+      where.push(`${prefix}category IS NOT ?`);
+      params.push(query.withoutCategory);
+    }
     return { whereSql: where.join(" AND "), params };
   }
   /**
@@ -1611,21 +1618,20 @@ var MemoryStore = class _MemoryStore {
         scored.push({ row, relevance: rel, matchedBy: "keyword" });
       }
     }
-    scored.sort((a, b) => {
-      const fa = a.relevance * a.row.weight;
-      const fb = b.relevance * b.row.weight;
-      return fb - fa;
-    });
+    const eligible = new Map(rows.map((r) => [r.id, r]));
+    const ranked = this.withCorrections(scored, (id) => eligible.get(id));
+    const rank = (c) => query.rankBy === "relevance" ? c.relevance : recallScore(c.relevance, c.row.weight);
+    ranked.sort((a, b) => rank(b) - rank(a));
     if (query.trace) {
-      query.trace.candidates = scored.slice(0, 25).map((c) => ({
+      query.trace.candidates = ranked.slice(0, 25).map((c) => ({
         id: c.row.id,
         relevance: c.relevance,
         weight: c.row.weight,
-        score: c.relevance * c.row.weight,
+        score: recallScore(c.relevance, c.row.weight),
         matchedBy: c.matchedBy
       }));
     }
-    const top = scored.slice(0, limit);
+    const top = ranked.slice(0, limit);
     if (top.length === 0) return [];
     return this.finalizeRecallResults(top, query.query, traverse, maxRelated);
   }
@@ -1655,23 +1661,49 @@ var MemoryStore = class _MemoryStore {
       if (relevance < threshold) continue;
       scored.push({ row: rows[i], relevance, matchedBy: "keyword" });
     }
-    scored.sort((a, b) => {
-      const fa = a.relevance * a.row.weight;
-      const fb = b.relevance * b.row.weight;
-      return fb - fa;
-    });
+    const byId = db.prepare(`SELECT m.* FROM memories m WHERE m.id = ? AND ${mWhereSql}`);
+    const ranked = this.withCorrections(scored, (id) => byId.get(id, ...mParams));
+    const rank = (c) => query.rankBy === "relevance" ? c.relevance : recallScore(c.relevance, c.row.weight);
+    ranked.sort((a, b) => rank(b) - rank(a));
     if (query.trace) {
-      query.trace.candidates = scored.slice(0, 25).map((c) => ({
+      query.trace.candidates = ranked.slice(0, 25).map((c) => ({
         id: c.row.id,
         relevance: c.relevance,
         weight: c.row.weight,
-        score: c.relevance * c.row.weight,
+        score: recallScore(c.relevance, c.row.weight),
         matchedBy: c.matchedBy
       }));
     }
-    const top = scored.slice(0, limit);
+    const top = ranked.slice(0, limit);
     if (top.length === 0) return [];
     return this.finalizeRecallResults(top, query.query, traverse, maxRelated);
+  }
+  /**
+   * A memory that was corrected gives its place to its correction, so a question
+   * that matches the old words gets the answer that holds now. `eligible` finds
+   * the correction if the question may see it; otherwise the old one stays.
+   */
+  withCorrections(scored, eligible) {
+    const newer = this.requireDb().prepare(
+      `SELECT r.source_id AS id FROM relationships r
+       JOIN memories m ON m.id = r.source_id AND m.status = 'active'
+       WHERE r.type = 'contradicts' AND r.target_id = ? ORDER BY r.created_at DESC LIMIT 1`
+    );
+    const out = /* @__PURE__ */ new Map();
+    for (const c of scored) {
+      let row = c.row;
+      const seen = /* @__PURE__ */ new Set([row.id]);
+      for (; ; ) {
+        const next = newer.get(row.id);
+        const found = next && !seen.has(next.id) ? eligible(next.id) : void 0;
+        if (!found) break;
+        seen.add(found.id);
+        row = found;
+      }
+      const was = out.get(row.id);
+      if (!was || was.relevance < c.relevance) out.set(row.id, { row, relevance: c.relevance, matchedBy: c.matchedBy });
+    }
+    return [...out.values()];
   }
   /**
    * Shared post-processing: build RecallResult objects, bump access_count +
@@ -1702,7 +1734,7 @@ var MemoryStore = class _MemoryStore {
       resultIds.add(memory.id);
       results.push({
         memory,
-        score: relevance * row.weight,
+        score: recallScore(relevance, row.weight),
         matchedBy,
         related: []
       });
@@ -1984,6 +2016,10 @@ var MemoryStore = class _MemoryStore {
               try {
                 this.db.prepare("UPDATE memories SET reinforcement_count = reinforcement_count + 1, updated_at = ? WHERE id = ?").run((/* @__PURE__ */ new Date()).toISOString(), higher.id);
                 this.db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run((/* @__PURE__ */ new Date()).toISOString(), lower.id);
+                this.db.prepare(
+                  `INSERT INTO memory_events (memory_id, action, reason, actor, detail, recorded_at)
+                     SELECT ?, 'reinforce', 'Another memory said the same', 'system', json_object('mergedFrom', id, 'session', CASE WHEN json_valid(source) THEN json_extract(source, '$.session') END), ? FROM memories WHERE id = ?`
+                ).run(higher.id, (/* @__PURE__ */ new Date()).toISOString(), lower.id);
                 merged.add(lower.id);
                 merges++;
               } catch {
@@ -2009,7 +2045,7 @@ var MemoryStore = class _MemoryStore {
     if (!this.db) return [];
     try {
       const rows = this.db.prepare(
-        "SELECT id, content, type, scope, weight, confidence, tags, domain, embedding, updated_at FROM memories WHERE status = 'active' AND type IN ('lesson_learned', 'contextual_note') ORDER BY updated_at DESC LIMIT 1000"
+        "SELECT id, content, type, scope, weight, confidence, tags, domain, embedding, updated_at FROM memories WHERE status = 'active' AND type IN ('lesson_learned', 'contextual_note') AND category IS NOT 'learned' ORDER BY updated_at DESC LIMIT 1000"
       ).all();
       const consolidated = /* @__PURE__ */ new Set();
       const consolidateStmt = this.db.prepare(
@@ -2778,7 +2814,8 @@ var BRAIN_EVENT_KINDS = [
   "decay.run",
   "arousal.change",
   "trait.drift",
-  "affect.record"
+  "affect.record",
+  "learn.asked"
 ];
 var KIND_SET = new Set(BRAIN_EVENT_KINDS);
 var ring = null;

@@ -1,7 +1,7 @@
 /**
  * Recall traces: run a recall through the real MemoryStore ranking and keep
  * an inspectable record of it — the query, the eligible scope, each
- * candidate's ranking components (relevance x stored weight), the selected
+ * candidate's ranking components (relevance and stored weight), the selected
  * records, the relationships traversed, and the exact context text the agent
  * would receive.
  *

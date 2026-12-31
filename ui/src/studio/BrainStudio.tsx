@@ -14,7 +14,7 @@ import TraceDialog from './TraceDialog';
 import { canCommand, useStudio, type EvalRun, type InspectRecord, type Knowledge, type RecallTrace, type SystemInfo } from './api';
 import { SYSTEM_COPY, SYSTEM_ORDER, SYSTEM_TYPES, codeFor, fmtDate, fmtPct, splitContent, systemOf, type SystemKey } from './systems';
 import { ago } from './service-api';
-import { DEMO_EVAL } from './demo';
+import { DEMO_EVAL, demoRules } from './demo';
 
 const CortexView = lazy(() => import('@/components/cortex/CortexView'));
 const NO_INSETS = { top: 70, right: 20, bottom: 60, left: 20 };
@@ -140,7 +140,8 @@ export default function BrainStudio() {
   // ---- stats ------------------------------------------------------------------
   const kList = knowledge.data?.knowledge ?? [];
   const activeK = kList.filter((k) => k.status === 'active').length;
-  const candK = kList.filter((k) => k.status === 'candidate' || k.status === 'needs_review').length;
+  const doubtK = kList.filter((k) => k.status === 'needs_review').length;
+  const hunchK = kList.filter((k) => k.status === 'candidate').length;
   const projects = countProjects(memories).filter((p) => p.name && p.count > 0).length;
   const archived = memories.length - active.length;
   const lastEval = live ? evals.data?.runs.find((r) => r.status === 'completed' && r.summary) : null;
@@ -204,10 +205,10 @@ export default function BrainStudio() {
           )}
         </div>
         <div>
-          <span>Rules in use</span>
+          <span>Rules believed</span>
           <strong>
-            {live ? activeK : 1}
-            <small>{live ? (candK ? `${candK} to review` : activeK ? 'approved by you' : 'none approved yet') : 'example'}</small>
+            {live ? activeK : demoRules(memories, edges).filter((k) => k.status === 'active').length}
+            <small>{live ? [doubtK && `${doubtK} in doubt`, hunchK && plural(hunchK, 'hunch', 'hunches')].filter(Boolean).join(', ') || (activeK ? 'none in doubt' : 'none formed yet') : 'example'}</small>
           </strong>
           <Icon name="layers" />
         </div>
@@ -502,9 +503,9 @@ const plural = (n: number, one: string, many: string) => `${n.toLocaleString()} 
 
 /** What a rule's status means for the memory it was made from. */
 const RULE_NOTE: Record<string, string> = {
-  active: 'PART OF A RULE IN USE',
-  candidate: 'PART OF A RULE TO REVIEW',
-  needs_review: 'PART OF A RULE TO REVIEW',
+  active: 'PART OF A RULE IT BELIEVES',
+  candidate: 'PART OF A HUNCH',
+  needs_review: 'PART OF A RULE IN DOUBT',
 };
 const ruleRank = (status: string) => (status === 'active' ? 0 : RULE_NOTE[status] ? 1 : 2);
 

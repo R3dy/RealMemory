@@ -38,7 +38,7 @@ export default function Activity() {
   const showSteps = hasSteps && params.get('view') === 'steps';
   const toggle = hasSteps ? (
     <button type="button" className="rm-btn" onClick={() => setParams(showSteps ? {} : { view: 'steps' }, { replace: true })}>
-      {showSteps ? 'All agents' : 'OpenCode, step by step'}
+      {showSteps ? 'All agents' : 'Step by step'}
     </button>
   ) : null;
   return showSteps ? <AgentLoop action={toggle} /> : <AgentActivity action={toggle} />;
@@ -199,7 +199,7 @@ function ActivityRow({ item, fresh }: { item: ActivityItem; fresh: boolean }) {
 }
 
 // ---------------------------------------------------------------------------
-// The OpenCode plugin's inner steps
+// The brain's inner steps, from the service and the OpenCode plugin
 
 const BADGE_CONFIG: Record<LivenessBadge, { label: string; cls: string; hint: string }> = {
   live: { label: 'LIVE', cls: 'is-live', hint: 'A step in the last 30 seconds' },
@@ -349,9 +349,9 @@ function AgentLoop({ action }: { action?: React.ReactNode }) {
         <header>
           <div className="flex items-start gap-3">
             <div className="min-w-0 flex-1">
-              <p className="rm-eyebrow">{isReplay ? 'Demo replay' : 'OpenCode plugin'}</p>
+              <p className="rm-eyebrow">{isReplay ? 'Demo replay' : 'Step by step'}</p>
               <h1 className="rm-display mt-3 text-[28px] leading-[1.05]">
-                Inside an OpenCode session<span className="dot">.</span>
+                Inside the brain<span className="dot">.</span>
               </h1>
             </div>
             <button type="button" className="rm-touch-btn mt-1" onClick={() => setHelp(true)} aria-label="How the loop works" aria-haspopup="dialog">
@@ -372,7 +372,7 @@ function AgentLoop({ action }: { action?: React.ReactNode }) {
         </div>
         <ActionSheet open={help} onClose={() => setHelp(false)} title="How the loop works">
           <p className="text-[15px] leading-[1.6] text-steel">
-            The RealMemory plugin for OpenCode reports each step: what it recalled, which repeat mistakes it stopped, and what it wrote down.
+            What it noticed in your agents' sessions, the warnings it gave, and what it wrote down. Sessions with the OpenCode plugin also show each recall.
           </p>
           <ol className="mt-5 flex flex-col gap-3">
             {STAGES.map((st, i) => {
@@ -398,12 +398,12 @@ function AgentLoop({ action }: { action?: React.ReactNode }) {
     <div className="safe-bottom mx-auto w-full max-w-[1320px] px-4 pb-16 pt-8 sm:px-8 sm:pt-12">
       <header className="flex flex-wrap items-end justify-between gap-6">
         <div className="max-w-[720px]">
-          <p className="rm-eyebrow">{isReplay ? 'Demo replay' : 'OpenCode plugin'}</p>
+          <p className="rm-eyebrow">{isReplay ? 'Demo replay' : 'Step by step'}</p>
           <h1 className="rm-display mt-4 text-[clamp(34px,4.6vw,60px)]">
-            Inside an OpenCode session<span className="dot">.</span>
+            Inside the brain<span className="dot">.</span>
           </h1>
           <p className="mt-4 max-w-[560px] text-[15px] leading-[1.65] text-dim">
-            The RealMemory plugin for OpenCode reports each step: what it recalled, which repeat mistakes it stopped, and what it wrote down.
+            What it noticed in your agents' sessions, the warnings it gave, and what it wrote down. Sessions with the OpenCode plugin also show each recall.
           </p>
         </div>
         <div className="flex flex-col items-start gap-2 sm:items-end">
@@ -510,7 +510,7 @@ function ContextWindow({ ev }: { ev?: BrainEvent }) {
   );
 }
 
-function Empty({ text = 'Waiting for the next step. Start a session in OpenCode and it shows up here.', to }: { text?: string; to?: { href: string; label: string } }) {
+function Empty({ text = 'Waiting for the next step. It shows up here when a command fails or the brain learns something.', to }: { text?: string; to?: { href: string; label: string } }) {
   return (
     <div className="grid flex-1 place-items-center px-6 py-14 text-center">
       <div>

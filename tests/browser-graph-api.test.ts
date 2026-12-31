@@ -7,6 +7,7 @@ import type { Server } from "node:http";
 import { MemoryStore } from "../src/store";
 import { startBrowserServer } from "../src/browser/server";
 import { generateUlid } from "../src/db/ulid";
+import type { AddressInfo } from "node:net";
 
 let tempDir: string;
 let server: Server;
@@ -29,11 +30,11 @@ function request(path: string): Promise<{ status: number; body: string }> {
 
 beforeEach(async () => {
   tempDir = mkdtempSync(join(tmpdir(), "realmemory-ga-"));
-  port = 30000 + Math.floor(Math.random() * 10000);
   store = new MemoryStore({ storagePath: uniqueDbPath(), projectId: "test-project", embeddingModel: null });
   await store.init();
-  server = startBrowserServer(store, { port });
+  server = startBrowserServer(store, { port: 0 });
   await new Promise<void>((resolve) => server.once("listening", resolve));
+  port = (server.address() as AddressInfo).port;
 });
 
 afterEach(async () => {

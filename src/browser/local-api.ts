@@ -40,10 +40,10 @@ import {
   knowledgeVersions,
   listKnowledge,
   listRuns,
-  promoteKnowledge,
   rejectKnowledge,
-  reviseKnowledge,
   runConsolidation,
+  settleKnowledge,
+  weigh,
 } from "../knowledge";
 import {
   cancelEvaluation,
@@ -82,7 +82,7 @@ export const MEMORY_SYSTEMS: Record<string, { label: string; types: MemoryType[]
   procedural: {
     label: "Procedural",
     types: ["task_pattern", "lesson_learned"],
-    description: "How to act: task patterns, promoted knowledge and lessons learned from mistakes.",
+    description: "How to act: task patterns, rules the brain believes and lessons learned from mistakes.",
   },
   working: {
     label: "Working",
@@ -316,7 +316,7 @@ export async function handleStudioRead(pathname: string, url: URL, res: ServerRe
 
   if (pathname === "/api/knowledge") {
     const all = url.searchParams.get("history") === "1";
-    send(res, 200, { knowledge: listKnowledge(db, { includeHistory: all }), runs: listRuns(db, 10) });
+    send(res, 200, { knowledge: listKnowledge(db, { includeHistory: all }).map((k) => ({ ...k, standing: weigh(db, k) })), runs: listRuns(db, 10) });
     return true;
   }
   const know = pathname.match(/^\/api\/knowledge\/([A-Za-z0-9_.-]+)$/);
@@ -326,14 +326,15 @@ export async function handleStudioRead(pathname: string, url: URL, res: ServerRe
       send(res, 404, { error: "Knowledge not found" });
       return true;
     }
-    const ids = [...new Set([...k.sourceIds, ...k.counterexamples.map((c) => c.memoryId), ...k.exceptions.map((c) => c.memoryId)])];
+    const standing = weigh(db, k);
+    const ids = [...new Set([...k.sourceIds, ...standing.against.map((c) => c.memoryId), ...k.counterexamples.map((c) => c.memoryId), ...k.exceptions.map((c) => c.memoryId)])];
     const sources = ids.map((id) => {
       const m = readAnyMemory(store, id);
       return m
         ? { id: m.id, content: m.content, type: m.type, scope: m.scope, domain: m.domain ?? null, status: m.status, createdAt: m.createdAt, weight: m.weight }
         : { id, missing: true };
     });
-    send(res, 200, { knowledge: k, versions: knowledgeVersions(db, k.lineage), sources });
+    send(res, 200, { knowledge: { ...k, standing }, versions: knowledgeVersions(db, k.lineage), sources });
     return true;
   }
 
@@ -406,6 +407,9 @@ const id = (v: unknown) => {
   return s;
 };
 
+/** Commands after which a rule may stand differently. */
+const CHANGES_EVIDENCE = new Set(["store", "relate", "reinforce", "archive", "restore", "purge", "knowledge-reject"]);
+
 export async function handleCommand(
   name: string,
   req: IncomingMessage,
@@ -427,6 +431,8 @@ export async function handleCommand(
   }
   try {
     const out = await runCommand(name, body, store);
+    // What changed here can make the brain believe a rule or doubt one. The change itself is already stored.
+    if (CHANGES_EVIDENCE.has(name)) await settleKnowledge(store).catch(() => undefined);
     if (out === undefined) send(res, 404, { error: `Unknown command: ${name}` });
     else send(res, 200, out);
   } catch (e) {
@@ -504,17 +510,8 @@ async function runCommand(name: string, b: Record<string, unknown>, store: Memor
       const view = ids?.length && store.browsesAllProjects ? store.forProject(projectOfMemories(store, ids)) : projectView(store, b.projectId);
       return runConsolidation(view, { ids, domain: str(b.domain) || undefined });
     }
-    case "knowledge-revise":
-      return reviseKnowledge(store, id(b.id), {
-        title: str(b.title) || undefined,
-        when: typeof b.when === "string" ? b.when : undefined,
-        then: typeof b.then === "string" ? b.then : undefined,
-        steps: Array.isArray(b.steps) ? b.steps.map(String) : undefined,
-      });
-    case "knowledge-promote":
-      return promoteKnowledge(store, id(b.id), str(b.reason));
     case "knowledge-reject":
-      return rejectKnowledge(store, id(b.id), str(b.reason));
+      return rejectKnowledge(store, id(b.id), str(b.reason).slice(0, 1000), str(b.instead).slice(0, 4000));
     case "eval-start": {
       const taskSet = loadTaskSet(str(b.taskSet));
       let provider = testProvider;

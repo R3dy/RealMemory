@@ -33,6 +33,7 @@ export function whoDid(actor: string): string {
   if (actor === 'ui') return 'You, in this app';
   if (actor === 'onboarding') return 'Project onboarding';
   if (actor === 'system') return 'RealMemory';
+  if (actor === 'brain') return 'RealMemory, by itself';
   const m = actor.match(/^agent(?::[^@]*)?(?:@(.+))?$/);
   return m ? clientName(m[1]) : actor;
 }
@@ -53,6 +54,8 @@ export function describeActivity(a: ActivityItem, lookup: (id: string) => Memory
       return { verb: 'Confirmed', text: `Confirmed ${what}`, detail: about };
     case 'deweight':
       return { verb: 'Weakened', text: a.text?.startsWith('superseded by') ? 'A newer memory corrects it' : a.text || `Weakened ${what}`, detail: about };
+    case 'update':
+      return { verb: 'Updated', text: `Updated ${what}`, detail: about };
     case 'relate':
       return { verb: 'Linked', text: 'Linked two memories', detail: about };
     case 'archive':
@@ -62,7 +65,7 @@ export function describeActivity(a: ActivityItem, lookup: (id: string) => Memory
     case 'purge':
       return { verb: 'Deleted', text: 'Permanently deleted a memory', detail: null };
     case 'knowledge':
-      return { verb: 'Rule', text: 'Put a rule into use', detail: about };
+      return { verb: 'Rule', text: 'Started to believe a rule', detail: about };
     default:
       return { verb: a.kind, text: `${a.kind}: ${what}`, detail: about };
   }

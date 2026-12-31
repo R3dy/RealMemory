@@ -12,6 +12,7 @@ import { callSummaryProvider } from "../summarize";
 import { McpHttpService } from "./mcp-http";
 import { loadOrInitSettings, saveSettings, storeConfigFrom, publicSettings, applySettingsPatch, processingProvider, type ServiceSettings } from "./settings";
 import { writeState, clearState, readState, pidAlive, ping } from "./control";
+import { LearningService } from "./learning";
 import { runMaintenance, lastMaintenance, scheduleFirstMaintenance } from "./maintenance";
 import { autostartStatus, enableAutostart, disableAutostart } from "./autostart";
 import { createAccessToken, listAccessTokens, revokeAccessToken, localToken } from "./auth";
@@ -70,7 +71,8 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
   localToken(); // make sure the bridge and CLI have a token to read
 
   const inhibition = (): InhibitionLevel => (root.settings.brain?.inhibition as InhibitionLevel | undefined) ?? "block";
-  const mcp = new McpHttpService(root, { inhibition });
+  const learning = new LearningService(root);
+  const mcp = new McpHttpService(root, { inhibition, learning });
   const startedAt = new Date().toISOString();
   let restartRequired: string[] = [];
   let remoteServer: Server | null = null;
@@ -132,7 +134,7 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
     if (maintenanceTimer) clearInterval(maintenanceTimer);
     maintenanceTimer = null;
     if (!settings.maintenance.enabled) return;
-    maintenanceTimer = setInterval(() => void runMaintenance(root).catch(() => undefined), settings.maintenance.intervalHours * 3600_000);
+    maintenanceTimer = setInterval(() => void runMaintenance(root, { useModel: settings.maintenance.useModel }).catch(() => undefined), settings.maintenance.intervalHours * 3600_000);
     maintenanceTimer.unref();
   };
 
@@ -143,6 +145,7 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
     stopping = true;
     console.error("[realmemory] service stopping");
     if (maintenanceTimer) clearInterval(maintenanceTimer);
+    await Promise.race([learning.stop(), new Promise((r) => setTimeout(r, 2000))]).catch(() => undefined);
     try {
       await mcp.closeAll();
     } catch {
@@ -232,6 +235,10 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
     }
     if (pathname === "/api/service/tokens") {
       sendJson(res, 200, { tokens: listAccessTokens(db) });
+      return true;
+    }
+    if (pathname === "/api/service/learning") {
+      sendJson(res, 200, { enabled: settings.learning.readSessionLogs, ...learning.status() });
       return true;
     }
     if (pathname === "/api/service/sessions") {
@@ -327,6 +334,8 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
         if (embedChanged && !restartRequired.includes("embedding")) restartRequired = [...restartRequired, "embedding"];
         if (remoteChanged) await startRemote();
         scheduleMaintenance();
+        if (settings.learning.readSessionLogs) learning.start();
+        else await learning.stop();
         return { settings: publicSettings(settings), restartRequired, remote: remoteState };
       }
       case "service-test-model": {
@@ -345,8 +354,14 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
       }
       case "service-token-revoke":
         return { revoked: revokeAccessToken(db, str(b.id)) };
+      case "service-learning-erase":
+        await learning.erase();
+        return { erased: true };
+      case "service-learning-forget":
+        if (!(await learning.forget(str(b.id), str(b.text)))) throw new Error("This lesson changed or is gone. Look at the list again.");
+        return { forgotten: true };
       case "service-maintenance-run":
-        return runMaintenance(root);
+        return runMaintenance(root, { useModel: settings.maintenance.useModel });
       case "service-autostart":
         return b.enabled === true ? enableAutostart(process.execPath, binPath()) : disableAutostart();
       case "service-restart": {
@@ -432,7 +447,8 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
 
   await startRemote();
   scheduleMaintenance();
-  scheduleFirstMaintenance(root, () => settings.maintenance.enabled);
+  scheduleFirstMaintenance(root, () => settings.maintenance.enabled, { useModel: () => settings.maintenance.useModel });
+  if (settings.learning.readSessionLogs) learning.start();
   console.error(`[realmemory] service ${VERSION} ready: app and MCP at http://127.0.0.1:${port} (brain ${settings.brainName}, store ${settings.storagePath})`);
 }
 

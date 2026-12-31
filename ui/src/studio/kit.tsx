@@ -365,3 +365,7 @@ export function NeedsService({ children, title }: { children: ReactNode; title: 
   );
 }
 
+/** Lessons quote commands in backticks. */
+export function inCode(text: string) {
+  return text.split(/`([^`]+)`/).map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
+}

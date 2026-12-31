@@ -10,6 +10,8 @@ import { codeFor, fmtTime } from './systems';
 
 type Action = 'reinforce' | 'deweight' | 'archive' | 'restore' | 'purge' | 'relate' | null;
 
+/** What the brain makes of a rule this memory belongs to. */
+const RULE_STATUS: Record<string, string> = { active: 'believed', candidate: 'hunch', needs_review: 'in doubt', superseded: 'replaced', rejected: 'wrong', retired: 'no longer used' };
 const SOURCE_LABEL: Record<string, string> = { session: 'Session', ref: 'Reference', refType: 'Reference type' };
 
 const ACTION_COPY: Record<Exclude<Action, null>, { title: string; verb: string; help: string }> = {
@@ -174,7 +176,7 @@ function MemoryDialogInner({ id, onClose }: { id: string | null; onClose: () => 
                     <li>its text in {reach.recallTraces} recall trace{reach.recallTraces === 1 ? '' : 's'} (redacted) and {reach.lifecycleEvents} audit entr{reach.lifecycleEvents === 1 ? 'y' : 'ies'} (details cleared)</li>
                     {reach.knowledge.length > 0 && (
                       <li>
-                        support for {reach.knowledge.map((k) => k.code).join(', ')}: {reach.knowledge.length === 1 ? 'it is' : 'they are'} taken out of recall and held for review
+                        support for {reach.knowledge.map((k) => k.code).join(', ')}: {reach.knowledge.length === 1 ? 'it is' : 'they are'} put in doubt, so agents stop getting {reach.knowledge.length === 1 ? 'it' : 'them'}
                       </li>
                     )}
                   </ul>
@@ -225,7 +227,7 @@ function MemoryDialogInner({ id, onClose }: { id: string | null; onClose: () => 
                         <button type="button" className="rm-linkish" onClick={() => { onClose(); navigate(`/forge?k=${k.id}`); }}>
                           {k.code} v{k.version}
                         </button>{' '}
-                        {k.title} <span className="rm-muted">({k.role}, {k.status.replace('_', ' ')})</span>
+                        {k.title} <span className="rm-muted">({k.role}, {RULE_STATUS[k.status] ?? k.status})</span>
                       </li>
                     ))}
                   </ul>

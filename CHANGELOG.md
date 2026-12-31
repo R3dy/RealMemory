@@ -2,6 +2,12 @@
 
 ### Unreleased
 
+- **RealMemory decides for itself what to believe.** Rules on the Knowledge page no longer wait for approval. A rule is a hunch until two separate sessions show it, then agents get it. It goes into doubt the moment a memory behind it is corrected or removed, and agents stop getting it. You can still say a rule is wrong at any time. Drafts you already had start as hunches, or in doubt.
+  - Rules form in the background, from memories grouped by meaning. By default only when sessions say nearly the same thing. **Settings > Maintenance > Find rules with the processing model** lets it see the same rule in different words. It is off until you turn it on, because it sends memory text to your provider.
+  - The Knowledge page is a map: what is believed, in doubt and suspected, above the memories each one came from. There is a list view too.
+- **It learns from commands that fail, without being told.** Turn it on under **Learning** and it reads the session logs that Claude Code keeps on your machine, notices what keeps going wrong across sessions, and warns the next agent. Off by default. Secrets are masked, a lesson stays in the project it was seen in, and any lesson can be forgotten. The method and its results, failed runs included, are in `bench/replay/`.
+- **Recall puts what fits first.** Often-used memories crowded out the answer. A corrected memory now gives its place to its correction.
+- **For API readers.** The commands `knowledge-promote` and `knowledge-revise` are gone. `/api/knowledge` gains `standing` on each rule. `get_memory` no longer returns the embedding.
 - **Say it once.** What you asked for no longer fades. Preferences have no age, are never archived for age, and `get_context` gives every session all of them in full. Before, a session got the eight strongest, and because new ones start weak, something you told one agent might never reach the next. What replaces a preference lasts as long, so an old wish can't come back.
 - **What the app says is now what it does.** Every label, option and number was checked against the code and a real brain with many projects, and the false ones are gone:
   - The map had "This project only", though the page belongs to no project. It now lists your projects by name. Memories are grouped by project, where the map called nearly all of them "unsorted", and by kind once you pick one.

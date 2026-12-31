@@ -147,7 +147,7 @@ export interface PublicSettings {
   remote: { enabled: boolean; host: string; port: number; publicUrl?: string; tlsCert?: string; tlsKey?: string };
   embedding: { mode: 'local' | 'remote' | 'off'; model: string; apiUrl?: string; apiKeySet: boolean; apiKeyHint: string | null };
   processing: { provider: 'none' | 'anthropic' | 'openai' | 'openrouter' | 'openai-compatible'; model: string; apiUrl?: string; apiKeySet: boolean; apiKeyHint: string | null };
-  maintenance: { enabled: boolean; intervalHours: number };
+  maintenance: { enabled: boolean; intervalHours: number; useModel: boolean };
   bridgeAutoStart: boolean;
   importedFrom?: string;
 }
@@ -170,4 +170,34 @@ export function uptime(seconds: number): string {
   const h = Math.floor(m / 60);
   if (h < 48) return `${h} h ${m % 60} min`;
   return `${Math.floor(h / 24)} days`;
+}
+
+/** What the brain noticed by itself (src/service/learning.ts). */
+export interface LearnedLesson {
+  id: string;
+  stage: 'confirmed' | 'quiet';
+  text: string;
+  /** Null when it holds in every project. */
+  project: { id: string | null; name: string } | null;
+  times: number;
+  sessions: number;
+  right: number;
+  wrong: number;
+  explained: boolean;
+  memoryId: string | null;
+  lastSeen: string | null;
+  evidence: Array<{ at: string; project: string; command: string; error: string }>;
+}
+
+export interface LearningStatus {
+  enabled: boolean;
+  state: 'off' | 'starting' | 'watching';
+  progress: { step: string; done: number; of: number } | null;
+  error: string | null;
+  source: string;
+  actionsKept: number;
+  sessions: number;
+  live: { since: string | null; actions: number; mistakes: number; repeats: number; caught: number; right: number; wrong: number; told: number };
+  questions: { asked: number; answered: number };
+  lessons: LearnedLesson[];
 }

@@ -5,7 +5,7 @@ import { archiveLine, daysUntilArchive, halfLifeDays, headlineOf, strengthOf } f
 import { useUiStore } from '@/lib/ui-store';
 import { useMemories } from '@/lib/use-memories';
 import { cn } from '@/lib/utils';
-import { useStudio, type Knowledge } from '@/studio/api';
+import { useStudio } from '@/studio/api';
 import { ago, type ServiceStatus } from '@/studio/service-api';
 
 /**
@@ -22,7 +22,6 @@ const plural = (n: number, one: string, many: string) => `${n.toLocaleString()} 
 export default function Health() {
   const { memories } = useMemories();
   const status = useStudio<ServiceStatus>('/api/service/status');
-  const knowledge = useStudio<{ knowledge: Knowledge[] }>('/api/knowledge');
 
   const h = useMemo(() => {
     const active = memories.filter((m) => m.status === 'active');
@@ -50,7 +49,6 @@ export default function Health() {
 
   const upkeep = status.data?.maintenance;
   const last = upkeep?.last;
-  const waiting = (knowledge.data?.knowledge ?? []).filter((k) => k.status === 'candidate' || k.status === 'needs_review').length;
 
   return (
     <div className="safe-bottom mx-auto w-full max-w-[1320px] px-4 pb-20 pt-8 sm:px-8 sm:pt-12">
@@ -72,7 +70,7 @@ export default function Health() {
           value={last ? ago(last.finishedAt) : '–'}
           note={
             last
-              ? `${last.errors.length ? `${plural(last.errors.length, 'step', 'steps')} failed. ` : ''}Merged ${plural(last.duplicatesMerged, 'duplicate', 'duplicates')}, formed ${plural(last.rulesFormed, 'rule', 'rules')}.${upkeep?.enabled ? ` Runs every ${upkeep.intervalHours} h.` : ' Switched off in Settings.'}`
+              ? `${last.errors.length ? `${plural(last.errors.length, 'step', 'steps')} failed. ` : ''}Merged ${plural(last.duplicatesMerged, 'duplicate', 'duplicates')}, formed or reworded ${plural(last.rulesFormed, 'rule', 'rules')}.${upkeep?.enabled ? ` Runs every ${upkeep.intervalHours} h.` : ' Switched off in Settings.'}`
               : getDataSourceInfo().mode === 'live'
                 ? 'The background clean-up has not run yet.'
                 : 'Only a running RealMemory service cleans up.'
@@ -80,15 +78,10 @@ export default function Health() {
         />
       </section>
 
-      {(waiting > 0 || h.noProject > 0) && (
+      {h.noProject > 0 && (
         <section className="mt-12">
           <h2 className="text-[20px] font-semibold text-hi">Needs you</h2>
           <ul className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">
-            {waiting > 0 && (
-              <Todo to="/forge" title={`${plural(waiting, 'rule', 'rules')} to review`}>
-                Drafted from what your memories have in common. Agents don't get {waiting === 1 ? 'it' : 'them'} until you approve.
-              </Todo>
-            )}
             {h.noProject > 0 && (
               <Todo to="/atlas?project=" title={`${plural(h.noProject, 'memory', 'memories')} without a project`}>
                 Nobody recorded where {h.noProject === 1 ? 'it' : 'they'} came from. Look through {h.noProject === 1 ? 'it' : 'them'} and archive what is no longer true.

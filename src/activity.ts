@@ -45,7 +45,7 @@ const MAX_IDS = 20;
 const SAME_RUN_MS = 60_000;
 /** A report saves a memory and links it in one step. */
 const SAME_SAVE_MS = 5_000;
-const BULK_ACTORS = new Set(["onboarding", "system"]);
+const BULK_ACTORS = new Set(["onboarding", "system", "brain"]);
 
 /** The latest activity plus totals for the last seven days. Reads only. */
 export function readActivity(db: DbConnection, limit = 60, now = Date.now()): Activity {

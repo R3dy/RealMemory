@@ -11,9 +11,12 @@
  *    excluded from recall (status = 'archived') and can be restored.
  *  - purge removes the row, its FTS entry, its embedding, its relationships,
  *    and redacts its content from recall traces and lifecycle events. Derived
- *    knowledge that cited it is moved to `needs_review` and taken out of
- *    recall until someone re-reviews it. It does not erase backups or copies
- *    of the database file made outside RealMemory.
+ *    knowledge that cited it is put in doubt and taken out of recall. It does
+ *    not erase backups or copies of the database file made outside RealMemory.
+ *
+ * Archiving or correcting a memory also puts every rule built on it in doubt,
+ * at once: the brain does not keep telling agents something it has reason to
+ * think is wrong. `knowledge.ts` decides when a rule is believed again.
  */
 
 import type { DbConnection } from "./db/connection";
@@ -29,6 +32,7 @@ export type LifecycleAction =
   | "archive"
   | "restore"
   | "purge"
+  | "update"
   | "knowledge";
 
 export interface MemoryEvent {
@@ -203,6 +207,7 @@ export async function storeMemory(store: MemoryStore, input: StoreInput, reason?
     type: memory.type,
     scope: memory.scope,
     after: snapshot(memory),
+    ...(input.source?.session ? { session: input.source.session } : {}),
   }, actor);
   return memory;
 }
@@ -220,10 +225,12 @@ export async function relateMemories(
   const detail = { relationshipId: rel.id, type, sourceId, targetId };
   recordEvent(db, sourceId, "relate", reason?.trim() || null, { ...detail, direction: "outgoing" }, actor);
   recordEvent(db, targetId, "relate", reason?.trim() || null, { ...detail, direction: "incoming" }, actor);
+  if (type === "contradicts") transaction(db, () => doubtKnowledge(db, targetId, "corrected"));
   return rel;
 }
 
-export async function reinforceMemory(store: MemoryStore, id: string, reason: string, actor = "ui"): Promise<Memory> {
+/** Confirm a memory. `session` is the agent session that did, when one did: it is evidence that the memory holds. */
+export async function reinforceMemory(store: MemoryStore, id: string, reason: string, actor = "ui", session?: string): Promise<Memory> {
   const why = requireReason(reason);
   const prev = readAnyMemory(store, id);
   if (!prev || prev.status !== "active") throw new MemoryNotFoundError(id);
@@ -232,7 +239,7 @@ export async function reinforceMemory(store: MemoryStore, id: string, reason: st
     reinforce: true,
     metadata: { reinforced: [...history, { date: nowIso(), context: why }] },
   });
-  recordEvent(store.connection(), id, "reinforce", why, { before: snapshot(prev), after: snapshot(next) }, actor);
+  recordEvent(store.connection(), id, "reinforce", why, { before: snapshot(prev), after: snapshot(next), ...(session ? { session } : {}) }, actor);
   return next;
 }
 
@@ -266,12 +273,12 @@ export function archiveMemory(store: MemoryStore, id: string, reason: string, ac
   transaction(db, () => {
     db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run(nowIso(), id);
     recordEvent(db, id, "archive", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "archived" } }, actor);
-    flagKnowledge(db, id, `Source ${id} was archived: re-check that the rule still holds.`, false);
+    doubtKnowledge(db, id, "archived", why);
   });
   return readAnyMemory(store, id)!;
 }
 
-export function restoreMemory(store: MemoryStore, id: string, reason: string): Memory {
+export function restoreMemory(store: MemoryStore, id: string, reason: string, actor = "ui"): Memory {
   const why = requireReason(reason);
   const db = store.connection();
   const prev = readAnyMemory(store, id);
@@ -279,17 +286,21 @@ export function restoreMemory(store: MemoryStore, id: string, reason: string): M
   if (prev.status === "active") return prev;
   transaction(db, () => {
     db.prepare("UPDATE memories SET status = 'active', updated_at = ? WHERE id = ?").run(nowIso(), id);
-    recordEvent(db, id, "restore", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "active" } });
+    recordEvent(db, id, "restore", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "active" } }, actor);
+    // Bringing a rule's memory back says the rule is right after all.
+    db.prepare("UPDATE knowledge SET status = 'candidate', updated_at = ? WHERE memory_id = ? AND status IN ('rejected', 'retired')").run(nowIso(), id);
   });
   return readAnyMemory(store, id)!;
 }
 
+/** Every rule built on this memory, and the rule this memory states, if it states one. */
 function knowledgeCiting(db: DbConnection, id: string) {
   return (
     db
-      .prepare("SELECT id, code, title, status, source_ids, evidence, issues, memory_id FROM knowledge WHERE source_ids LIKE ?")
-      .all(`%"${id}"%`) as Array<Record<string, string>>
+      .prepare("SELECT id, code, title, status, source_ids, evidence, issues, memory_id FROM knowledge WHERE source_ids LIKE ? OR memory_id = ?")
+      .all(`%"${id}"%`, id) as Array<Record<string, string>>
   ).filter((k) => {
+    if (k.memory_id === id) return true;
     try {
       return (JSON.parse(k.source_ids) as string[]).includes(id);
     } catch {
@@ -298,23 +309,48 @@ function knowledgeCiting(db: DbConnection, id: string) {
   });
 }
 
+const DOUBT_WHY = {
+  corrected: "a memory behind it was corrected",
+  archived: "a memory behind it was archived",
+  purged: "a memory behind it was deleted",
+} as const;
+
+/** Rules the brain may still act on. The rest are history. */
+const OPEN = new Set(["candidate", "active", "needs_review"]);
+
 /**
- * Mark knowledge that cites `id` for review. With `remove`, the id is also
- * dropped from its sources and evidence, and the knowledge's retrievable
- * memory is archived so the rule stops shaping recall until re-reviewed.
+ * Something happened to memory `id`: put the rules built on it in doubt and
+ * stop giving them to agents. Archiving the memory a rule is stated in means
+ * the rule itself is wrong. A purge also takes the memory's words out of every
+ * rule, old versions included.
  */
-function flagKnowledge(db: DbConnection, id: string, issue: string, remove: boolean, purgedContent?: string): number {
+function doubtKnowledge(db: DbConnection, id: string, what: keyof typeof DOUBT_WHY, reason?: string, purgedContent?: string): number {
   const rows = knowledgeCiting(db, id);
   for (const k of rows) {
-    const issues = [...(JSON.parse(k.issues || "[]") as string[]), issue];
+    const isRule = k.memory_id === id;
+    const purged = what === "purged";
+    if (!purged && !OPEN.has(k.status)) continue;
     let sources = JSON.parse(k.source_ids) as string[];
-    let evidence = JSON.parse(k.evidence || "[]") as Array<{ memoryId?: string }>;
-    if (remove) {
-      sources = sources.filter((s) => s !== id);
-      evidence = evidence.filter((e) => e.memoryId !== id);
+    let evidence = JSON.parse(k.evidence || "[]") as Array<{ memoryId?: string; shows?: boolean }>;
+    // A memory that is only about the same subject does not hold the rule up.
+    const shown = evidence.filter((e) => e.shows);
+    const rests = isRule || shown.length === 0 || shown.some((e) => e.memoryId === id);
+    if (!purged && !rests) continue;
+    const doubted = OPEN.has(k.status) && rests;
+    const status = !doubted ? k.status : isRule && what !== "corrected" ? "rejected" : "needs_review";
+    const issues = JSON.parse(k.issues || "[]") as string[];
+    if (purged) {
+      if (isRule) {
+        db.prepare("UPDATE knowledge SET title = ?, pattern = '', when_text = '', then_text = '', steps = '[]' WHERE id = ?").run(REMOVED, k.id);
+      } else {
+        if (rests) issues.push("One of the memories behind it was deleted.");
+        sources = sources.filter((s) => s !== id);
+        evidence = evidence.filter((e) => e.memoryId !== id);
+        if (purgedContent) scrubKnowledgeText(db, k.id, k.memory_id, purgedContent);
+      }
+    } else if (isRule && what === "archived") {
+      issues.push(`Not true: ${reason ?? "its memory was archived"}`);
     }
-    const status = k.status === "retired" ? "retired" : "needs_review";
-    if (remove && purgedContent) scrubKnowledgeText(db, k.id, k.memory_id, purgedContent);
     db.prepare("UPDATE knowledge SET status = ?, issues = ?, source_ids = ?, evidence = ?, updated_at = ? WHERE id = ?").run(
       status,
       JSON.stringify(issues),
@@ -323,12 +359,17 @@ function flagKnowledge(db: DbConnection, id: string, issue: string, remove: bool
       nowIso(),
       k.id,
     );
-    if (remove && k.memory_id) {
-      db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ? AND status = 'active'").run(nowIso(), k.memory_id);
-      recordEvent(db, k.memory_id, "archive", `Knowledge ${k.code} lost source ${id} to a purge; held for review.`, { knowledgeId: k.id }, "system");
+    if (k.memory_id && doubted && !(isRule && what !== "corrected")) {
+      withdrawRule(db, k.memory_id, `Rule ${k.code} is in doubt: ${isRule ? "it was corrected" : DOUBT_WHY[what]}.`, k.id);
     }
   }
   return rows.length;
+}
+
+/** Stop giving agents a rule. Its memory and links are kept, so it can come back. */
+export function withdrawRule(db: DbConnection, memoryId: string, why: string, knowledgeId: string, actor = "brain"): void {
+  const { changes } = db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ? AND status = 'active'").run(nowIso(), memoryId) as { changes: number };
+  if (changes) recordEvent(db, memoryId, "archive", why, { knowledgeId }, actor);
 }
 
 const REMOVED = "[removed: source purged]";
@@ -338,6 +379,13 @@ function derivedFrom(field: string, purged: string): boolean {
   const f = field.replace(/…$/, "").trim();
   if (f.length < 12) return false;
   return purged.includes(f) || f.includes(purged.trim());
+}
+
+/** A rule as the memory agents read. */
+export function ruleText(k: { title: string; when: string; then: string; steps: string[] }): string {
+  const steps = k.steps.length ? ` Steps: ${k.steps.map((s, i) => `${i + 1}) ${s}`).join(" ")}` : "";
+  // Without a condition the rule is a memory's own words, and the title only repeats them.
+  return k.when ? `${k.title}. WHEN ${k.when} THEN ${k.then}${steps}` : `${k.then}${steps}`;
 }
 
 /**
@@ -350,16 +398,15 @@ function scrubKnowledgeText(db: DbConnection, knowledgeId: string, memoryId: str
   const steps = (JSON.parse(k.steps || "[]") as string[]).map((x) => (derivedFrom(x, purged) ? REMOVED : x));
   const then = derivedFrom(k.then_text, purged) ? REMOVED : k.then_text;
   const when = derivedFrom(k.when_text, purged) ? REMOVED : k.when_text;
-  db.prepare("UPDATE knowledge SET then_text = ?, when_text = ?, steps = ? WHERE id = ?").run(then, when, JSON.stringify(steps), knowledgeId);
-  if (memoryId) {
-    const stepText = steps.length ? ` Steps: ${steps.map((x, i) => `${i + 1}) ${x}`).join(" ")}` : "";
-    db.prepare("UPDATE memories SET content = ? WHERE id = ?").run(`${k.title}. WHEN ${when} THEN ${then}${stepText}`, memoryId);
-  }
+  const title = derivedFrom(k.title, purged) ? REMOVED : k.title;
+  const pattern = derivedFrom(k.pattern, purged) ? REMOVED : k.pattern;
+  db.prepare("UPDATE knowledge SET title = ?, pattern = ?, then_text = ?, when_text = ?, steps = ? WHERE id = ?").run(title, pattern, then, when, JSON.stringify(steps), knowledgeId);
+  if (memoryId) db.prepare("UPDATE memories SET content = ? WHERE id = ?").run(ruleText({ title, when, then, steps }), memoryId);
 }
 
 export function purgeReach(store: MemoryStore, id: string): PurgeReach {
   const db = store.connection();
-  const row = db.prepare("SELECT id, status FROM memories WHERE id = ?").get(id) as { id: string; status: string } | undefined;
+  const row = readAnyMemory(store, id);
   const count = (sql: string, ...p: unknown[]) => Number((db.prepare(sql).get(...p) as { c: number } | undefined)?.c ?? 0);
   const retention = store.settings.brain?.eventRetention ?? 20000;
   return {
@@ -376,6 +423,7 @@ export function purgeReach(store: MemoryStore, id: string): PurgeReach {
       "Backups or copies of the database file made outside RealMemory are not touched.",
       `The brain-event telemetry tape keeps this id (never its content) until it rotates out (last ${retention} events).`,
       "SQLite may keep freed pages on disk until the database is vacuumed.",
+      ...(row?.metadata.learnedBy === "brain" ? ["The brain keeps the masked commands it learned this from until you delete them on the Learning page. It will not bring this lesson back."] : []),
     ],
   };
 }
@@ -394,7 +442,7 @@ export function purgeMemory(store: MemoryStore, id: string, confirm: string): Pu
     db.prepare("DELETE FROM memories WHERE id = ?").run(id); // FTS row goes via trigger; embedding lives in the row
     redactTraces(db, id, content);
     db.prepare("UPDATE memory_events SET detail = ? WHERE memory_id = ?").run(JSON.stringify({ redacted: true }), id);
-    knowledgeFlagged = flagKnowledge(db, id, `Source ${id} was purged: evidence removed, rule held for review.`, true, content);
+    knowledgeFlagged = doubtKnowledge(db, id, "purged", undefined, content);
     recordEvent(db, id, "purge", "Explicit purge", {
       relationshipsRemoved: reach.relationships,
       knowledgeFlagged,

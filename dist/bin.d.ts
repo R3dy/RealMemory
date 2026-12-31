@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { parseResetScope } from './traits.js';
-import './store-sMC9Tpxs.js';
+import './store-mSysMP0c.js';
 import './types.js';
 
 /**

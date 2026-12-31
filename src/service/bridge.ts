@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -90,6 +91,8 @@ export async function runBridge(opts: BridgeOptions = {}): Promise<void> {
     }
   }
   const url = bridgeUrl(base, opts, local);
+  // One bridge is one agent at work, however often it has to reconnect.
+  url.searchParams.set("run", randomUUID());
   log(`relaying to ${url.origin}${url.pathname}`);
 
   const stdio = new StdioServerTransport();

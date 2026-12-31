@@ -7,8 +7,8 @@
  * 127.0.0.1 / localhost; everywhere else the Studio is read-only.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getDataSourceInfo, initDataSource } from '@/lib/data';
-import { useUiStore } from '@/lib/ui-store';
+import { getDataSourceInfo, initDataSource } from '../lib/data';
+import { useUiStore } from '../lib/ui-store';
 
 export function apiBase(): string {
   return getDataSourceInfo().baseUrl ?? '';
@@ -224,6 +224,19 @@ export interface EvidenceNote {
   memoryId: string;
   note: string;
   role: string;
+  /** This memory shows the rule by itself. */
+  shows?: boolean;
+}
+
+/** Where a rule stands on the evidence stored right now. */
+export interface Standing {
+  stand: 'hunch' | 'belief' | 'doubt';
+  /** Separate sessions that show it. */
+  sessions: number;
+  needed: number;
+  vouched: boolean;
+  against: EvidenceNote[];
+  why: string;
 }
 
 export interface Knowledge {
@@ -249,6 +262,7 @@ export interface Knowledge {
   memoryId: string | null;
   runId: string | null;
   supersedes: string | null;
+  standing?: Standing;
   createdAt: string;
   updatedAt: string;
 }
@@ -258,7 +272,7 @@ export interface ConsolidationRun {
   scope: { ids?: string[] | null; domain?: string | null; projectId?: string | null };
   status: string;
   method: string;
-  summary: { sources?: number; groups?: number; created?: number; versioned?: number; unchanged?: number; needsReview?: number };
+  summary: { sources?: number; groups?: number; created?: number; versioned?: number; unchanged?: number; noRule?: number };
   error: string | null;
   createdAt: string;
   finishedAt: string | null;

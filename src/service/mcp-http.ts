@@ -9,6 +9,7 @@ import { verifyBearer, type Principal } from "./auth";
 import { createAgentTools, SERVER_INSTRUCTIONS, type AgentSession, type AgentTool } from "./agent-tools";
 import { getProfile, getProject } from "./projects";
 import type { InhibitionLevel } from "../reflex";
+import type { LearningService } from "./learning";
 
 const MAX_MCP_BODY = 1024 * 1024;
 
@@ -71,7 +72,7 @@ export class McpHttpService {
 
   constructor(
     private root: MemoryStore,
-    opts: { inhibition?: () => InhibitionLevel } = {},
+    private opts: { inhibition?: () => InhibitionLevel; learning?: LearningService } = {},
   ) {
     this.tools = createAgentTools(root, opts);
   }
@@ -132,11 +133,11 @@ export class McpHttpService {
     const pathProject = decodeURIComponent(url.pathname.slice("/mcp".length).replace(/^\/+/, "").split("/")[0] ?? "");
     const wanted = pathProject || url.searchParams.get("project") || (principal.kind === "token" ? principal.projectId : null) || null;
     let projectId: string | null = null;
+    // The stdio bridge passes what it found in the agent's folder: the
+    // normalized git remote and (local only) the folder path.
+    const path = via === "local" ? url.searchParams.get("path") : null;
     if (!wanted) {
-      // The stdio bridge passes what it found in the agent's folder: the
-      // normalized git remote and (local only) the folder path.
       const remote = url.searchParams.get("remote");
-      const path = via === "local" ? url.searchParams.get("path") : null;
       const hit = (remote && getProject(db, `git:${remote}`)) || (path && getProject(db, `path:${path}`)) || null;
       if (hit) projectId = hit.id;
     }
@@ -152,13 +153,17 @@ export class McpHttpService {
     const profile = projectId ? getProfile(db, projectId, profileWanted) : null;
     if (projectId && profileWanted && !profile) return rpcError(res, 404, `Unknown agent profile "${profileWanted}".`);
 
+    // The bridge names its own process, so reconnecting does not look like another agent.
+    const run = url.searchParams.get("run");
     const session: AgentSession = {
       id: "",
+      run: run && /^[\w-]{8,64}$/.test(run) ? run : null,
       via,
       principal,
       projectId,
       profileSlug: profile?.slug ?? null,
       client: null,
+      folder: path,
     };
     const server = this.buildServer(session);
     const transport = new StreamableHTTPServerTransport({
@@ -195,7 +200,11 @@ export class McpHttpService {
       const tool = this.tools.find((t) => t.name === request.params.name);
       if (!tool) return { content: [{ type: "text", text: `Unknown tool: ${request.params.name}` }], isError: true };
       try {
-        const text = await tool.handler((request.params.arguments ?? {}) as Record<string, unknown>, session);
+        const input = (request.params.arguments ?? {}) as Record<string, unknown>;
+        const answer = await tool.handler(input, session);
+        // The brain may have a question about something this agent just went through.
+        const question = await this.opts.learning?.question(session, tool.name, callIdOf(request.params._meta)).catch(() => null);
+        const text = question ? `${answer}\n\n${question}` : answer;
         if (session.id) {
           const now = new Date().toISOString();
           this.root
@@ -224,6 +233,12 @@ export class McpHttpService {
     }
     this.sessions.clear();
   }
+}
+
+/** The id Claude Code gives a tool call. Its session log carries the same one. */
+function callIdOf(meta: Record<string, unknown> | undefined): string | null {
+  const id = meta?.["claudecode/toolUseId"];
+  return typeof id === "string" ? id : null;
 }
 
 function samePrincipal(a: Principal, b: Principal): boolean {
