@@ -601,12 +601,12 @@ function MaintenanceCard({ cur, st, refresh }: { cur: PublicSettings | null; st:
           <p>Keeps memory tidy in the background: weakens and archives what nobody uses (never your preferences), merges duplicates, and, with search by meaning on, forms rules from what separate sessions show.</p>
         </div>
         <div className="ui-card-actions">
-          <Button icon="play" busy={run.busy} onClick={() => void run.run(() => command<{ duplicatesMerged?: number; rulesFormed?: number }>('service-maintenance-run', {}), { success: (r) => `Finished: ${r.duplicatesMerged ?? 0} duplicates merged, ${r.rulesFormed ?? 0} rules formed.` }).then(refresh)}>Run now</Button>
+          <Button icon="play" busy={run.busy} onClick={() => void run.run(() => command<{ duplicatesMerged?: number; rulesFormed?: number }>('service-maintenance-run', {}), { success: (r) => `Finished: ${tidied(r.duplicatesMerged ?? 0, r.rulesFormed ?? 0)}.` }).then(refresh)}>Run now</Button>
         </div>
       </div>
       <Switch
         label="Run on a schedule"
-        description={last ? `Last run ${ago(last.finishedAt)}: ${last.duplicatesMerged} duplicates merged, ${last.rulesFormed} rules formed.` : 'No run yet. The first one starts shortly after the service starts.'}
+        description={last ? `Last run ${ago(last.finishedAt)}: ${tidied(last.duplicatesMerged, last.rulesFormed)}.` : 'No run yet. The first one starts shortly after the service starts.'}
         checked={cur.maintenance.enabled}
         busy={toggle.busy}
         onChange={(v) => void toggle.run(() => command('service-settings', { patch: { maintenance: { enabled: v } } }), { success: v ? 'Scheduled maintenance is on.' : 'Scheduled maintenance is off.' }).then(refresh)}
@@ -673,3 +673,6 @@ function DiagnosticsCard({ st }: { st: ServiceStatus | null }) {
     </section>
   );
 }
+
+/** What a maintenance run did. A rule counts when it is new or was put in better words. */
+const tidied = (merged: number, rules: number) => `${merged} ${merged === 1 ? 'duplicate' : 'duplicates'} merged, ${rules} ${rules === 1 ? 'rule' : 'rules'} formed or reworded`;

@@ -70,7 +70,7 @@ export default function Health() {
           value={last ? ago(last.finishedAt) : '–'}
           note={
             last
-              ? `${last.errors.length ? `${plural(last.errors.length, 'step', 'steps')} failed. ` : ''}Merged ${plural(last.duplicatesMerged, 'duplicate', 'duplicates')}, formed ${plural(last.rulesFormed, 'rule', 'rules')}.${upkeep?.enabled ? ` Runs every ${upkeep.intervalHours} h.` : ' Switched off in Settings.'}`
+              ? `${last.errors.length ? `${plural(last.errors.length, 'step', 'steps')} failed. ` : ''}Merged ${plural(last.duplicatesMerged, 'duplicate', 'duplicates')}, formed or reworded ${plural(last.rulesFormed, 'rule', 'rules')}.${upkeep?.enabled ? ` Runs every ${upkeep.intervalHours} h.` : ' Switched off in Settings.'}`
               : getDataSourceInfo().mode === 'live'
                 ? 'The background clean-up has not run yet.'
                 : 'Only a running RealMemory service cleans up.'
