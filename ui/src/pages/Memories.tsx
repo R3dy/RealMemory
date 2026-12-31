@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ArrowLeft, BrainCircuit, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Search, SlidersHorizontal, X } from 'lucide-react';
 import PageHero from '@/components/stage/PageHero';
-import type { HelixData } from '@/components/stage/types';
+import { BANK_MOST, type BankData } from '@/components/stage/types';
 import { ActionSheet, SheetSection } from '@/components/mobile/ActionSheet';
 import MemoryDossier from '@/components/memory/MemoryDossier';
 import { FilterMenu, LibraryCards, LibrarySkeleton, LibraryTable, PageArrows, PageRange, PagerBar, PagerTouch, StrengthFilter } from '@/components/memory/LibraryParts';
@@ -10,7 +10,7 @@ import { Hex } from '@/components/memory/parts';
 import { Count } from '@/components/viz/Gauge';
 import { getMemory, getRelationships, isBooting, type MemoryType } from '@/lib/data';
 import { DEFAULT_VIEW, PAGE_SIZES, SORT_PRESETS, buildRows, kindChoices, paginate, queryLibrary, sameSort, searchTerms, type LibraryView } from '@/lib/library';
-import { TYPE_LABEL } from '@/lib/memory-model';
+import { TYPE_LABEL, headlineOf, relativeTime } from '@/lib/memory-model';
 import { NO_PROJECT } from '@/lib/projects';
 import { toneOf } from '@/lib/tones';
 import { useMemories } from '@/lib/use-memories';
@@ -76,7 +76,7 @@ function pageScroller(): Element {
   return main && getComputedStyle(main).overflowY !== 'visible' ? main : document.scrollingElement ?? document.documentElement;
 }
 
-/** The row under the mouse, once it rests there: the helix turns to it instead of chasing every row passed. */
+/** The row under the mouse, once it rests there: the drum turns to it instead of chasing every row passed. */
 function usePointed() {
   const [id, setId] = useState<string | null>(null);
   const wait = useRef(0);
@@ -89,8 +89,8 @@ function usePointed() {
 }
 
 /**
- * MEMORIES: everything stored, a page at a time, under a strand with a
- * rung for each: a search or filter keeps only what it finds. Phones get full-width rows
+ * MEMORIES: everything stored, a page at a time, under the bank they are kept in: a
+ * search or filter pushes out the plates it finds. Phones get full-width rows
  * with a sticky bar for filters and paging; from 768px it is a table sorted
  * from its headers; from 1024px the open memory reads beside the table.
  */
@@ -214,19 +214,21 @@ export default function Memories() {
   const position = index >= 0 ? `${(index + 1).toLocaleString()} of ${list.length.toLocaleString()}` : '';
   const dossier = selected && <MemoryDossier key={selected.id} memory={selected} onOpenMemory={open} lead={ownScreen ? 'text' : 'cell'} foldDetails={isPhone} />;
 
-  /* ---- what the helix shows ---- */
+  /* ---- what the bank shows ---- */
 
-  // It holds only the memories in the list, so every filter and every letter typed can be seen.
+  // Plates in the list come forward, so every filter and every letter typed can be seen.
   const lit = useMemo(() => (filtered ? new Set(list.map((r) => r.m.id)) : null), [filtered, list]);
-  const openId = selected?.id ?? null;
-  const at = pointed && !lit ? pointed : pointed && lit?.has(pointed) ? pointed : openId;
+  // Out of the drum: the row under the mouse, else the open memory, else the first in the list.
+  const at = pointed ?? selected?.id ?? pageRows[0]?.m.id ?? null;
   const linked = useMemo(() => (at ? getRelationships(at).map((l) => l.other.id) : []), [at]);
-  const rungs = useMemo(() => [...memories].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((m) => ({ id: m.id, tone: toneOf(m.type), strength: m.weight, archived: m.status === 'archived' })), [memories]);
-  const helix = useMemo<HelixData>(() => ({ rungs, lit: at && lit && !lit.has(at) ? null : lit, at, linked }), [rungs, lit, at, linked]);
-  const nameOf = (mid: string) => {
-    const text = getMemory(mid)?.content ?? '';
-    return text.length > 90 ? `${text.slice(0, 90)}…` : text;
+  const plates = useMemo(() => [...memories].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((m) => ({ id: m.id, tone: toneOf(m.type), strength: m.weight, archived: m.status === 'archived' })), [memories]);
+  const bank = useMemo<BankData>(() => ({ plates, lit, at, linked }), [plates, lit, at, linked]);
+  const plateOf = (mid: string) => {
+    const m = getMemory(mid);
+    if (!m) return null;
+    return <><small>{TYPE_LABEL[m.type]}, {relativeTime(m.createdAt)}</small><span className="rm-lib-plate">{headlineOf(m)}</span></>;
   };
+  const tags = at && !booting ? [{ id: at, className: 'is-plate', node: plateOf(at), onClick: () => open(at) }] : undefined;
 
   if (reading) {
     return (
@@ -243,7 +245,7 @@ export default function Memories() {
             <ChevronRight size={20} />
           </button>
         </div>
-        <PageHero title="Memory" bare size="low" piece="helix" data={helix} label="This memory in the strand of all memories, with the ones it is linked to." onPick={(mid) => mid && open(mid)} />
+        <PageHero title="Memory" bare size="low" piece="bank" data={bank} label="This memory taken out of the bank of all memories, with threads to the ones it is linked with." onPick={(mid) => mid && open(mid)} />
         <div className="mx-auto w-full max-w-[780px] px-5 pt-3 md:px-8">
           {dossier}
           <Link to={`/atlas?m=${selected!.id}`} className="rm-btn mt-8 min-h-[48px] w-full text-[15px]">
@@ -271,12 +273,13 @@ export default function Memories() {
       title="Memories"
       figure={booting ? '' : <Count value={list.length} />}
       unit={booting ? '' : filtered ? `of ${memories.length.toLocaleString()} ${memories.length === 1 ? 'memory' : 'memories'}` : `${list.length === 1 ? 'memory' : 'memories'}${strengths.archived ? `, ${strengths.archived.toLocaleString()} of them archived` : ''}`}
-      size="low"
+      note={memories.length > BANK_MOST ? `The picture holds the newest ${BANK_MOST.toLocaleString()}.` : undefined}
       className="rm-lib-hero"
-      piece="helix"
-      data={helix}
-      label={`${list.length.toLocaleString()} memories as the rungs of a double helix, oldest to newest. Drag sideways to go through them.`}
-      nameOf={nameOf}
+      piece="bank"
+      data={bank}
+      tags={tags}
+      label={`${list.length.toLocaleString()} memories as glass plates in a drum, oldest at the bottom, newest on top. Drag sideways to spin it.`}
+      nameOf={plateOf}
       onPick={(mid) => mid && open(mid)}
     >
       <StrengthFilter value={view.strength} counts={booting ? null : strengths} choices={STRENGTHS.filter((s) => s !== 'archived' || (!booting && strengths.archived > 0) || view.strength === 'archived')} onChange={(strength) => change({ strength })} />

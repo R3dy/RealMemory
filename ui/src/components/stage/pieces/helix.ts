@@ -1,41 +1,43 @@
 import * as THREE from 'three';
 import { COLORS, STUDIO } from '../glsl';
-import { clamp, ease, GOLD, Lights, RED, smooth, STEEL, TONES, type Frame, type Piece } from '../kit';
+import { BONE, clamp, ease, EMBER, GOLD, ICE, Lights, RED, smooth, STEEL, type Frame, type Piece } from '../kit';
 import type { HelixData } from '../types';
 
 /**
- * Every memory as one rung of a double helix, oldest at one end and newest at
- * the other. The two halves of a rung reach for each other: they meet when the
- * memory is at full strength. A filter takes the other rungs out and closes
- * the gaps; the open memory turns to face you in red.
+ * Knowledge: what every agent inherits, as a double helix. Each rule is a pair
+ * of rods that belong together: one band carries when it applies, the other
+ * what to do then. They are bonded once the brain believes the rule, thicker
+ * with every session that showed it. The halves of a hunch do not reach each
+ * other yet, and a rule in doubt is broken and red.
  */
 
 const R = 15;
 /** Along the axis: between two rungs, and for one full turn. */
-const GAP = 3.3;
+const GAP = 7.2;
 const TURN = 46;
 const TWIST = (Math.PI * 2) / TURN;
 /** How far to each side it can be seen, in units. */
 const REACH = 104;
 const MOST = Math.ceil((REACH / GAP) * 2) + 4;
 /** Rungs a second it passes by on its own. */
-const DRIFT = 0.55;
+const DRIFT = 0.22;
 /** Rungs between the end of the strand and the middle of the picture. */
-const EDGE = 9;
+const EDGE = 4;
 
 interface Rung {
   id: string;
-  tone: number;
-  strength: number;
-  archived: boolean;
+  stage: 'believed' | 'doubt' | 'hunch';
+  support: number;
+  lesson: boolean;
   /** Where it is in the row, and where it goes. */
   at: number;
   to: number;
   show: number;
-  want: number;
   hot: number;
-  link: number;
 }
+
+/** How far each half reaches toward the other. */
+const REACHES = { believed: 1, doubt: 0.74, hunch: 0.5 };
 
 /** A flat band that winds around the axis. */
 function band(phase: number): THREE.BufferGeometry {
@@ -185,18 +187,8 @@ export default function helix(): Piece<HelixData> {
   );
   rods.frustumCulled = false;
   wind.add(rods);
-  const tips = new Lights(MOST * 2 + 1);
+  const tips = new Lights(MOST * 3 + 1);
   wind.add(tips.points);
-
-  // Threads from the open memory to the ones it is linked with.
-  const THREADS = 16;
-  const BITS = 40;
-  const threads = new THREE.LineSegments(
-    new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(THREADS * BITS * 6), 3)),
-    new THREE.LineBasicMaterial({ color: GOLD, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }),
-  );
-  threads.frustumCulled = false;
-  wind.add(threads);
 
   let rungs: Rung[] = [];
   let by = new Map<string, Rung>();
@@ -208,8 +200,6 @@ export default function helix(): Piece<HelixData> {
   let push = 0;
   let turn = 0;
   let at: string | null = null;
-  let linked: readonly string[] = [];
-  let lit: ReadonlySet<string> | null = null;
   let first = true;
 
   const m4 = new THREE.Matrix4();
@@ -225,36 +215,24 @@ export default function helix(): Piece<HelixData> {
 
   return {
     root,
-    half: { w: 41, h: 21 },
+    half: { w: 33, h: 20 },
     rest: { yaw: -0.3, pitch: 0.1 },
     tip: [-0.6, 0.6],
     sway: 0.05,
     intro: 2,
     bloom: 0.5,
     set(d) {
-      const fresh = d.rungs.map((r, i): Rung => by.get(r.id) ?? { ...r, at: i, to: i, show: 0, want: 1, hot: 0, link: 0 });
-      d.rungs.forEach((r, i) => Object.assign(fresh[i], { tone: r.tone, strength: r.strength, archived: r.archived }));
-      rungs = fresh;
+      rungs = d.rungs.map((r, i): Rung => Object.assign(by.get(r.id) ?? { at: i, show: 0, hot: 0 }, r, { to: i }));
       by = new Map(rungs.map((r) => [r.id, r]));
-      // Close the gaps: what a filter takes out waits where its neighbours meet.
-      let n = 0;
-      for (const r of rungs) {
-        r.want = !d.lit || d.lit.has(r.id) ? 1 : 0;
-        r.to = r.want ? n++ : n - 0.5;
-        if (first) r.at = r.to;
+      shown = rungs.length;
+      if (first) {
+        centre = high();
+        goal = null;
       }
-      shown = n;
-      if (first || d.lit !== lit) {
-        goal = high();
-        way = -1;
-        if (first) centre = goal;
-      }
-      if (d.at !== at && d.at) goal = by.get(d.at)?.to ?? goal;
-      if (d.at !== at && !d.at) goal = null;
+      if (d.at !== at) goal = d.at ? by.get(d.at)?.to ?? null : null;
+      if (first && goal !== null) centre = goal + 3;
       if (rungs.length) first = false;
-      lit = d.lit;
       at = d.at;
-      linked = d.linked;
     },
     slide(dx) {
       push -= dx / GAP;
@@ -284,45 +262,48 @@ export default function helix(): Piece<HelixData> {
       if (now) {
         // The open one stands upright, seen from its side.
         const a = (now.at - centre) * GAP * TWIST;
-        const need = Math.PI / 2 - a + Math.round((turn + a - Math.PI / 2) / Math.PI) * Math.PI;
+        const need = Math.PI / 2 - a + Math.round((turn + a - Math.PI / 2) / (Math.PI * 2)) * Math.PI * 2;
         turn = f.still ? need : smooth(turn, need, 3, f.dt);
       } else if (!f.still) turn -= f.dt * 0.16;
       wind.rotation.x = -turn;
 
       const k = f.still ? 1 : 1 - Math.exp(-4.5 * f.dt);
       let i = 0;
-      const links = new Set(linked);
       let left = Infinity;
       let right = -Infinity;
       for (const r of rungs) {
         r.at += (r.to - r.at) * k;
-        r.show += (r.want - r.show) * k;
+        r.show += (1 - r.show) * k;
         r.hot += ((r.id === at ? 1 : 0) - r.hot) * k;
-        r.link += ((links.has(r.id) ? 1 : 0) - r.link) * k;
         const x = (r.at - centre) * GAP;
-        if (r.want) {
-          left = Math.min(left, x);
-          right = Math.max(right, x);
-        }
-        if (Math.abs(x) > REACH || r.show < 0.01 || i >= MOST) continue;
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        if (Math.abs(x) > REACH || i >= MOST) continue;
         const a = x * TWIST;
-        const built = ease(f.grow * 2.2 - 0.5 - (Math.abs(x) / REACH) * 0.7);
-        const quiet = now ? 1 - 0.62 * (1 - Math.max(r.hot, r.link)) : 1;
-        const power = r.archived ? 0.1 : (0.35 + 0.65 * r.strength) * quiet;
-        const long = (R - 1.6) * clamp(r.archived ? 0.18 : 0.16 + 0.84 * r.strength, 0, 1);
-        const len = THREE.MathUtils.lerp(long, R - 0.4, r.hot) * r.show * built;
-        const thick = (0.62 + 0.28 * r.strength) * r.show * (1 + r.hot * 0.9);
-        tone.copy(r.archived ? STEEL : TONES[r.tone]).lerp(GOLD, r.link * 0.8).lerp(RED, r.hot);
+        const built = ease(f.grow * 2.2 - 0.5 - (Math.abs(x) / REACH) * 0.7) * r.show;
+        const sure = clamp(r.support / 6, 0, 1);
+        const power = ({ believed: 0.62 + 0.38 * sure, doubt: 0.42, hunch: 0.26 }[r.stage]) * (now ? 0.5 + 0.5 * r.hot : 1);
+        const len = (R - 0.4) * REACHES[r.stage] * built;
+        const thick = (r.lesson ? 0.72 : 0.95) + sure * 0.55 + r.hot * 0.45;
         for (const s of [1, -1]) {
-          dir.set(0, Math.sin(a) * s, Math.cos(a) * s);
-          from.copy(dir).multiplyScalar(R - 0.4).setX(x);
+          const o = i * 2 + (s < 0 ? 1 : 0);
+          // The upper half is when it applies, the lower one what to do then.
+          tone.copy(s > 0 ? ICE : BONE);
+          if (r.stage === 'doubt') tone.copy(RED);
+          if (r.stage === 'hunch') tone.lerp(STEEL, 0.45);
+          // A broken pair has slipped out of line.
+          const slip = r.stage === 'doubt' ? 0.16 * s : 0;
+          dir.set(slip, Math.sin(a) * s, Math.cos(a) * s).normalize();
+          from.copy(dir).multiplyScalar(R - 0.4).setX(x + slip * R);
           quat.setFromUnitVectors(up, dir.negate());
           m4.compose(from, quat, scale.set(1, 1, 1));
-          size.setXY(i * 2 + (s < 0 ? 1 : 0), thick, Math.max(0.001, len));
-          rods.setMatrixAt(i * 2 + (s < 0 ? 1 : 0), m4);
-          tint.setXYZW(i * 2 + (s < 0 ? 1 : 0), tone.r, tone.g, tone.b, power * (1 + r.hot * 1.4));
+          size.setXY(o, thick * Math.min(1, built * 1.4), Math.max(0.001, len));
+          rods.setMatrixAt(o, m4);
+          tint.setXYZW(o, tone.r, tone.g, tone.b, power * (1 + r.hot * 0.5));
           const seen = THREE.MathUtils.smoothstep(REACH - Math.abs(x), 0, REACH * 0.58) ** 2;
-          tips.put(i * 2 + (s < 0 ? 1 : 0), from.addScaledVector(dir, len), tone, 5 + r.strength * 6 + r.hot * 8, power * seen * r.show * built * 0.8);
+          tips.put(o, from.addScaledVector(dir, len), tone, 7 + r.hot * 5, power * seen * built * (r.stage === 'believed' ? 0.25 : 0.75));
+          // What holds them together: brighter with every session that showed it.
+          if (s > 0) tips.put(MOST * 2 + i, from.set(x, 0, 0), r.stage === 'believed' ? GOLD : EMBER, r.stage === 'believed' ? 10 + sure * 12 + r.hot * 8 : 0, seen * built * (0.55 + 0.45 * sure) * (now ? 0.45 + 0.55 * r.hot : 1));
         }
         i++;
       }
@@ -330,41 +311,23 @@ export default function helix(): Piece<HelixData> {
       rods.instanceMatrix.needsUpdate = true;
       tint.needsUpdate = true;
       size.needsUpdate = true;
-      for (let j = i * 2; j < tips.count; j++) tips.put(j, from.set(0, 0, 0), RED, 0, 0);
-      if (now) tips.put(tips.count - 1, from.set((now.at - centre) * GAP, 0, 0), RED, 34, now.hot * 0.9);
+      for (let j = i; j < MOST; j++) for (const o of [j * 2, j * 2 + 1, MOST * 2 + j]) tips.put(o, from.set(0, 0, 0), RED, 0, 0);
+      tips.put(tips.count - 1, from.set(now ? (now.at - centre) * GAP : 0, 0, 0), now?.stage === 'doubt' ? RED : GOLD, 60, now ? now.hot * 0.22 * f.grow : 0);
       tips.flush(f);
-      ends.value.set(Number.isFinite(left) ? left : 0, Number.isFinite(right) ? right : 0);
-
-      // Threads
-      const p = threads.geometry.attributes.position as THREE.BufferAttribute;
-      let o = 0;
-      if (now) {
-        const x0 = (now.at - centre) * GAP;
-        for (const id of linked.slice(0, THREADS)) {
-          const r = by.get(id);
-          if (!r || r.show < 0.5) continue;
-          const x1 = clamp((r.at - centre) * GAP, -REACH * 1.2, REACH * 1.2);
-          const high1 = 4 + Math.min(12, Math.abs(x1 - x0) * 0.18);
-          for (let j = 0; j < BITS; j++) {
-            for (const e of [j, j + 1]) {
-              const u = e / BITS;
-              // In the plane of the open rung, so the thread faces you.
-              const w = Math.sin(u * Math.PI) * high1;
-              const a = x0 * TWIST;
-              p.setXYZ(o++, x0 + (x1 - x0) * u, Math.sin(a) * w, Math.cos(a) * w);
-            }
-          }
-        }
-        threads.material.opacity = now.hot * 0.75;
-      }
-      threads.geometry.setDrawRange(0, o);
-      p.needsUpdate = true;
+      ends.value.set(Number.isFinite(left) ? left - GAP : 0, Number.isFinite(right) ? right + GAP : 0);
     },
     *spots() {
       // `wind` and `lean` turn inside `root`, so their part is added here.
       wind.updateMatrix();
       lean.updateMatrix();
       m4.multiplyMatrices(lean.matrix, wind.matrix);
+      const now = at ? by.get(at) : undefined;
+      if (now) {
+        const x = (now.at - centre) * GAP;
+        const a = x * TWIST;
+        yield ['when', spot.set(x + 1.6, Math.sin(a) * R * 0.86, Math.cos(a) * R * 0.86).applyMatrix4(m4)];
+        yield ['then', spot.set(x + 1.6, -Math.sin(a) * R * 0.62, -Math.cos(a) * R * 0.62).applyMatrix4(m4)];
+      }
       for (const r of rungs) {
         const x = (r.at - centre) * GAP;
         if (Math.abs(x) > REACH * 0.8 || r.show < 0.5) continue;

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
-/** One part of an open page: a heading, a line about it, and the content. */
-export default function Section({ title, count, note, action, id, children, className }: { title: ReactNode; count?: ReactNode; note?: ReactNode; action?: ReactNode; id?: string; children: ReactNode; className?: string }) {
+/** One part of an open page: a heading, a line about it, and the content. `plate` puts the content on a panel. */
+export default function Section({ title, count, note, action, id, children, className, plate }: { title: ReactNode; count?: ReactNode; note?: ReactNode; action?: ReactNode; id?: string; children: ReactNode; className?: string; plate?: boolean }) {
   return (
     <section className={`pg-sec${className ? ` ${className}` : ''}`} id={id}>
       <div className="pg-top">
@@ -14,7 +14,7 @@ export default function Section({ title, count, note, action, id, children, clas
         </div>
         {action}
       </div>
-      {children}
+      {plate ? <div className="plate pg-plate">{children}</div> : children}
     </section>
   );
 }

@@ -1,9 +1,10 @@
-import { useMemo, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useMemo, type CSSProperties, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Link } from 'react-router';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown } from 'lucide-react';
 import { FIRST_DIR, PAGE_SIZES, excerpt, pageNumbers, type FilterChoice, type LibraryRow, type PageInfo, type Sort, type SortCol } from '@/lib/library';
 import { STRENGTH_LABEL, daysUntilArchive, neverFades, relativeTime, type Strength } from '@/lib/memory-model';
+import { TONE_COLOR, toneOf } from '@/lib/tones';
 import { cn } from '@/lib/utils';
 import { Cell } from '@/components/viz/Cell';
 import { Fill } from '@/components/viz/Gauge';
@@ -32,9 +33,13 @@ function StrengthText({ row }: { row: LibraryRow }) {
     <span className={cn('rm-lib-strength', row.strength === 'weak' && 'is-weak')} title={row.m.status === 'archived' ? 'Archived' : next}>
       {STRENGTH_LABEL[row.strength]}
       {row.m.status !== 'archived' && <b>{Math.round(row.m.weight * 100)}%</b>}
+      <i aria-hidden="true"><i style={{ width: `${Math.round(row.m.weight * 100)}%` }} /></i>
     </span>
   );
 }
+
+/** Lights the edge of a row in the colour of its kind. */
+const toneStyle = (r: LibraryRow) => ({ '--tone': TONE_COLOR[toneOf(r.m.type)] }) as CSSProperties;
 
 const cellOf = (r: LibraryRow, size?: number) => <Cell type={r.m.type} strength={r.m.weight} red={r.strength === 'weak'} off={r.strength === 'archived'} size={size} />;
 
@@ -60,7 +65,7 @@ export function LibraryCards({ rows, terms, hrefState }: { rows: LibraryRow[]; t
   return (
     <ul className="rm-lib-cards">
       {rows.map((r) => (
-        <li key={r.m.id} data-memory={r.m.id}>
+        <li key={r.m.id} data-memory={r.m.id} style={toneStyle(r)}>
           <Link to={`/memories/${r.m.id}`} state={hrefState} className={cn(r.strength === 'archived' && 'is-archived')}>
             {cellOf(r, 34)}
             <span className="rm-lib-card">
@@ -135,6 +140,7 @@ export function LibraryTable({ rows, terms, sort, onSort, selectedId, onOpen, on
           <tr
             key={r.m.id}
             data-memory={r.m.id}
+            style={toneStyle(r)}
             className={cn(r.m.id === selectedId && 'is-open', r.strength === 'archived' && 'is-archived')}
             onPointerEnter={(e) => e.pointerType === 'mouse' && onPoint?.(r.m.id)}
             onFocus={() => onPoint?.(r.m.id)}

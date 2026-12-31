@@ -65,7 +65,6 @@ export default function LearningLab() {
   const withIt = shares?.with ?? null;
   const maze = useMemo<MazeData>(() => ({ without, with: withIt }), [without, withIt]);
   const tags = shares ? [{ id: 'off', node: <>Without memory<small>{Math.round(shares.without * 100)}% solved</small></> }, { id: 'on', node: <>With memory<small>{Math.round(shares.with * 100)}% solved</small></> }] : undefined;
-  const taskDir = runs.data?.taskSets[0]?.file.replace(/[^/]+$/, '') || '~/.config/realmemory/evals/';
 
   const start = (
     <button className="ui-btn ui-btn-primary" type="button" onClick={() => setStartOpen(true)}>
@@ -96,6 +95,8 @@ export default function LearningLab() {
         piece="maze"
         data={maze}
         tags={tags}
+        nameOf={(id) => id === 'goal' && 'Run evaluation'}
+        onPick={(id) => id === 'goal' && !running && setStartOpen(true)}
         label={shares ? `A labyrinth with two lights on the same way to the middle. Without memory one gets ${Math.round(shares.without * 100)}% of the way, with memory the other gets ${Math.round(shares.with * 100)}%: the share of tasks solved.` : 'An empty labyrinth: nothing has been evaluated yet.'}
         actions={
           <>
@@ -137,7 +138,7 @@ export default function LearningLab() {
         )}
 
         {empty ? (
-          <Section title="What a run measures" note={<>Put task sets in <code>{taskDir}</code> and choose one when you start.</>}>
+          <Section plate title="What a run measures">
             <div className="pg-gauges">
               <Gauge value={null} label="Tasks solved" note="Without memory, then with it">–</Gauge>
               <Gauge value={null} label="Known mistakes repeated" note="Mistakes a memory warns about">–</Gauge>
@@ -147,7 +148,7 @@ export default function LearningLab() {
         ) : (
           summary && (
             <>
-              <Section title="Memory off, memory on" note={n ? `The same ${n} tasks and the same model. Only memory changed${delta ? `: ${delta > 0 ? '+' : '−'}${Math.abs(delta).toFixed(1)} points` : ''}.` : 'The first results are on their way.'}>
+              <Section plate title="Memory off, memory on" note={n ? `The same ${n} tasks and the same model. Only memory changed${delta ? `: ${delta > 0 ? '+' : '−'}${Math.abs(delta).toFixed(1)} points` : ''}.` : 'The first results are on their way.'}>
                 <div className="lab-pairs">
                   <Versus title="Tasks solved" off={summary.taskSuccess.off} on={summary.taskSuccess.on} of={n} />
                   <Versus title="Known mistakes repeated" off={summary.repeatedKnownFailures.off} on={summary.repeatedKnownFailures.on} of={live ? summary.repeatedKnownFailures.applicable : Math.max(summary.repeatedKnownFailures.off, summary.repeatedKnownFailures.on)} bad note={live ? `${summary.repeatedKnownFailures.applicable} tasks define one` : undefined} />
@@ -156,7 +157,7 @@ export default function LearningLab() {
               </Section>
 
               {outcomes.length > 0 && (
-                <Section title="Every task" count={outcomes.length} note={live ? 'Tap one to read both answers.' : undefined}>
+                <Section plate title="Every task" count={outcomes.length} note={live ? 'Tap one to read both answers.' : undefined}>
                   <ul className="lab-legend">
                     <li><i className="lab-cell is-improved" /> {summary.paired.improve} only with memory</li>
                     <li><i className="lab-cell is-regress" /> {summary.paired.regress} only without</li>
@@ -180,7 +181,7 @@ export default function LearningLab() {
               )}
 
               {summary.families.length > 0 && (
-                <Section title="By kind of task" note="From the hollow mark, without memory, to the bright one, with it.">
+                <Section plate title="By kind of task" note="From the hollow mark, without memory, to the bright one, with it.">
                   <ul className="lab-slopes">
                     {summary.families.map((f) => (
                       <Slope key={f.name} name={f.name} off={f.off} on={f.on} of={f.cases} />

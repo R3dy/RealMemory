@@ -9,9 +9,9 @@ import type { PieceData, PieceKey } from '@/components/stage/types';
 /** The pages' pictures when there is no service to fill them: everything at rest, nothing made up. */
 const AT_REST: Partial<PieceData> = {
   world: { id: '', lights: [], ringed: false, formed: 0, moons: 0 },
-  tree: { leaves: 0, fruits: [], fallen: [], awake: false, at: null },
-  plug: { reach: 0, live: false, others: 0 },
-  gyro: { running: false, beat: 0 },
+  nerve: { knots: [], awake: false, at: null },
+  plug: { name: 'Your agent', reach: 0, live: false, others: [] },
+  board: { running: false, beat: 0, switches: [] },
 };
 
 /** Shown on service pages when the app is not served by a running RealMemory (demo or imported file). */

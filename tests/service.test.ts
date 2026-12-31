@@ -12,6 +12,7 @@ import type { AddressInfo } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { MemoryStore } from "../src/store";
+import { agentKey, listAgents } from "../src/service/agents";
 import { applySettingsPatch, defaultSettings, publicSettings } from "../src/service/settings";
 import { createAccessToken, localToken, revokeAccessToken, verifyBearer } from "../src/service/auth";
 import {
@@ -245,6 +246,52 @@ describe("MCP over HTTP", () => {
     const other = text(await o.callTool({ name: "recall", arguments: { query: "browser tests port" } }));
     expect(other).not.toContain("9333");
     await o.close();
+  });
+
+  it("gives an unplugged agent nothing and saves nothing from it, in open and new sessions, until it is plugged in again", async () => {
+    let unplugged: string[] = [];
+    const svc = new McpHttpService(root, { unplugged: () => unplugged });
+    const [server, url] = await listen("local", svc);
+    const a = await connect(`${url}/mcp/${appId}`, localToken(), "claude-code");
+    const other = await connect(`${url}/mcp/${appId}`, localToken(), "codex");
+    const report = (c: Client, content: string) => c.callTool({ name: "report", arguments: { kind: "discovery", content } });
+    await report(a, "The release branch is called stable.");
+    const count = () => (root.connection().prepare("SELECT COUNT(*) AS c FROM memories").get() as { c: number }).c;
+    const before = count();
+
+    unplugged = [agentKey("claude-code 1.0.0")];
+    const again = await connect(`${url}/mcp/${appId}`, localToken(), "claude-code");
+    for (const c of [a, again]) {
+      const got = await c.callTool({ name: "recall", arguments: { query: "release branch" } });
+      expect(got.isError).toBe(true);
+      expect(text(got)).toContain("unplugged");
+      expect(text(got)).not.toContain("stable");
+      await report(c, "The nightly build runs at two in the morning.");
+    }
+    expect(count()).toBe(before);
+    expect(text(await other.callTool({ name: "recall", arguments: { query: "release branch" } }))).toContain("stable");
+    expect(listAgents(root.connection(), svc.openByAgent(), unplugged).map((x) => [x.key, x.open, x.calls, x.unplugged]).sort()).toEqual([
+      ["claude-code", 2, 1, true],
+      ["codex", 1, 1, false],
+    ]);
+
+    unplugged = [];
+    expect(text(await a.callTool({ name: "recall", arguments: { query: "release branch" } }))).toContain("stable");
+    for (const c of [a, again, other]) await c.close();
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+  });
+
+  it("counts every session of an agent, whatever its version, and knows when each began", () => {
+    const db = root.connection();
+    const add = db.prepare("INSERT INTO agent_sessions (id, client, project_id, via, started_at, last_seen_at, calls) VALUES (?, ?, NULL, 'local', ?, ?, 1)");
+    const at = (n: number) => new Date(Date.UTC(2026, 0, 1) + n * 3_600_000).toISOString();
+    for (let n = 0; n < 120; n++) add.run(`many-${n}`, `many-agent ${n % 3}.${n}.0`, at(n), at(n));
+    const many = listAgents(db, new Map(), []).filter((x) => x.key.startsWith("many-agent"));
+    expect(many).toHaveLength(1);
+    expect(many[0]).toMatchObject({ sessions: 120, calls: 120, firstSeen: at(0), lastSeen: at(119) });
+    expect(new Set(many[0].starts)).toEqual(new Set(Array.from({ length: 120 }, (_, n) => Date.parse(at(n)) / 1000)));
+    db.prepare("DELETE FROM agent_sessions WHERE id LIKE 'many-%'").run();
   });
 
   it("refuses the local token remotely, a token for another project, and browser origins", async () => {

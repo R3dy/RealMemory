@@ -2,24 +2,28 @@
 
 ### Unreleased
 
-- **Every page has a picture of its own.** The Overview keeps the brain. Each other page has a different 3D picture, made of your own data and there to be used:
-  - **Memories** is a helix with one light per memory. Drag it to go back in time, tap a light to read. It follows the search and filters.
-  - **Learning** is a tree. Each branch is a tool, each fruit something an agent learned from a command that failed.
-  - **Knowledge** is a field of crystals. The rules RealMemory believes grow large and red, one in doubt is cracked, a hunch is clear as glass. The small ones around them are your memories.
-  - **Evaluations** is a maze run twice, with memory off and with memory on.
-  - **Activity** is a field of light beams, one for each recall, save or change. Step through what agents asked and see the memories they got.
+- **Every page has a picture that explains it, and that you use.** The Overview keeps the brain. Each other page has a different 3D picture, made of your own data:
+  - **Memories** is the bank they are kept in: a drum of cards, one per memory, newest on top, in the colour of its kind. Turn it, pull a card out, tap it to read. It follows the search and filters.
+  - **Learning** is a nerve cell. Each branch is a tool, each knot a mistake it learned from, each fibre into it a session that made the mistake.
+  - **Knowledge** is a double helix, because it is what a new agent starts out with. Every rung is a rule: when it applies on one side, what to do on the other, held by one bond per session that showed it. In doubt it is broken, a hunch has open places.
+  - **Evaluations** is a maze run twice, with memory off and with memory on. Before the first run, its middle starts one.
+  - **Activity** has a lane for each thing agents do: recalled, saved, confirmed and so on. Tap a lane to see only that.
   - **Projects** are planets, larger with more memories, with a ring once they are set up. Each project keeps its planet everywhere.
-  - **Connect** is a plug that goes in when an agent is connected. **Settings** is a gyroscope that turns while the service runs. **Memory health** is an hourglass with one grain per memory: play it to see which ones are forgotten if nobody uses them.
+  - **Agents** (was Connect) is the plug of the agent you pick: in when it is connected, lying loose when it is not. Pull it out and that agent gets no memories and saves none until you plug it back in. **Settings** is a switchboard whose levers are the real switches: the service, automatic start, meaning search, rules by model, clean-up, learning and remote access. **Memory health** is an hourglass with one grain per memory: play it to see which ones are forgotten if nobody uses them.
+- **Panels that say it with fewer words.** Every panel is the same dark glass as the pictures and takes the colour of what it is about. A lesson shows what goes wrong on one side and what to do instead on the other, and how well that is proven. A rule shows when it applies, what to do, and the sessions behind it. Settings lost most of its text; what a switch does is said when you use it.
+  - A lesson whose error message already says what to do no longer looks as if nobody knew the fix.
+  - Lists on Memories show each one's kind by colour and its strength as a bar.
 - **More colour, less flashing.** What happened is blue, what is true is gold, how to do things is white, on every page. Red is for what an agent just recalled and for what needs you. Lights no longer blink in a loop. Something flashes only when it really happens.
   - Graphs draw themselves and gauges fill, once, from your own data: a heartbeat in Settings that beats once per answer from the service and goes flat when it stops, every recall and save as a signal under Activity, how your memories fade over the next 90 days under Memory health.
   - The Map is new. Memories are nerve cells grouped by project. Zoom until you can read them, search, colour by what is recent or by kind, or play back how the brain grew. When an agent gets a memory, a red wave leaves its cell. It no longer needs 3D graphics.
   - Each memory has its own nerve cell, drawn from its links, strength and recalls.
   - A recall shows up in the app within 5 seconds, not 10.
   - Before you purge a memory, the list of what goes scrolls into view. It used to open below the edge of the dialog.
+  - In Safari with "reduce motion" on, pictures could stay half drawn or empty. They no longer do, and you can turn them by hand there too.
   - With "reduce motion" switched on nothing moves, and without 3D graphics there is a still picture on every page.
 - **The Overview is a brain you can turn, and every light in it is one of your memories.** Drag to turn it, tap a light to read the memory. The kind of memory decides the region, the project decides the neighbourhood. What an agent got last glows red, and new recalls light up while you watch. Ask a question and see the real recall run through it. Drag along the bottom, or press play, to see how the memories built up. On devices without 3D graphics there is a still picture instead. The surface comes from a public brain template (credit in `ui/public/studio/brain-notice.txt`); the fibres are simulated.
 - **RealMemory decides for itself what to believe.** Rules on the Knowledge page no longer wait for approval. A rule is a hunch until two separate sessions show it, then agents get it. It goes into doubt the moment a memory behind it is corrected or removed, and agents stop getting it. You can still say a rule is wrong at any time. Drafts you already had start as hunches, or in doubt.
-  - Rules form in the background, from memories grouped by meaning. By default only when sessions say nearly the same thing. **Settings > Maintenance > Find rules with the processing model** lets it see the same rule in different words. It is off until you turn it on, because it sends memory text to your provider.
+  - Rules form in the background, from memories grouped by meaning. By default only when sessions say nearly the same thing. **Settings > Rules by model** lets it see the same rule in different words. It is off until you turn it on, because it sends memory text to your provider.
   - The Knowledge page is a map: what is believed, in doubt and suspected, above the memories each one came from. There is a list view too.
 - **It learns from commands that fail, without being told.** Turn it on under **Learning** and it reads the session logs that Claude Code keeps on your machine, notices what keeps going wrong across sessions, and warns the next agent. Off by default. Secrets are masked, a lesson stays in the project it was seen in, and any lesson can be forgotten. The method and its results, failed runs included, are in `bench/replay/`.
 - **Recall puts what fits first.** Often-used memories crowded out the answer. A corrected memory now gives its place to its correction.

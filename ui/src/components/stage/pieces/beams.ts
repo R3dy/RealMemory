@@ -13,11 +13,11 @@ import type { BeamData } from '../types';
 
 const FLOOR = -21;
 const STEP = 3.6;
-const LANE = 12.5;
+const LANE = 10.4;
 const FRONT = 6;
 const MOST = 240;
-/** Lanes from the middle outward. */
-const SIDE = [0, 1, -1, 2, -2, 3, -3, 4];
+/** Lanes from the middle outward. Six of them stand evenly around the middle. */
+const SIDE = [0, 1, -1, 2, -2, 3, -3, 4].map((s) => s - 0.5);
 const LANES = [RED, GOLD, BONE, EMBER, STEEL, ICE, FLAME, STEEL];
 const RING = 24;
 
@@ -30,6 +30,8 @@ interface Beam {
   z: number;
   up: number;
   hot: number;
+  /** 1, or almost out while another lane is the one to look at. */
+  lit: number;
   own: number;
 }
 
@@ -135,11 +137,11 @@ export default function beams(): Piece<BeamData> {
         uniform float uFar; uniform float uGrow;
         varying vec3 vP; varying float vZ;
         void main() {
-          float x = vP.x / ${LANE.toFixed(1)} + 0.5;
+          float x = vP.x / ${LANE.toFixed(1)};
           float w = fwidth(x) * 1.2;
           float l = smoothstep(w, 0.0, abs(fract(x) - 0.5) < 0.5 ? min(fract(x), 1.0 - fract(x)) : 1.0);
           float d = vZ / uFar;
-          gl_FragColor = vec4(STEEL * l * 0.05 * exp(-max(d - 0.8, 0.0) * 1.3) * smoothstep(0.35, 0.8, d) * smoothstep(3.6, 2.2, abs(x - 0.5)) * uGrow, 1.0);
+          gl_FragColor = vec4(STEEL * l * 0.05 * exp(-max(d - 0.8, 0.0) * 1.3) * smoothstep(0.35, 0.8, d) * smoothstep(4.2, 2.8, abs(x)) * uGrow, 1.0);
         }
       `,
     }),
@@ -184,7 +186,7 @@ export default function beams(): Piece<BeamData> {
       list = d.beams.slice(0, MOST).map((b, i): Beam => {
         const was = old.get(b.id);
         const tall = 9 + 6.4 * Math.sqrt(Math.max(1, b.size));
-        return was ? Object.assign(was, { i, lane: b.lane, tall }) : { id: b.id, lane: b.lane, tall, i, z: old.size ? i - 1 : i, up: 0, hot: 0, own: (hash(b.id) % 1000) / 1000 };
+        return was ? Object.assign(was, { i, lane: b.lane, tall }) : { id: b.id, lane: b.lane, tall, i, z: old.size ? i - 1 : i, up: 0, hot: 0, lit: 1, own: (hash(b.id) % 1000) / 1000 };
       });
       by = new Map(list.map((b) => [b.id, b]));
       const same = ring.map((r) => r.id).join() === d.got.map((r) => r.id).join();
@@ -205,9 +207,11 @@ export default function beams(): Piece<BeamData> {
         const go = f.grow * 2.6 - 0.25 - Math.min(1.2, b.i * 0.018) > 0 || f.still;
         b.up = f.still ? 1 : smooth(b.up, go ? 1 : 0, 2.6, f.dt);
         b.hot = f.still ? Number(data!.at === b.id) : smooth(b.hot, data!.at === b.id ? 1 : 0, 3, f.dt);
+        const lit = data!.only == null || data!.only === b.lane ? 1 : 0.1;
+        b.lit = f.still ? lit : smooth(b.lit, lit, 4, f.dt);
         const c = LANES[b.lane % LANES.length];
         base.setXYZW(i, x(b), z(b), b.tall * (1 + b.hot * 0.25), b.up);
-        look.setXYZW(i, c.r, c.g, c.b, (data!.at ? 0.62 : 0.8) + b.hot * 1.3);
+        look.setXYZW(i, c.r, c.g, c.b, ((data!.at ? 0.62 : 0.8) + b.hot * 1.3) * b.lit);
       });
       base.needsUpdate = look.needsUpdate = true;
       (rays.geometry as THREE.InstancedBufferGeometry).instanceCount = list.length;
@@ -233,12 +237,14 @@ export default function beams(): Piece<BeamData> {
       got.flush(f);
     },
     *spots() {
+      // The names of the lanes, on the floor in front of you.
+      for (let i = 0; i < 6; i++) yield [`lane:${i}`, spot.set(SIDE[i] * LANE, FLOOR - 1.5, FRONT + 1), -99];
       if (data?.at && by.has(data.at)) for (let i = 0; i < Math.min(RING, ring.length); i++) yield [`m:${ring[i].id}`, spot.copy(ringSpot(i, now))];
       for (const b of list.slice(0, 60)) yield [b.id, spot.set(x(b), FLOOR + 3, z(b)), 1];
     },
     focus() {
       const b = data?.at ? by.get(data.at) : undefined;
-      return b ? { at: spot.set(x(b) * 0.8, 0, z(b)).clone(), zoom: 1 } : null;
+      return b ? { at: spot.set(x(b) * 0.3, 0, z(b)).clone(), zoom: 1 } : null;
     },
   };
 }

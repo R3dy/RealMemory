@@ -78,11 +78,11 @@ function ProjectList() {
         {r.error && <Notice tone="error" title="Couldn't load projects">{r.error}</Notice>}
         {named.length > 0 && (
           <Section title="All projects" note={setUp.length ? `A ring marks the ${setUp.length === 1 ? 'one' : setUp.length} set up on ${host}.` : undefined}>
-            <ul className="pg-list pj-list">
+            <ul className="pj-list">
               {named.map((g) => {
                 const p = here.get(g.key);
                 return (
-                  <li key={g.key}>
+                  <li key={g.key} className="plate">
                     <Link className="pg-row" to={p ? `/projects/${p.id}` : memoriesLink(g.key)}>
                       <span className={`pj-planet${p ? ' is-ringed' : ''}`} aria-hidden="true"><i style={{ background: planetFill(g.key) }} /></span>
                       <span>
@@ -236,7 +236,7 @@ function ProjectDetail({ id }: { id: string }) {
       />
 
       <div className="pg">
-        <div className="pg-2 pj-facts">
+        <div className="plate pg-plate pg-2 pj-facts">
           <Section title="Saved per day" note={`The last ${DAYS} days.`}>
             <Growth memories={mine} height={120} />
           </Section>

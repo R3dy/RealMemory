@@ -51,6 +51,8 @@ export interface ServiceSettings {
   maintenance: { enabled: boolean; intervalHours: number; useModel: boolean };
   /** Learn from the session logs agent tools keep on this machine. Off until the user turns it on. */
   learning: { readSessionLogs: boolean };
+  /** Agent programs the user unplugged (see `agentKey`). They stay connected but get no memories and save none. */
+  unpluggedAgents: string[];
   /** When true, `realmemory mcp` (the stdio bridge) starts the service if it is not running. */
   bridgeAutoStart: boolean;
   /** Where the settings were first imported from, if anywhere. */
@@ -106,6 +108,7 @@ export function defaultSettings(): ServiceSettings {
     processing: sp ? { provider, model: sp.model, apiUrl: sp.apiUrl, apiKey: sp.apiKey } : { provider: "none", model: "" },
     maintenance: { enabled: true, intervalHours: legacy.compactingIntervalHours ?? 4, useModel: false },
     learning: { readSessionLogs: false },
+    unpluggedAgents: [],
     bridgeAutoStart: true,
     importedFrom: imported ? legacyGlobalPath() : undefined,
   };
@@ -126,6 +129,7 @@ export function loadSettings(): ServiceSettings {
       processing: { ...base.processing, ...(raw.processing ?? {}) },
       maintenance: { ...base.maintenance, ...(raw.maintenance ?? {}) },
       learning: { ...base.learning, ...(raw.learning ?? {}) },
+      unpluggedAgents: Array.isArray(raw.unpluggedAgents) ? raw.unpluggedAgents.map(String) : [],
       version: 1,
     };
   } catch {

@@ -3,32 +3,31 @@
 /** 0 what happened, 1 what is true, 2 how to do things. */
 export type Tone = 0 | 1 | 2;
 
-/** Memories: a double helix, one rung per memory, oldest to newest. */
-export interface HelixData {
-  rungs: { id: string; tone: Tone; strength: number; archived: boolean }[];
-  /** Light up only these. `null` is all. */
+/** The bank shows this many memories at most, the newest. */
+export const BANK_MOST = 1500;
+
+/** Memories: the bank they are kept in, one glass plate each, oldest to newest. */
+export interface BankData {
+  plates: { id: string; tone: Tone; strength: number; archived: boolean }[];
+  /** What a search or filter found: these come forward. `null` is all. */
   lit: ReadonlySet<string> | null;
-  /** The one to bring to the middle. */
+  /** The one that is taken out. */
   at: string | null;
   /** Linked to it. */
   linked: readonly string[];
 }
 
-/** Learning: a tree. Leaves are the sessions it read, fruits the mistakes it learned from. */
-export interface TreeData {
-  leaves: number;
-  fruits: { id: string; size: number }[];
-  /** Lessons that went quiet lie on the ground. */
-  fallen: { id: string; size: number }[];
-  awake: boolean;
+/** Knowledge: the double helix every agent inherits. One rung per rule: when it applies, and what to do then. */
+export interface HelixData {
+  rungs: { id: string; stage: 'believed' | 'doubt' | 'hunch'; support: number; lesson: boolean }[];
+  /** The one to bring to the middle. */
   at: string | null;
 }
 
-/** Knowledge: crystals that grow out of the memories. */
-export interface CrystalData {
-  rules: { id: string; stage: 'believed' | 'doubt' | 'hunch'; support: number; lesson: boolean }[];
-  /** Every active memory is a shard of the ground. */
-  ground: { id: string; tone: Tone; strength: number }[];
+/** Learning: a nerve cell. A knot per mistake it learned from, a fibre into it per session that made it. */
+export interface NerveData {
+  knots: { id: string; times: number; sessions: number; quiet: boolean }[];
+  awake: boolean;
   at: string | null;
 }
 
@@ -58,26 +57,33 @@ export interface WorldData {
   moons: number;
 }
 
-/** Connect: a plug on its way into the brain's socket. */
+/** Agents: an agent's plug and the brain's socket. In when the agent is connected, out when it is not. */
 export interface PlugData {
-  /** 0 far away, 1 plugged in. */
+  /** Whose plug it is, engraved on the grip. Another name swaps the plug. */
+  name: string;
+  /** 0 out of the socket, 1 plugged in. Below 0: pulled out by the user. */
   reach: number;
-  /** The brain heard from the agent. */
+  /** Connected: light runs through the cable. */
   live: boolean;
-  /** Other agents that are connected now. */
-  others: number;
+  /** The other agents that are connected now, each in a small port. */
+  others: { id: string }[];
 }
 
-/** Settings: the machine room. */
-export interface GyroData {
+/** Settings: the switchboard. Every lever stands the way it is set now. */
+export interface BoardData {
+  /** The big lever: the service itself. */
   running: boolean;
   /** Changes with every answer the service gives. */
   beat: number;
+  /** Up to six, in two rows of three. */
+  switches: { id: string; on: boolean }[];
 }
 
 /** Activity: one beam per thing an agent did, newest in front. */
 export interface BeamData {
   beams: { id: string; lane: number; size: number }[];
+  /** Light up only this lane. */
+  only?: number | null;
   /** The one you stand before, and the memories in it. */
   at: string | null;
   got: { id: string; tone: Tone }[];
@@ -93,14 +99,14 @@ export interface HourglassData {
 }
 
 export interface PieceData {
+  bank: BankData;
   helix: HelixData;
-  tree: TreeData;
-  crystals: CrystalData;
+  nerve: NerveData;
   maze: MazeData;
   planets: PlanetData;
   world: WorldData;
   plug: PlugData;
-  gyro: GyroData;
+  board: BoardData;
   beams: BeamData;
   hourglass: HourglassData;
 }

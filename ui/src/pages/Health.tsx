@@ -131,8 +131,9 @@ export default function Health() {
 
       <div className="pg">
         <Section
+          plate
           title="Strength"
-          note={`Unused, a memory loses half its strength about every ${Math.round(halfLifeDays())} days. Below ${archiveLine()} it is archived: agents stop getting it, and you can restore it. Your preferences never are.`}
+          note={`Halves about every ${Math.round(halfLifeDays())} days without use. Below ${archiveLine()} a memory is archived, never one of your preferences.`}
         >
           <div className="pg-gauges">
             {(['strong', 'medium', 'weak'] as const).map((s) => (
@@ -160,7 +161,7 @@ export default function Health() {
         </Section>
 
         <div className="pg-2">
-          <Section title="Archived first" note={h.next.length ? 'If nobody uses them.' : undefined}>
+          <Section plate title="Archived first" note={h.next.length ? 'If nobody uses them.' : undefined}>
             {h.next.length ? (
               <ul className="pg-list">
                 {h.next.map(({ m, d }) => (
@@ -177,7 +178,7 @@ export default function Health() {
               <p className="pg-dim">Nothing is fading.</p>
             )}
           </Section>
-          <Section title="Look through">
+          <Section plate title="Look through">
             <ul className="pg-list">
               {h.noProject > 0 && (
                 <Todo to="/atlas?project=" n={h.noProject} title="without a project" note="Nobody recorded where they came from." />
@@ -257,7 +258,7 @@ function Measured() {
   const reflexes = h.reflex.warned + h.reflex.blocked + h.reflex.rewrote;
   const predictions = h.surprise.low + h.surprise.med + h.surprise.high;
   return (
-    <Section title="Measured by the OpenCode plugin" note="Only sessions with the plugin loaded report these.">
+    <Section plate title="Measured by the OpenCode plugin" note="Only sessions with the plugin loaded report these.">
       <div className="hl-signals">
         {h.recalls > 0 && <Signal label="Recalled memories it used" value={h.hits / h.recalls} series={h.recallSeries} note={`${Math.round(h.hits).toLocaleString()} of ${Math.round(h.recalls).toLocaleString()} checks`} />}
         {h.compliance.count > 0 && <Signal label="Turns that followed your preferences" value={h.compliance.avg} series={h.compliance.series} note={`Average of ${plural(h.compliance.count, 'measurement', 'measurements')}`} />}

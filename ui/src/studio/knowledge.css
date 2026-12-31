@@ -107,3 +107,27 @@
   .km-focus .km-thread.on { animation: none; }
   .km-shape { transition: none; }
 }
+
+/* A rule is two halves with a bond for each session that holds them together. */
+.rm-studio .km-pair { display: grid; }
+.rm-studio .km-half { padding: 12px 14px 13px; border: 1px solid transparent; border-radius: 14px; font-size: 15px; line-height: 1.5; color: #f4f2ee; overflow-wrap: anywhere; }
+.rm-studio .km-half > small { display: block; margin-bottom: 3px; font: 600 12.5px/1.3 var(--ui-font); }
+.rm-studio .km-half.is-when { background: linear-gradient(180deg, #14232e, #0d161d) padding-box, linear-gradient(180deg, #5db6e6, #5db6e638) border-box; }
+.rm-studio .km-half.is-when > small { color: #8fd0f2; }
+.rm-studio .km-half.is-then { background: linear-gradient(180deg, #191c1f, #131619) padding-box, linear-gradient(180deg, #f4f2ee38, #f4f2ee) border-box; }
+.rm-studio .km-half.is-then > small { color: #f4f2ee; }
+.rm-studio .km-half ol { display: grid; gap: 6px; margin: 6px 0 0; padding-left: 20px; list-style: decimal; }
+.rm-studio .km-bond { position: relative; display: flex; align-items: center; gap: 12px; padding: 13px 14px; color: #a9b5bc; }
+.rm-studio .km-bond > span { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; flex: none; max-width: 50%; }
+.rm-studio .km-bond i { width: 7px; height: 26px; margin: -7px 0; border-radius: 4px; background: linear-gradient(180deg, #5db6e6, #ffb23e 32%, #ffd58f 50%, #ffb23e 68%, #f4f2ee); box-shadow: 0 0 12px #ffb23e80; }
+.rm-studio .km-bond i.is-open { background: none; box-shadow: inset 0 0 0 1.5px #97a3ab66; }
+.rm-studio .km-bond b { font: 600 13px/1 var(--ui-font); color: #ffb23e; }
+.rm-studio .km-bond small { font-size: 13px; line-height: 1.4; }
+.rm-studio .is-doubt .km-bond i:not(.is-open) { background: linear-gradient(180deg, #5db6e6, #fa2f4c 22%, transparent 42% 58%, #fa2f4c 78%, #f4f2ee); box-shadow: 0 0 12px #fa2f4c55; }
+.rm-studio .is-doubt .km-bond small { color: #ff9fae; }
+.rm-studio .is-hunch .km-bond i:not(.is-open) { background: linear-gradient(180deg, #5db6e6, #97a3ab, #f4f2ee); box-shadow: none; }
+.rm-studio .is-gone .km-half { opacity: .6; }
+.rm-studio .km-reach { display: flex; align-items: center; gap: 9px; font-size: 14px; color: #cdd7dc; }
+.rm-studio .km-reach svg { width: 14px !important; height: 14px !important; }
+.rm-studio .km-error { padding: 0; background: none; font: 13px/1.5 'JetBrains Mono', monospace; color: #ff9fae; }
+.rm-studio .km-panel h2.km-lesson { font: 600 17px/1.4 var(--ui-font); }

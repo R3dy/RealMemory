@@ -26,6 +26,8 @@ export interface StageTag {
 
 const FOV = 27;
 const DEEP = 600;
+/** A still picture is drawn this many frames in a row: WebKit does not always show the last draw of a canvas that then stays quiet. */
+const STILL_FRAMES = 3;
 
 /** Draws the picture, and under it its mirror image in the floor. */
 class PicturePass extends Pass {
@@ -111,6 +113,8 @@ export class Stage {
   private last = 0;
   private t = 0;
   private grow = 0;
+  /** Frames a still picture has yet to draw. */
+  private owed = 0;
   private visible = true;
   private still = false;
   private slow = 0;
@@ -270,6 +274,7 @@ export class Stage {
   setInsets(i: Insets): void {
     this.insets = i;
     this.frameUp();
+    this.redraw();
   }
 
   setTags(tags: StageTag[]): void {
@@ -285,10 +290,9 @@ export class Stage {
 
   /** Something changed. Moving pictures show it by themselves, a still one is drawn again. */
   redraw(): void {
-    if (this.still && this.host && this.width) {
-      this.step(0);
-      this.draw();
-    }
+    if (!this.still) return;
+    this.owed = STILL_FRAMES;
+    this.wake();
   }
 
   // ------------------------------------------------------------------ frame
@@ -311,6 +315,7 @@ export class Stage {
     // A new size empties the canvas. Waiting for the next frame would show that.
     this.step(0);
     this.draw();
+    this.redraw();
   }
 
   private frameUp(): void {
@@ -332,7 +337,7 @@ export class Stage {
   }
 
   private wake = () => {
-    const run = !!this.host && this.visible && !this.still && document.visibilityState === 'visible';
+    const run = !!this.host && this.visible && (!this.still || this.owed > 0) && document.visibilityState === 'visible';
     if (run && !this.raf) {
       this.last = 0;
       this.raf = requestAnimationFrame(this.tick);
@@ -344,6 +349,13 @@ export class Stage {
 
   private tick = (ms: number) => {
     this.raf = requestAnimationFrame(this.tick);
+    if (this.still) {
+      this.step(0);
+      this.draw();
+      this.owed--;
+      this.wake();
+      return;
+    }
     const gap = this.last ? (ms - this.last) / 1000 : 1 / 60;
     this.last = ms;
     this.pace(gap);
@@ -374,8 +386,8 @@ export class Stage {
     }
     if (p.turn !== undefined) this.toYaw = clamp(this.toYaw, p.rest.yaw - p.turn, p.rest.yaw + p.turn);
     const rate = this.drag ? 18 : 3.4;
-    this.yaw = smooth(this.yaw, this.toYaw, rate, dt);
-    this.pitch = smooth(this.pitch, this.toPitch, rate, dt);
+    this.yaw = this.still ? this.toYaw : smooth(this.yaw, this.toYaw, rate, dt);
+    this.pitch = this.still ? this.toPitch : smooth(this.pitch, this.toPitch, rate, dt);
     const k = this.still ? 1 : 1 - Math.exp(-2.6 * dt);
     const f = p.focus?.() ?? null;
     this.zoom += ((f?.zoom ?? 1) - this.zoom) * k;
@@ -434,15 +446,17 @@ export class Stage {
       if (!el) continue;
       want.delete(id);
       const p = this.project(at);
-      const off = r * p.scale * 0.72;
+      const off = Math.max(0, r) * p.scale * 0.72;
       const w = el.offsetWidth;
       const h = el.offsetHeight;
-      const side = p.x + off + w + 22 > this.width ? -off - w - 28 : off;
+      const centred = el.classList.contains('is-centre');
+      const side = centred ? -w / 2 : p.x + off + w + 22 > this.width ? -off - w - 28 : off;
       el.style.visibility = this.grow > 0.85 ? '' : 'hidden';
       // Names of what is behind go above it, so they don't cover what is in front.
-      const down = r && p.z < 0 ? -off - h - 22 : off;
-      el.style.transform = `translate(${(p.x + side).toFixed(1)}px, ${(p.y + down).toFixed(1)}px)`;
-      boxes.set(el, { x: p.x + side, y: p.y + down, w, h });
+      const down = r > 0 && p.z < 0 ? -off - h - 22 : off;
+      const y = centred ? p.y + down : Math.max(6, p.y + down);
+      el.style.transform = `translate(${(p.x + side).toFixed(1)}px, ${y.toFixed(1)}px)`;
+      boxes.set(el, { x: p.x + side, y, w, h });
     }
     for (const el of want.values()) el.style.visibility = 'hidden';
     // Where two names meet, the one pointed at stays, then the one that comes first.
@@ -450,7 +464,8 @@ export class Stage {
     for (const { el } of [...this.tags].sort((a, b) => Number(b.el.classList.contains('is-over')) - Number(a.el.classList.contains('is-over')))) {
       const b = boxes.get(el);
       if (!b) continue;
-      const meets = kept.some((k) => b.x < k.x + k.w + 4 && k.x < b.x + b.w + 4 && b.y < k.y + k.h + 4 && k.y < b.y + b.h + 4);
+      // A control never hides.
+      const meets = !el.classList.contains('is-centre') && kept.some((k) => b.x < k.x + k.w + 4 && k.x < b.x + b.w + 4 && b.y < k.y + k.h + 4 && k.y < b.y + b.h + 4);
       el.classList.toggle('is-under', meets);
       if (!meets) kept.push(b);
     }
@@ -534,6 +549,8 @@ export class Stage {
     let best: string | null = null;
     let score = Infinity;
     for (const [id, at, r = 0] of this.piece.spots()) {
+      // Less than nothing: only a place for a name.
+      if (r < 0) continue;
       const p = this.project(at);
       const d = Math.max(0, Math.hypot(p.x - (e.clientX - box.left), p.y - (e.clientY - box.top)) - r * p.scale);
       if (d > reach) continue;

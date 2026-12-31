@@ -346,6 +346,7 @@ export default function maze(): Piece<MazeData> {
   const v = new THREE.Vector3();
   const tagOff = new THREE.Vector3();
   const tagOn = new THREE.Vector3();
+  const middle = new THREE.Vector3(0, 4, 0);
   /** Walks at an even pace and slows down where it ends. */
   const walk = (now: number, to: number, f: Frame) => (f.still ? to : now + clamp((to - now) * 1.6, -0.3, 0.3) * f.dt);
 
@@ -389,6 +390,8 @@ export default function maze(): Piece<MazeData> {
       tagOn.copy(lamps.uOn.value).add(base.position);
     },
     *spots() {
+      // Nothing has been through it yet: the middle is where to start.
+      if (data.without === null && data.with === null) yield ['goal', middle, 9];
       if (data.without !== null) yield ['off', tagOff];
       if (data.with !== null) yield ['on', tagOn];
     },

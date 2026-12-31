@@ -7,6 +7,7 @@ import type { Tag } from './StageView';
 import type { Insets, PieceData, PieceKey } from './types';
 import './hero.css';
 import './pages.css';
+import './plate.css';
 
 const StageView = lazy(() => import('./StageView')) as unknown as typeof import('./StageView').default;
 
@@ -69,7 +70,12 @@ export default function PageHero<K extends PieceKey>({ title, figure, unit, note
             <StageView piece={piece} data={data} label={label} tags={names} insets={insets} still={reducedMotion} onPick={pick} onHover={hover} onReady={() => setReady(true)} onFailed={() => setDrawn(false)} />
           </Suspense>
         )}
-        {piece && !drawn && <img className="bh-flat" src={`${import.meta.env.BASE_URL}studio/still/${piece}.webp`} alt="" width={900} height={900} />}
+        {piece && !drawn && (
+          <>
+            <img className="bh-flat" src={`${import.meta.env.BASE_URL}studio/still/${stillOf(piece, data)}.webp`} alt="" width={900} height={900} />
+            <small className="bh-flat-note">Example picture: no 3D graphics here</small>
+          </>
+        )}
       </div>
       {bare ? <h1 className="sr-only">{title}</h1> : <header className="bh-head" ref={head}>
         {back && (
@@ -96,6 +102,9 @@ export default function PageHero<K extends PieceKey>({ title, figure, unit, note
     </section>
   );
 }
+
+/** The still picture for devices without 3D graphics. A plug that is out must not look plugged in. */
+const stillOf = (piece: PieceKey, data: unknown) => (piece === 'plug' && !(data as PieceData['plug'] | undefined)?.live ? 'plug-out' : piece);
 
 /** The picture gets what the text leaves free: below it on a phone, right of it on a desktop. */
 function useRoom(): [(el: HTMLDivElement | null) => void, (el: HTMLElement | null) => void, Insets] {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import PageHero from '@/components/stage/PageHero';
 import type { BeamData } from '@/components/stage/types';
@@ -75,6 +75,8 @@ const clip = (text: string) => (text.length > 90 ? `${text.slice(0, 90)}…` : t
 
 function AgentActivity({ action }: { action: ReactNode }) {
   const { data, error } = useActivity();
+  // One lane of the picture: only that kind, there and in the list below.
+  const [lane, setLane] = useState<number | null>(null);
   const longer = useStudio<{ items: ActivityItem[] }>('/api/activity?limit=200', { pollMs: 60_000 });
   const items = data?.items;
   const pings = useActivityPings(items);
@@ -97,12 +99,18 @@ function AgentActivity({ action }: { action: ReactNode }) {
   const field = useMemo<BeamData>(
     () => ({
       beams: (all ?? []).map((i) => ({ id: i.id, lane: Math.max(0, KINDS.findIndex((k) => k.of.includes(i.kind))), size: i.count })),
-      at: now?.id ?? null,
-      got: gotOf(now?.memoryIds ?? NOTHING),
+      only: lane,
+      at: lane ? null : now?.id ?? null,
+      got: lane ? [] : gotOf(now?.memoryIds ?? NOTHING),
     }),
-    [all, now],
+    [all, now, lane],
   );
   const navigate = useNavigate();
+  const perLane = useMemo(() => KINDS.map((k) => (all ?? []).filter((i) => k.of.includes(i.kind)).length), [all]);
+  const feed = lane === null ? items : (all ?? []).filter((i) => KINDS[lane].of.includes(i.kind));
+  const laneTags = field.beams.length
+    ? KINDS.map((k, i) => ({ id: `lane:${i}`, className: `is-centre is-switch is-lane${lane === i ? ' is-on' : ''}`, checked: lane === i, onClick: () => { setLane((was) => (was === i ? null : i)); setShown(PAGE); }, node: <><b style={{ color: k.color }}>{k.label}</b><small>{perLane[i]}</small></> }))
+    : undefined;
 
   return (
     <>
@@ -111,7 +119,8 @@ function AgentActivity({ action }: { action: ReactNode }) {
         size="tall"
         piece="beams"
         data={field}
-        label={`${field.beams.length} beams of light, one for each thing agents did, the newest in front.`}
+        tags={laneTags}
+        label={`${field.beams.length} beams of light, one for each thing agents did, the newest in front, in a lane for each kind.`}
         nameOf={(id) => {
           const m = memoryOf(id);
           if (m) return clip(m.content);
@@ -169,6 +178,7 @@ function AgentActivity({ action }: { action: ReactNode }) {
         )}
         {rows.length > 0 && (
           <Section
+            plate
             title="Every signal"
             note={`One tick is one recall, save or change${(all?.length ?? 0) >= 200 ? '. The latest 200' : ''}.`}
             action={
@@ -189,7 +199,7 @@ function AgentActivity({ action }: { action: ReactNode }) {
           </Section>
         )}
         {data && (
-          <div className="ac-week">
+          <div className="plate ac-week">
             {(
               [
                 [data.week.added, 'memories added'],
@@ -207,10 +217,10 @@ function AgentActivity({ action }: { action: ReactNode }) {
             <small>in 7 days</small>
           </div>
         )}
-        {!!items?.length && (
-          <Section title="Latest" action={action}>
+        {!!feed?.length && (
+          <Section plate title={lane === null ? 'Latest' : `Latest ${KINDS[lane].label.toLowerCase()}`} action={lane === null ? action : <button type="button" className="pg-link" onClick={() => setLane(null)}>Show all kinds</button>}>
             <ol className="ac-feed">
-              {items.slice(0, shown).map((i) => (
+              {feed.slice(0, shown).map((i) => (
                 <ActivityRow
                   key={i.id}
                   item={i}
@@ -227,9 +237,9 @@ function AgentActivity({ action }: { action: ReactNode }) {
                 />
               ))}
             </ol>
-            {items.length > shown && (
+            {feed.length > shown && (
               <button type="button" className="pg-link" onClick={() => setShown((n) => n + PAGE)}>
-                Show {Math.min(PAGE, items.length - shown)} more
+                Show {Math.min(PAGE, feed.length - shown)} more
               </button>
             )}
           </Section>
@@ -287,7 +297,7 @@ function ActivityRow({ item, fresh, onReplay }: { item: ActivityItem; fresh: boo
   const isRecall = item.kind === 'recall';
   const meta = [whoDid(item.actor), project, item.kind === 'deweight' ? d.text : item.kind === 'archive' ? item.text : d.detail && !single ? d.text : null].filter(Boolean).join(' · ');
   return (
-    <li className={`${isRecall ? 'is-recall' : ''}${fresh ? ' is-fresh' : ''}`}>
+    <li className={fresh ? 'is-fresh' : ''} style={{ '--tone': KINDS.find((k) => k.of.includes(item.kind))?.color } as CSSProperties}>
       <div className="ac-top">
         <b>{d.verb}</b>
         <time dateTime={item.at} title={new Date(item.at).toLocaleString()}>
@@ -403,7 +413,7 @@ function AgentLoop({ action }: { action?: ReactNode }) {
       </PageHero>
 
       <div className="pg">
-        <Section title="The loop" action={action}>
+        <Section plate title="The loop" action={action}>
           <ol className="ac-loop">
             {STAGES.map((s) => (
               <li key={s.key} className={latest?.stage === s.key ? 'is-on' : ''}>
@@ -415,7 +425,7 @@ function AgentLoop({ action }: { action?: ReactNode }) {
             ))}
           </ol>
         </Section>
-        <div className="ac-week">
+        <div className="plate ac-week">
           {(
             [
               [count((k) => k === 'encode.stored'), 'new memories'],
@@ -433,7 +443,7 @@ function AgentLoop({ action }: { action?: ReactNode }) {
         </div>
         <div className="pg-2">
           <ContextWindow ev={wm} />
-          <Section title="Steps" note={isReplay ? 'Demo replay.' : undefined}>
+          <Section plate title="Steps" note={isReplay ? 'Demo replay.' : undefined}>
             {described.length === 0 ? (
               <p className="pg-dim">Waiting for the next step. It shows up here when a command fails or the brain learns something.</p>
             ) : (
@@ -475,7 +485,7 @@ function ContextWindow({ ev }: { ev?: BrainEvent }) {
   // rough token estimate: ~4 characters per token
   const used = Math.round(slots.flatMap((s) => s.mems).reduce((n, m) => n + m.content.length, 0) / 4);
   return (
-    <Section title="What the last request loaded">
+    <Section plate title="What the last request loaded">
       {!ev ? (
         <p className="pg-dim">Nothing loaded yet.</p>
       ) : (

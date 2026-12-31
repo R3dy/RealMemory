@@ -8,6 +8,7 @@
 .bh-stage::after { content: ''; position: absolute; inset: auto 0 0; height: 40px; background: linear-gradient(#07090c00, #07090c); pointer-events: none; }
 .bh-flat { position: absolute; inset: var(--bh-head) 0 0; width: 100%; height: var(--bh-tall); object-fit: contain; opacity: .85; mix-blend-mode: lighten; mask-image: radial-gradient(closest-side, #000 78%, transparent); }
 
+.bh-flat-note { position: absolute; inset: calc(var(--bh-head) + var(--bh-tall) - 58px) 0 auto; text-align: center; font-size: 13px; color: #97a3ab; }
 .bh-head { position: absolute; left: 20px; right: 20px; top: 14px; z-index: 2; pointer-events: none; }
 .bh-back { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: -10px 0 2px; font-size: 14px; color: #a9b5bc; pointer-events: auto; }
 .bh-back svg { width: 13px !important; height: 13px !important; transform: rotate(180deg); }
@@ -78,6 +79,7 @@ a.pg-row:hover strong, button.pg-row:hover strong { color: #fff; }
   .bh .bh-stage { --bh-left: 40%; --bh-right: 5%; --bh-top: 44px; --bh-bottom: 44px; position: absolute; inset: 0; height: auto; }
   .bh.has-tags .bh-stage { --bh-left: 47%; --bh-right: 13%; }
   .bh-flat { inset: 20px 40px 20px auto; width: 56%; height: calc(100% - 40px); }
+  .bh-flat-note { inset: auto 40px 14px auto; width: 56%; }
   .bh-head { position: relative; inset: auto; grid-column: 1; padding-left: 36px; }
   .rm-studio .bh-head h1 { display: grid; gap: 14px; }
   .bh-head h1 strong { font-size: clamp(76px, 7.4vw, 124px); }
@@ -115,7 +117,11 @@ a.pg-row:hover strong, button.pg-row:hover strong { color: #fff; }
 button.st-tag { pointer-events: auto; }
 .st-tag { transition: opacity .3s; }
 .st-tag.is-under { opacity: 0; pointer-events: none; }
+
 @media (min-width: 901px) {
-  /* The strand runs on behind the filters: let it end before them. */
-  .bh.rm-lib-hero .st-canvas { mask-image: linear-gradient(90deg, transparent 42%, #000 60%); }
+  .bh.has-nerve .bh-stage { --bh-left: 44%; --bh-right: 1%; }
+  .bh.has-nerve .st-canvas { mask-image: linear-gradient(90deg, transparent 33%, #000 47%); }
+  /* The strand runs on behind the text: let it end before that. */
+  .bh.has-helix .st-canvas { mask-image: linear-gradient(90deg, transparent 38%, #000 56%); }
+  .bh.has-helix .bh-stage { --bh-left: 42%; --bh-right: 0%; }
 }

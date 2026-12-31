@@ -58,7 +58,6 @@
 .rm-lib-arrows button:disabled { color: #3d444e; }
 
 /* ------------------------------------------------------- phone: the rows */
-.rm-lib-cards > li + li { border-top: 1px solid var(--line); }
 .rm-lib-cards a { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 14px; padding: 16px 20px; -webkit-tap-highlight-color: transparent; }
 .rm-lib-cards a > .vz-cell { margin-top: 1px; }
 .rm-lib-cards a:active { background: #131a21; }
@@ -182,9 +181,10 @@
   .rm-lib { --topbar: 0px; }
   .is-list .rm-lib-body { display: flex; align-items: flex-start; }
   .rm-lib-main { flex: 1; min-width: 0; }
-  .rm-lib-hero.bh.is-low { grid-template-columns: minmax(0, 52%) 1fr; min-height: 330px; padding: 24px 0 14px; }
-  .rm-lib-hero.bh.is-low .bh-stage { --bh-left: 52%; --bh-right: 4%; --bh-top: 22px; --bh-bottom: 18px; }
-  .rm-lib-body.has-panel .rm-lib-hero.bh.is-low .bh-stage { --bh-left: 60%; --bh-right: 1%; }
+  .rm-lib-hero.bh { grid-template-columns: minmax(0, 42%) 1fr; min-height: clamp(380px, 50vh, 480px); padding: 24px 0 14px; }
+  .rm-lib-hero.bh .bh-stage { --bh-left: 38%; --bh-right: 27%; --bh-top: 24px; --bh-bottom: 22px; }
+  .rm-lib-body.has-panel .rm-lib-hero.bh { grid-template-columns: minmax(0, 50%) 1fr; }
+  .rm-lib-body.has-panel .rm-lib-hero.bh .bh-stage { --bh-left: 50%; --bh-right: 1%; }
   .rm-lib-hero .bh-head { padding-left: 24px; }
   .rm-lib-hero .bh-body { padding: 26px 0 0 24px; }
 }
@@ -219,3 +219,27 @@
 .rm-lib-skeleton i { height: 14px; border-radius: 6px; background: #161b22; animation: rm-lib-pulse 1.3s ease-in-out infinite alternate; }
 .rm-lib-skeleton i:first-child { height: 11px; }
 @keyframes rm-lib-pulse { to { background: #202731; } }
+
+/* Every row is a small panel, lit from the left in the colour of its kind. */
+.rm-lib-strength > i { display: block; width: 84px; height: 3px; margin-top: 6px; border-radius: 2px; background: #cdd7dc1f; }
+.rm-lib-strength > i > i { display: block; min-width: 3px; height: 100%; border-radius: 2px; background: linear-gradient(90deg, #8a5a14, #ffb23e); }
+.rm-lib-strength.is-weak > i > i { background: linear-gradient(90deg, #8f1a31, #fa2f4c); }
+.is-archived .rm-lib-strength > i { display: none; }
+.rm-lib-cards { display: grid; gap: 10px; padding: 12px 14px; }
+.rm-lib-cards > li { border: 1px solid transparent; border-radius: 18px; background: radial-gradient(90% 120% at -4% -10%, color-mix(in srgb, var(--tone) 14%, transparent), transparent 55%) padding-box, linear-gradient(180deg, #121920, #0a0f14) padding-box, linear-gradient(128deg, color-mix(in srgb, var(--tone) 65%, transparent), #cdd7dc24 26%, #cdd7dc14) border-box; box-shadow: inset 0 1px 0 #ffffff0d; }
+.rm-lib-cards a { padding: 15px 16px; border-radius: 17px; }
+.rm-lib-cards a:active { background: #ffffff0a; }
+@media (min-width: 768px) {
+  .rm-lib.is-list .rm-lib-list { padding: 0 24px; border-top: 0; }
+  .rm-lib-table { width: 100%; border-spacing: 0 6px; }
+  .rm-lib-table th { border-bottom: 0; }
+  .rm-lib-table :is(th, td):first-child { padding-left: 16px; } .rm-lib-table :is(th, td):last-child { padding-right: 18px; }
+  .rm-lib-table td { padding: 13px 12px; border: solid #cdd7dc17; border-width: 1px 0; background: linear-gradient(180deg, #11181f, #0b1015); transition: background-color .2s, border-color .2s; }
+  .rm-lib-table td:first-child { border-left: 1px solid color-mix(in srgb, var(--tone) 70%, transparent); border-radius: 14px 0 0 14px; background: linear-gradient(90deg, color-mix(in srgb, var(--tone) 13%, transparent), transparent 46%), linear-gradient(180deg, #11181f, #0b1015); }
+  .rm-lib-table td:last-child { border-right-width: 1px; border-radius: 0 14px 14px 0; }
+  .rm-lib-table td.c-text { padding-left: 58px; } .rm-lib-table td.c-text .vz-cell { left: 17px; top: 12px; }
+  .rm-lib-table tbody tr:is(:hover, .is-open, :has(a:focus-visible)) td { background: linear-gradient(180deg, #1a232c, #11171d); border-color: #cdd7dc38; }
+  .rm-lib-table tbody tr:is(:hover, .is-open, :has(a:focus-visible)) td:first-child { background: linear-gradient(90deg, color-mix(in srgb, var(--tone) 26%, transparent), transparent 60%), linear-gradient(180deg, #1a232c, #11171d); border-left-color: var(--tone); box-shadow: none; }
+  .rm-lib-table tbody tr.is-open td { border-color: #fa2f4c8c; }
+}
+@media (min-width: 768px) { .rm-lib-table .rm-lib-strength { display: flex; flex-wrap: wrap; row-gap: 7px; } .rm-lib-table .rm-lib-strength > i { flex: 0 0 84px; margin-top: 0; } }

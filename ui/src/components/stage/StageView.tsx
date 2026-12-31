@@ -5,14 +5,14 @@ import type { Insets, PieceData, PieceKey } from './types';
 
 /** Each picture is its own file, loaded when its page opens. */
 const PIECES: { [K in PieceKey]: () => Promise<{ default: () => Piece<PieceData[K]> }> } = {
+  bank: () => import('./pieces/bank'),
   helix: () => import('./pieces/helix'),
-  tree: () => import('./pieces/tree'),
-  crystals: () => import('./pieces/crystals'),
+  nerve: () => import('./pieces/nerve'),
   maze: () => import('./pieces/maze'),
   planets: () => import('./pieces/planets'),
   world: () => import('./pieces/world'),
   plug: () => import('./pieces/plug'),
-  gyro: () => import('./pieces/gyro'),
+  board: () => import('./pieces/board'),
   beams: () => import('./pieces/beams'),
   hourglass: () => import('./pieces/hourglass'),
 };
@@ -23,6 +23,9 @@ export interface Tag {
   node: ReactNode;
   className?: string;
   onClick?: () => void;
+  /** Makes it a switch, on or off. */
+  checked?: boolean;
+  busy?: boolean;
 }
 
 export interface StageViewProps<K extends PieceKey> {
@@ -115,7 +118,7 @@ export default function StageView<K extends PieceKey>({ piece, data, label, tags
         };
         const cls = `st-tag${t.className ? ` ${t.className}` : ''}`;
         return t.onClick ? (
-          <button key={t.id} type="button" ref={ref} className={cls} style={{ visibility: 'hidden' }} onClick={t.onClick}>
+          <button key={t.id} type="button" ref={ref} className={cls} style={{ visibility: 'hidden' }} onClick={t.onClick} role={t.checked === undefined ? undefined : 'switch'} aria-checked={t.checked} aria-busy={t.busy || undefined}>
             {t.node}
           </button>
         ) : (
