@@ -381,6 +381,13 @@ function derivedFrom(field: string, purged: string): boolean {
   return purged.includes(f) || f.includes(purged.trim());
 }
 
+/** A rule as the memory agents read. */
+export function ruleText(k: { title: string; when: string; then: string; steps: string[] }): string {
+  const steps = k.steps.length ? ` Steps: ${k.steps.map((s, i) => `${i + 1}) ${s}`).join(" ")}` : "";
+  // Without a condition the rule is a memory's own words, and the title only repeats them.
+  return k.when ? `${k.title}. WHEN ${k.when} THEN ${k.then}${steps}` : `${k.then}${steps}`;
+}
+
 /**
  * Knowledge text built from a purged source must not keep its words. Fields
  * lifted from it are replaced, and the rule's memory text is rewritten so the
@@ -391,11 +398,10 @@ function scrubKnowledgeText(db: DbConnection, knowledgeId: string, memoryId: str
   const steps = (JSON.parse(k.steps || "[]") as string[]).map((x) => (derivedFrom(x, purged) ? REMOVED : x));
   const then = derivedFrom(k.then_text, purged) ? REMOVED : k.then_text;
   const when = derivedFrom(k.when_text, purged) ? REMOVED : k.when_text;
-  db.prepare("UPDATE knowledge SET then_text = ?, when_text = ?, steps = ? WHERE id = ?").run(then, when, JSON.stringify(steps), knowledgeId);
-  if (memoryId) {
-    const stepText = steps.length ? ` Steps: ${steps.map((x, i) => `${i + 1}) ${x}`).join(" ")}` : "";
-    db.prepare("UPDATE memories SET content = ? WHERE id = ?").run(`${k.title}. WHEN ${when} THEN ${then}${stepText}`, memoryId);
-  }
+  const title = derivedFrom(k.title, purged) ? REMOVED : k.title;
+  const pattern = derivedFrom(k.pattern, purged) ? REMOVED : k.pattern;
+  db.prepare("UPDATE knowledge SET title = ?, pattern = ?, then_text = ?, when_text = ?, steps = ? WHERE id = ?").run(title, pattern, then, when, JSON.stringify(steps), knowledgeId);
+  if (memoryId) db.prepare("UPDATE memories SET content = ? WHERE id = ?").run(ruleText({ title, when, then, steps }), memoryId);
 }
 
 export function purgeReach(store: MemoryStore, id: string): PurgeReach {

@@ -134,7 +134,7 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
     if (maintenanceTimer) clearInterval(maintenanceTimer);
     maintenanceTimer = null;
     if (!settings.maintenance.enabled) return;
-    maintenanceTimer = setInterval(() => void runMaintenance(root).catch(() => undefined), settings.maintenance.intervalHours * 3600_000);
+    maintenanceTimer = setInterval(() => void runMaintenance(root, { useModel: settings.maintenance.useModel }).catch(() => undefined), settings.maintenance.intervalHours * 3600_000);
     maintenanceTimer.unref();
   };
 
@@ -361,7 +361,7 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
         if (!(await learning.forget(str(b.id), str(b.text)))) throw new Error("This lesson changed or is gone. Look at the list again.");
         return { forgotten: true };
       case "service-maintenance-run":
-        return runMaintenance(root);
+        return runMaintenance(root, { useModel: settings.maintenance.useModel });
       case "service-autostart":
         return b.enabled === true ? enableAutostart(process.execPath, binPath()) : disableAutostart();
       case "service-restart": {
@@ -447,7 +447,7 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
 
   await startRemote();
   scheduleMaintenance();
-  scheduleFirstMaintenance(root, () => settings.maintenance.enabled);
+  scheduleFirstMaintenance(root, () => settings.maintenance.enabled, { useModel: () => settings.maintenance.useModel });
   if (settings.learning.readSessionLogs) learning.start();
   console.error(`[realmemory] service ${VERSION} ready: app and MCP at http://127.0.0.1:${port} (brain ${settings.brainName}, store ${settings.storagePath})`);
 }

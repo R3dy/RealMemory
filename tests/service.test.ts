@@ -327,7 +327,9 @@ describe("MCP over HTTP", () => {
       expect(await other("report", { kind: "lesson", content: SAID })).toContain(`Enough separate sessions now show ${k.code}`);
 
       const context = await other("get_context", { task: "import a catalogue and rebuild the search index" });
-      expect(context.split("THEN").length - 1).toBe(1);
+      expect(context.split(SAID).length - 1).toBeGreaterThan(0);
+      expect(context.split(`rule ${k.code}`).length - 1).toBe(1);
+      expect(context.split(k.memoryId ?? getKnowledge(root.connection(), k.id)!.memoryId!).length - 1).toBe(1);
       expect(context).toContain(`, rule ${k.code}, seen in 2 sessions)`);
       expect(await other("recall", { query: "rebuild search index", types: ["task_pattern"] })).toContain(`rule ${k.code}`);
       expect(JSON.parse(await other("get_memory", { id: k.code })).memory.type).toBe("task_pattern");

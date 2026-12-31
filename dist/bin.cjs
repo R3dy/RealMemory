@@ -312,16 +312,19 @@ function derivedFrom(field, purged) {
   if (f.length < 12) return false;
   return purged.includes(f) || f.includes(purged.trim());
 }
+function ruleText(k) {
+  const steps = k.steps.length ? ` Steps: ${k.steps.map((s, i) => `${i + 1}) ${s}`).join(" ")}` : "";
+  return k.when ? `${k.title}. WHEN ${k.when} THEN ${k.then}${steps}` : `${k.then}${steps}`;
+}
 function scrubKnowledgeText(db, knowledgeId, memoryId, purged) {
   const k = db.prepare("SELECT title, when_text, then_text, steps, pattern FROM knowledge WHERE id = ?").get(knowledgeId);
   const steps = JSON.parse(k.steps || "[]").map((x) => derivedFrom(x, purged) ? REMOVED : x);
   const then = derivedFrom(k.then_text, purged) ? REMOVED : k.then_text;
   const when = derivedFrom(k.when_text, purged) ? REMOVED : k.when_text;
-  db.prepare("UPDATE knowledge SET then_text = ?, when_text = ?, steps = ? WHERE id = ?").run(then, when, JSON.stringify(steps), knowledgeId);
-  if (memoryId) {
-    const stepText = steps.length ? ` Steps: ${steps.map((x, i) => `${i + 1}) ${x}`).join(" ")}` : "";
-    db.prepare("UPDATE memories SET content = ? WHERE id = ?").run(`${k.title}. WHEN ${when} THEN ${then}${stepText}`, memoryId);
-  }
+  const title = derivedFrom(k.title, purged) ? REMOVED : k.title;
+  const pattern = derivedFrom(k.pattern, purged) ? REMOVED : k.pattern;
+  db.prepare("UPDATE knowledge SET title = ?, pattern = ?, then_text = ?, when_text = ?, steps = ? WHERE id = ?").run(title, pattern, then, when, JSON.stringify(steps), knowledgeId);
+  if (memoryId) db.prepare("UPDATE memories SET content = ? WHERE id = ?").run(ruleText({ title, when, then, steps }), memoryId);
 }
 function purgeReach(store, id2) {
   const db = store.connection();
@@ -414,13 +417,13 @@ var init_lifecycle = __esm({
 
 // src/project-id.ts
 function deriveProjectId(cwd) {
-  return (0, import_node_crypto2.createHash)("sha256").update(cwd).digest("hex").slice(0, 16);
+  return (0, import_node_crypto3.createHash)("sha256").update(cwd).digest("hex").slice(0, 16);
 }
-var import_node_crypto2;
+var import_node_crypto3;
 var init_project_id = __esm({
   "src/project-id.ts"() {
     "use strict";
-    import_node_crypto2 = require("crypto");
+    import_node_crypto3 = require("crypto");
   }
 });
 
@@ -598,7 +601,7 @@ function addAlias(db, alias, projectId, kind) {
   db.prepare("INSERT OR IGNORE INTO project_aliases (alias, project_id, kind, created_at) VALUES (?, ?, ?, ?)").run(alias, projectId, kind, now3());
 }
 function createProject(db, input) {
-  const id2 = `prj_${(0, import_node_crypto3.randomBytes)(6).toString("hex")}`;
+  const id2 = `prj_${(0, import_node_crypto4.randomBytes)(6).toString("hex")}`;
   const t = now3();
   const name = input.name.trim().slice(0, 120) || "Untitled project";
   const remote = input.gitRemote ? normalizeGitRemote(input.gitRemote) : null;
@@ -698,7 +701,7 @@ function upsertProfile(db, projectId, input) {
     db.prepare(
       "INSERT INTO agent_profiles (id, project_id, slug, name, role, principles, preferences, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).run(
-      `apf_${(0, import_node_crypto3.randomBytes)(6).toString("hex")}`,
+      `apf_${(0, import_node_crypto4.randomBytes)(6).toString("hex")}`,
       projectId,
       slug,
       input.name.trim().slice(0, 80) || slug,
@@ -712,7 +715,7 @@ function upsertProfile(db, projectId, input) {
   return getProfile(db, projectId, slug);
 }
 function pathFingerprint(p) {
-  return (0, import_node_crypto3.createHash)("sha256").update((0, import_node_path4.resolve)(p)).digest("hex").slice(0, 8);
+  return (0, import_node_crypto4.createHash)("sha256").update((0, import_node_path4.resolve)(p)).digest("hex").slice(0, 8);
 }
 function defaultProjectName(dir) {
   try {
@@ -722,11 +725,11 @@ function defaultProjectName(dir) {
   }
   return (0, import_node_path4.basename)((0, import_node_path4.resolve)(dir));
 }
-var import_node_crypto3, import_node_fs4, import_node_path4, MARKER_RELATIVE;
+var import_node_crypto4, import_node_fs4, import_node_path4, MARKER_RELATIVE;
 var init_projects = __esm({
   "src/service/projects.ts"() {
     "use strict";
-    import_node_crypto3 = require("crypto");
+    import_node_crypto4 = require("crypto");
     import_node_fs4 = require("fs");
     import_node_path4 = require("path");
     init_project_id();
@@ -1278,10 +1281,6 @@ function containsStatement(outer, inner) {
     if (startsClean && endsClean) return true;
   }
   return false;
-}
-function mayDisagree(a, b) {
-  const telling = (t) => [...new Set(words(t).filter((w) => QUALIFIERS.has(w) || /\d/.test(w)))].sort().join(" ");
-  return telling(a) !== telling(b);
 }
 
 // src/config.ts
@@ -3243,7 +3242,7 @@ var import_node_path5 = require("path");
 var import_node_fs5 = require("fs");
 
 // src/browser/local-api.ts
-var import_node_crypto4 = require("crypto");
+var import_node_crypto5 = require("crypto");
 init_lifecycle();
 
 // src/activity.ts
@@ -3460,6 +3459,7 @@ function getTrace(db, id2) {
 }
 
 // src/knowledge.ts
+var import_node_crypto = require("crypto");
 init_lifecycle();
 init_errors();
 
@@ -3607,6 +3607,12 @@ async function callSummaryProvider(provider, prompt) {
 // src/knowledge.ts
 var SOURCE_TYPES = ["lesson_learned", "contextual_note", "session_summary", "codebase_fact"];
 var MAX_SOURCES = 40;
+var MAX_COMPARED = 1e3;
+var SAME_THEME = 0.55;
+var MAX_THEME = 12;
+var MAX_MODEL_CALLS = 5;
+var MAX_GROUPS = 20;
+var CONSIDERED_KEY = "knowledge:considered";
 var SESSIONS_TO_BELIEVE = 2;
 var now = () => (/* @__PURE__ */ new Date()).toISOString();
 var j = (v, d) => {
@@ -3684,25 +3690,55 @@ function selectSources(store, req) {
     sql += " AND domain = ?";
     params.push(req.domain);
   }
-  sql += " ORDER BY weight DESC LIMIT ?";
-  params.push(MAX_SOURCES);
+  sql += " AND COALESCE(category, '') != 'learned' ORDER BY created_at DESC LIMIT ?";
+  params.push(MAX_COMPARED);
   return db.prepare(sql).all(...params);
 }
-function groupSources(rows, explicit) {
+function groupByMeaning(rows) {
+  const items = rows.flatMap((row) => {
+    const v = embeddingFromBuffer(row.embedding);
+    const norm = v ? Math.hypot(...v) : 0;
+    return v && norm > 0 ? [{ row, v: v.map((x) => x / norm) }] : [];
+  });
+  const dot = (a, b) => {
+    if (a.length !== b.length) return 0;
+    let s = 0;
+    for (let i = 0; i < a.length; i++) s += a[i] * b[i];
+    return s;
+  };
+  const pairs = [];
+  for (let i = 0; i < items.length; i++) {
+    for (let k = i + 1; k < items.length; k++) {
+      const s = dot(items[i].v, items[k].v);
+      if (s >= SAME_THEME) pairs.push([s, i, k]);
+    }
+  }
+  pairs.sort((a, b) => b[0] - a[0]);
+  const groups = items.map((x, i) => ({ members: [i], sum: Float32Array.from(x.v) }));
+  const at = items.map((_, i) => i);
+  for (const [, i, k] of pairs) {
+    const [a, b] = [groups[at[i]], groups[at[k]]];
+    if (a === b || a.members.length + b.members.length > MAX_THEME) continue;
+    if (dot(a.sum, b.sum) / (a.members.length * b.members.length) < SAME_THEME) continue;
+    for (let d = 0; d < a.sum.length; d++) a.sum[d] += b.sum[d];
+    for (const m of b.members) at[m] = at[i];
+    a.members.push(...b.members);
+    b.members = [];
+  }
+  return groups.filter((g) => g.members.length >= 2).map((g) => g.members.map((m) => items[m].row));
+}
+function groupSources(db, rows, explicit) {
   if (explicit) return rows.length >= 2 ? [rows] : [];
+  if (rows.some((r) => r.embedding)) {
+    return groupByMeaning(rows).filter((g) => new Set(g.flatMap((r) => [...sessionsBehind(db, r.id)])).size >= SESSIONS_TO_BELIEVE);
+  }
   const by = /* @__PURE__ */ new Map();
   for (const r of rows) {
     const k = r.domain ?? "(no domain)";
     if (!by.has(k)) by.set(k, []);
     by.get(k).push(r);
   }
-  return [...by.values()].filter((g) => g.length >= 2);
-}
-var STOP = new Set(
-  "the a an and or of to in on for with is are was were be been it this that as at by from we you i not no but if then when into our their its use used using should must can will".split(" ")
-);
-function words2(s) {
-  return s.toLowerCase().match(/[a-z][a-z0-9_-]{2,}/g)?.filter((w) => !STOP.has(w)) ?? [];
+  return [...by.values()].filter((g) => g.length >= 2).map((g) => g.sort((a, b) => b.weight - a.weight).slice(0, MAX_SOURCES));
 }
 function firstSentence(s, max = 160) {
   const t = s.replace(/\s+/g, " ").trim();
@@ -3711,45 +3747,33 @@ function firstSentence(s, max = 160) {
   return out.length > max ? `${out.slice(0, max - 1)}\u2026` : out;
 }
 var IMPERATIVE = /^(always|never|avoid|check|confirm|do|don't|ensure|give|keep|make|prefer|rehearse|run|set|take|test|use|verify|wait)\b/i;
-function instruction(rows) {
-  for (const r of rows) {
-    for (const sentence2 of r.content.replace(/\s+/g, " ").match(/[^.!?]+[.!?]?/g) ?? []) {
-      const t = sentence2.trim();
-      if (IMPERATIVE.test(t)) return { text: t.length > 220 ? `${t.slice(0, 219)}\u2026` : t, from: r };
-    }
-  }
-  return null;
+var sentences = (s) => s.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+/);
+function instruction(r) {
+  const t = sentences(r.content).find((x) => IMPERATIVE.test(x));
+  return t && t.length > 220 ? `${t.slice(0, 219)}\u2026` : t ?? null;
 }
-var SAME_CLAIM = 0.8;
-function saysTheSame(a, b) {
-  if (addsNothing(a.content, b.content) || addsNothing(b.content, a.content)) return true;
-  const [x, y] = [embeddingFromBuffer(a.embedding), embeddingFromBuffer(b.embedding)];
-  return !!x && !!y && x.length === y.length && cosineSimilarity(x, y) >= SAME_CLAIM && !mayDisagree(a.content, b.content);
-}
+var states = (r, rule) => sentences(r.content).some((x) => addsNothing(rule, x));
 var RULE_TYPES = ["task_pattern", "lesson_learned", "codebase_fact"];
 function heuristicDraft(group, avoid = /* @__PURE__ */ new Set()) {
-  const freq = /* @__PURE__ */ new Map();
-  for (const r of group) for (const w of /* @__PURE__ */ new Set([...words2(r.content), ...j(r.tags, [])])) freq.set(w, (freq.get(w) ?? 0) + 1);
-  const shared = [...freq.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).map(([w]) => w);
   const rank2 = (r) => avoid.has(r.id) ? 2 : RULE_TYPES.includes(r.type) ? 0 : 1;
   const top = [...group].sort((a, b) => rank2(a) - rank2(b) || b.weight - a.weight);
-  const domain = group[0].domain ?? "general";
-  const terms = shared.slice(0, 3);
-  const usable2 = top.filter((r) => !avoid.has(r.id));
-  const rule = instruction(usable2) ?? { text: firstSentence((usable2[0] ?? top[0]).content, 220), from: usable2[0] ?? top[0] };
-  const title = terms.length ? `${capitalize(domain)}: ${terms.join(", ")}` : `${capitalize(domain)} pattern`;
+  const ruleOf = (r) => instruction(r) ?? firstSentence(r.content, 220);
+  const saying = (from2) => group.filter((r) => !avoid.has(r.id) && (r.id === from2.id || states(r, ruleOf(from2))));
+  const from = top.filter((r) => !avoid.has(r.id)).sort((a, b) => saying(b).length - saying(a).length)[0] ?? top[0];
+  const rule = ruleOf(from);
+  const shown = new Set(saying(from).map((r) => r.id));
   return {
-    title,
-    pattern: `${group.length} experiences in ${domain} share ${terms.length ? terms.join(", ") : "a domain but few common terms"}.`,
-    when: terms.length ? `Work in ${domain} that involves ${terms.join(" or ")}.` : `Work in ${domain}.`,
-    then: rule.text,
+    title: firstSentence(rule, 90).replace(/[.!]$/, ""),
+    pattern: shown.size > 1 ? `${shown.size} memories say this.` : "One memory says this. The others are about the same subject.",
+    when: "",
+    then: rule,
     steps: [],
-    evidence: group.map((r) => {
-      const shared2 = [...new Set(words2(r.content).filter((w) => terms.includes(w)))];
-      const shows = !avoid.has(r.id) && (r.id === rule.from.id || saysTheSame(r, rule.from));
-      const note = r.id === rule.from.id ? "The rule is in its words." : shows ? "Says the same." : shared2.length ? `Also mentions ${shared2.join(", ")}.` : "Same topic only.";
-      return { memoryId: r.id, role: "supports", note, ...shows ? { shows: true } : {} };
-    })
+    evidence: group.map((r) => ({
+      memoryId: r.id,
+      role: "supports",
+      note: r.id === from.id ? "The rule is in its words." : shown.has(r.id) ? "Says the same." : "About the same subject.",
+      ...shown.has(r.id) ? { shows: true } : {}
+    }))
   };
 }
 async function modelDraft(store, group) {
@@ -3789,9 +3813,6 @@ ${list}`;
     evidence: shown.map((e) => ({ memoryId: String(e.memoryId), note: String(e.note ?? ""), role: "supports", shows: true }))
   };
 }
-function capitalize(s) {
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
 function pointingAt(db, ids, type) {
   if (ids.length === 0) return [];
   const rows = db.prepare(
@@ -3814,7 +3835,7 @@ function lastSwitch(db, memoryId) {
 function weigh(db, k) {
   const status = db.prepare("SELECT status FROM memories WHERE id = ?");
   const shown = k.evidence.filter((e) => e.shows).map((e) => e.memoryId);
-  const rests = shown.length ? shown : k.sourceIds;
+  const rests = restsOn(k);
   const sessions = new Set(shown.flatMap((id2) => [...sessionsBehind(db, id2)]));
   if (k.memoryId) for (const s of sessionsBehind(db, k.memoryId)) sessions.add(s);
   const vouched = !!k.memoryId && !!db.prepare("SELECT 1 FROM memory_events WHERE memory_id = ? AND actor = 'ui' AND action IN ('knowledge', 'reinforce', 'restore') AND COALESCE(reason, '') NOT LIKE 'confirmed by agent:%' LIMIT 1").get(k.memoryId);
@@ -3883,88 +3904,137 @@ function overlap(a, b) {
   const union = (/* @__PURE__ */ new Set([...a, ...b])).size;
   return union ? inter / union : 0;
 }
+function restsOn(k) {
+  const shown = k.evidence.filter((e) => e.shows).map((e) => e.memoryId);
+  return shown.length ? shown : k.sourceIds;
+}
+function sameExperience(k, ids) {
+  if (overlap(k.sourceIds, ids) >= 0.5) return true;
+  if (!k.evidence.some((e) => e.shows)) return false;
+  const rests = restsOn(k);
+  return rests.filter((x) => ids.includes(x)).length * 2 > rests.length;
+}
+async function considerGroup(store, group, run2) {
+  const db = store.connection();
+  const { counts } = run2;
+  const ids = group.map((g) => g.id);
+  const exceptions = pointingAt(db, ids, "exception_to");
+  const near = listKnowledge(db, { includeHistory: true }).filter((k2) => sameExperience(k2, ids)).sort((a, b) => b.version - a.version);
+  const prior = near.find((k2) => OPEN_STATUS.includes(k2.status));
+  const settledBefore = near.some((k2) => k2.status === "rejected" || k2.status === "retired" && sameSet(k2.sourceIds, ids));
+  const seen = prior && sameSet(prior.sourceIds, ids) && prior.evidence.some((e) => e.shows);
+  if (seen || !prior && !run2.explicit && settledBefore || prior?.status === "active" && weigh(db, prior).vouched) {
+    counts.unchanged++;
+    return null;
+  }
+  run2.modelFailed = false;
+  const drafted = run2.useModel ? await modelDraft(store, group).catch((e) => {
+    if (run2.background) throw e;
+    run2.modelFailed = true;
+    return null;
+  }) : null;
+  if (drafted === "none") {
+    counts.noRule++;
+    if (prior && prior.status !== "active") retire(db, prior, "Its memories turned out not to share one rule.");
+    return null;
+  }
+  const draft = drafted ?? heuristicDraft(group, new Set(exceptions.map((e) => e.memoryId)));
+  const projectId = group.find((g) => g.project_id)?.project_id ?? null;
+  const domains = group.map((g) => g.domain).filter((d) => !!d);
+  const id2 = generateUlid();
+  const k = {
+    id: id2,
+    code: prior ? prior.code : nextCode(db),
+    lineage: prior?.lineage ?? id2,
+    version: prior ? prior.version + 1 : 1,
+    status: "candidate",
+    kind: "procedure",
+    title: draft.title,
+    pattern: draft.pattern,
+    when: draft.when,
+    then: draft.then,
+    steps: draft.steps,
+    scope: projectId ? "project" : "global",
+    projectId,
+    domain: domains.sort((a, b) => domains.filter((d) => d === b).length - domains.filter((d) => d === a).length)[0] ?? null,
+    sourceIds: ids,
+    evidence: draft.evidence,
+    counterexamples: [],
+    exceptions,
+    issues: run2.modelFailed ? ["The processing model did not answer, so this is one memory's own words."] : [],
+    memoryId: null,
+    runId: run2.id,
+    supersedes: prior?.id ?? null,
+    createdAt: now(),
+    updatedAt: now()
+  };
+  if ((prior?.status === "active" || run2.background && !drafted) && weigh(db, k).stand !== "belief") {
+    counts.unchanged++;
+    return null;
+  }
+  insertKnowledge(db, k);
+  if (prior && prior.status !== "active") setStatus(db, prior.id, "superseded");
+  prior ? counts.versioned++ : counts.created++;
+  return k;
+}
+function retire(db, k, why) {
+  db.prepare("UPDATE knowledge SET status = 'retired', issues = ?, updated_at = ? WHERE id = ?").run(JSON.stringify([...k.issues, why]), now(), k.id);
+}
+var Considered = class {
+  constructor(store, raw) {
+    this.store = store;
+    this.seen = j(raw, []);
+  }
+  store;
+  seen;
+  key(group) {
+    return (0, import_node_crypto.createHash)("sha256").update(group.map((g) => g.id).sort().join(",")).digest("hex").slice(0, 16);
+  }
+  has(group) {
+    return this.seen.includes(this.key(group));
+  }
+  async add(group) {
+    if (this.has(group)) return;
+    this.seen = [...this.seen, this.key(group)].slice(-2e3);
+    await this.store.setMeta(CONSIDERED_KEY, JSON.stringify(this.seen));
+  }
+};
 async function runConsolidation(store, req = {}) {
   const db = store.connection();
   const runId = generateUlid();
   const explicit = !!(req.ids && req.ids.length);
-  const useModel = !!store.settings.summaryProvider?.apiKey;
-  const method = useModel ? `model:${providerName(store.settings.summaryProvider)}/${store.settings.summaryProvider.model}` : "heuristic";
+  const provider = store.settings.summaryProvider;
+  const useModel = !!provider?.apiKey && req.useModel !== false;
+  const counts = { sources: 0, groups: 0, created: 0, versioned: 0, unchanged: 0, noRule: 0 };
+  const sources = selectSources(store, req);
+  let groups = groupSources(db, sources, explicit);
+  const considered = new Considered(store, await store.getMeta(CONSIDERED_KEY));
+  if (req.background && store.projectId) groups = groups.filter((g) => g.some((r) => r.project_id));
+  if (useModel && !explicit) groups = [...secondLooks(store, sources), ...groups].filter((g) => !considered.has(g)).slice(0, req.background?.modelCallsLeft ?? MAX_GROUPS);
+  if (req.background) {
+    if (useModel) req.background.modelCallsLeft -= groups.length;
+    if (!groups.length) return { run: null, knowledge: [] };
+  }
+  counts.sources = sources.length;
+  counts.groups = groups.length;
+  const created = [];
   db.prepare("INSERT INTO consolidation_runs (id, scope, status, method, summary, created_at) VALUES (?, ?, 'running', ?, '{}', ?)").run(
     runId,
-    JSON.stringify({ ids: req.ids ?? null, domain: req.domain ?? null, projectId: store.projectId }),
-    method,
+    JSON.stringify({ ids: req.ids ?? null, domain: req.domain ?? null, projectId: store.projectId, ...req.background ? { background: true } : {} }),
+    useModel ? `model:${providerName(provider)}/${provider.model}` : "heuristic",
     now()
   );
-  const created = [];
-  const counts = { sources: 0, groups: 0, created: 0, versioned: 0, unchanged: 0, noRule: 0 };
   try {
-    const sources = selectSources(store, req);
-    counts.sources = sources.length;
-    const groups = groupSources(sources, explicit);
-    counts.groups = groups.length;
     if (explicit && sources.length < 2) throw new MemoryStoreError("Select at least two active experiences in scope to consolidate.");
-    const all = listKnowledge(db, { includeHistory: true });
+    const run2 = { id: runId, useModel, explicit, background: !!req.background, counts, modelFailed: false };
     for (const group of groups) {
-      const ids = group.map((g) => g.id);
-      const exceptions = pointingAt(db, ids, "exception_to");
-      const scope = group.every((g) => g.project_id && g.project_id === store.projectId) ? "project" : "global";
-      const domain = group[0].domain ?? null;
-      const near = all.filter((k2) => (k2.domain ?? null) === domain && overlap(k2.sourceIds, ids) >= 0.5).sort((a, b) => b.version - a.version);
-      const prior = near.find((k2) => OPEN_STATUS.includes(k2.status));
-      const settledBefore = near.some((k2) => k2.status === "rejected" || k2.status === "retired" && sameSet(k2.sourceIds, ids));
-      const seen = prior && sameSet(prior.sourceIds, ids) && prior.evidence.some((e) => e.shows);
-      if (seen || !prior && !explicit && settledBefore) {
-        counts.unchanged++;
-        continue;
-      }
-      const drafted = await modelDraft(store, group).catch(() => null);
-      if (drafted === "none") {
-        counts.noRule++;
-        if (prior && prior.status !== "active") {
-          db.prepare("UPDATE knowledge SET status = 'retired', issues = ?, updated_at = ? WHERE id = ?").run(JSON.stringify([...prior.issues, "Its memories turned out not to share one rule."]), now(), prior.id);
-        }
-        continue;
-      }
-      const draft = drafted ?? heuristicDraft(group, new Set(exceptions.map((e) => e.memoryId)));
-      const issues = !drafted && useModel ? ["The processing model did not answer, so this is one memory's own words."] : [];
-      const id2 = generateUlid();
-      const k = {
-        id: id2,
-        code: prior ? prior.code.replace(/\.v\d+$/, "") : nextCode(db),
-        lineage: prior?.lineage ?? id2,
-        version: prior ? prior.version + 1 : 1,
-        status: "candidate",
-        kind: "procedure",
-        title: draft.title,
-        pattern: draft.pattern,
-        when: draft.when,
-        then: draft.then,
-        steps: draft.steps,
-        scope,
-        projectId: scope === "project" ? store.projectId : null,
-        domain,
-        sourceIds: ids,
-        evidence: draft.evidence,
-        counterexamples: [],
-        exceptions,
-        issues,
-        memoryId: null,
-        runId,
-        supersedes: prior?.id ?? null,
-        createdAt: now(),
-        updatedAt: now()
-      };
-      if (prior?.status === "active" && weigh(db, k).stand !== "belief") {
-        counts.unchanged++;
-        continue;
-      }
-      insertKnowledge(db, k);
-      if (prior && prior.status !== "active") setStatus(db, prior.id, "superseded");
-      prior ? counts.versioned++ : counts.created++;
-      created.push(k);
+      const k = await considerGroup(store, group, run2);
+      if (k) created.push(k);
+      if (useModel && !run2.modelFailed) await considered.add(group);
     }
     await settleKnowledge(store);
-    db.prepare("UPDATE consolidation_runs SET status = 'completed', summary = ?, finished_at = ? WHERE id = ?").run(JSON.stringify(counts), now(), runId);
+    if (req.background && !counts.created && !counts.versioned && !counts.noRule) db.prepare("DELETE FROM consolidation_runs WHERE id = ?").run(runId);
+    else db.prepare("UPDATE consolidation_runs SET status = 'completed', summary = ?, finished_at = ? WHERE id = ?").run(JSON.stringify(counts), now(), runId);
   } catch (err) {
     db.prepare("UPDATE consolidation_runs SET status = 'failed', error = ?, summary = ?, finished_at = ? WHERE id = ?").run(
       err instanceof Error ? err.message : String(err),
@@ -3974,7 +4044,20 @@ async function runConsolidation(store, req = {}) {
     );
     throw err;
   }
-  return { run: listRuns(db, 50).find((r) => r.id === runId), knowledge: created.map((k) => getKnowledge(db, k.id)) };
+  return { run: listRuns(db, 50).find((r) => r.id === runId) ?? null, knowledge: created.map((k) => getKnowledge(db, k.id)) };
+}
+function secondLooks(store, sources) {
+  const byId = new Map(sources.map((r) => [r.id, r]));
+  return listKnowledge(store.connection()).filter((k) => OPEN_STATUS.includes(k.status) && !k.memoryId && k.projectId === (store.projectId ?? null) && !k.evidence.some((e) => e.shows)).map((k) => k.sourceIds.flatMap((id2) => byId.get(id2) ?? [])).filter((g) => g.length >= 2);
+}
+async function formRules(root, projectIds, opts) {
+  const background = { modelCallsLeft: MAX_MODEL_CALLS };
+  let formed = 0;
+  for (const projectId of [null, ...projectIds]) {
+    const { knowledge } = await runConsolidation(root.forProject(projectId), { background, useModel: opts.useModel });
+    formed += knowledge.length;
+  }
+  return formed;
 }
 function sameSet(a, b) {
   return a.length === b.length && a.every((x) => b.includes(x));
@@ -4009,10 +4092,6 @@ function insertKnowledge(db, k) {
     k.createdAt,
     k.updatedAt
   );
-}
-function ruleText(k) {
-  const steps = k.steps.length ? ` Steps: ${k.steps.map((s, i) => `${i + 1}) ${s}`).join(" ")}` : "";
-  return `${k.title}. WHEN ${k.when} THEN ${k.then}${steps}`;
 }
 async function believe(root, k, why, sessions) {
   const db = root.connection();
@@ -4078,7 +4157,7 @@ async function rejectKnowledge(root, id2, reason, instead) {
 
 // src/evaluation.ts
 var import_node_fs3 = require("fs");
-var import_node_crypto = require("crypto");
+var import_node_crypto2 = require("crypto");
 var import_node_os3 = require("os");
 var import_node_path3 = require("path");
 var now2 = () => (/* @__PURE__ */ new Date()).toISOString();
@@ -4192,7 +4271,7 @@ function createEvaluation(store, opts) {
   const snapshotPath = (0, import_node_path3.join)(tmp, "snapshot.db");
   const createdAt = now2();
   db.exec(`VACUUM INTO '${snapshotPath.replace(/'/g, "''")}'`);
-  const hash = (0, import_node_crypto.createHash)("sha256").update((0, import_node_fs3.readFileSync)(snapshotPath)).digest("hex");
+  const hash = (0, import_node_crypto2.createHash)("sha256").update((0, import_node_fs3.readFileSync)(snapshotPath)).digest("hex");
   const counts = db.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN status='active' THEN 1 ELSE 0 END) AS active FROM memories").get();
   const k = db.prepare("SELECT COUNT(*) AS c FROM knowledge WHERE status = 'active'").get();
   const config = {
@@ -4376,7 +4455,7 @@ function recoverInterruptedRuns(db) {
 
 // src/browser/local-api.ts
 init_projects();
-var STUDIO_TOKEN = (0, import_node_crypto4.randomBytes)(24).toString("base64url");
+var STUDIO_TOKEN = (0, import_node_crypto5.randomBytes)(24).toString("base64url");
 var MAX_BODY = 64 * 1024;
 var MEMORY_SYSTEMS = {
   episodic: {
@@ -4602,7 +4681,7 @@ function tokenOk(given) {
   if (!given) return false;
   const a = Buffer.from(given);
   const b = Buffer.from(STUDIO_TOKEN);
-  return a.length === b.length && (0, import_node_crypto4.timingSafeEqual)(a, b);
+  return a.length === b.length && (0, import_node_crypto5.timingSafeEqual)(a, b);
 }
 function commandGuard(req, allowedHosts = DEFAULT_ALLOWED_HOSTS) {
   if (req.method !== "POST") return "Commands must be POST.";
@@ -5871,7 +5950,7 @@ var paths = {
 var import_node_fs7 = require("fs");
 var import_node_path7 = require("path");
 var import_node_os5 = require("os");
-var import_node_crypto5 = require("crypto");
+var import_node_crypto6 = require("crypto");
 var DEFAULT_PORT = 9333;
 var DEFAULT_REMOTE_PORT = 9334;
 var PROVIDER_URLS = {
@@ -5890,14 +5969,14 @@ function defaultSettings() {
   const embedModel = legacy.embeddingModel;
   return {
     version: 1,
-    brainId: `brn_${(0, import_node_crypto5.randomBytes)(6).toString("hex")}`,
+    brainId: `brn_${(0, import_node_crypto6.randomBytes)(6).toString("hex")}`,
     brainName: `${(0, import_node_os5.hostname)().split(".")[0] || "local"} brain`,
     storagePath: legacy.storagePath ?? "~/.opencode/realmemory/data.db",
     port: DEFAULT_PORT,
     remote: { enabled: false, host: "0.0.0.0", port: DEFAULT_REMOTE_PORT },
     embedding: embedModel === null || embedModel === "" ? { mode: "off", model: "Xenova/all-MiniLM-L6-v2" } : legacy.embeddingApiUrl && legacy.embeddingApiKey ? { mode: "remote", model: embedModel ?? "text-embedding-3-small", apiUrl: legacy.embeddingApiUrl, apiKey: legacy.embeddingApiKey } : { mode: "local", model: embedModel ?? "Xenova/all-MiniLM-L6-v2" },
     processing: sp ? { provider, model: sp.model, apiUrl: sp.apiUrl, apiKey: sp.apiKey } : { provider: "none", model: "" },
-    maintenance: { enabled: true, intervalHours: legacy.compactingIntervalHours ?? 4 },
+    maintenance: { enabled: true, intervalHours: legacy.compactingIntervalHours ?? 4, useModel: false },
     learning: { readSessionLogs: false },
     bridgeAutoStart: true,
     importedFrom: imported ? legacyGlobalPath() : void 0
@@ -6042,6 +6121,7 @@ function applySettingsPatch(cur, patch) {
   if (patch.maintenance && typeof patch.maintenance === "object") {
     const m = patch.maintenance;
     if (typeof m.enabled === "boolean") next.maintenance.enabled = m.enabled;
+    if (typeof m.useModel === "boolean") next.maintenance.useModel = m.useModel;
     if (m.intervalHours !== void 0) {
       const h = Number(m.intervalHours);
       if (!(h > 0 && h <= 168)) throw new Error("Maintenance interval must be between 0 and 168 hours.");
@@ -6480,17 +6560,17 @@ async function restartService() {
 }
 
 // src/service/bridge.ts
-var import_node_crypto7 = require("crypto");
+var import_node_crypto8 = require("crypto");
 var import_node_fs12 = require("fs");
 var import_node_path10 = require("path");
 var import_stdio2 = require("@modelcontextprotocol/sdk/server/stdio.js");
 var import_streamableHttp = require("@modelcontextprotocol/sdk/client/streamableHttp.js");
 
 // src/service/auth.ts
-var import_node_crypto6 = require("crypto");
+var import_node_crypto7 = require("crypto");
 var import_node_fs11 = require("fs");
 function sha256(s) {
-  return (0, import_node_crypto6.createHash)("sha256").update(s).digest("hex");
+  return (0, import_node_crypto7.createHash)("sha256").update(s).digest("hex");
 }
 function localToken() {
   const p = paths.localToken();
@@ -6499,7 +6579,7 @@ function localToken() {
     if (t2.length >= 32) return t2;
   }
   ensureHome();
-  const t = `rml_${(0, import_node_crypto6.randomBytes)(32).toString("base64url")}`;
+  const t = `rml_${(0, import_node_crypto7.randomBytes)(32).toString("base64url")}`;
   (0, import_node_fs11.writeFileSync)(p, t + "\n", { mode: 384 });
   try {
     (0, import_node_fs11.chmodSync)(p, 384);
@@ -6510,10 +6590,10 @@ function localToken() {
 function safeEqual(a, b) {
   const x = Buffer.from(a);
   const y = Buffer.from(b);
-  return x.length === y.length && (0, import_node_crypto6.timingSafeEqual)(x, y);
+  return x.length === y.length && (0, import_node_crypto7.timingSafeEqual)(x, y);
 }
 function createAccessToken(db, opts) {
-  const token = `rmt_${(0, import_node_crypto6.randomBytes)(32).toString("base64url")}`;
+  const token = `rmt_${(0, import_node_crypto7.randomBytes)(32).toString("base64url")}`;
   const id2 = `tok_${generateUlid().toLowerCase()}`;
   const now4 = (/* @__PURE__ */ new Date()).toISOString();
   const label = opts.label.trim().slice(0, 80) || "Agent connection";
@@ -6614,7 +6694,7 @@ async function runBridge(opts = {}) {
     }
   }
   const url = bridgeUrl(base, opts, local);
-  url.searchParams.set("run", (0, import_node_crypto7.randomUUID)());
+  url.searchParams.set("run", (0, import_node_crypto8.randomUUID)());
   log(`relaying to ${url.origin}${url.pathname}`);
   const stdio = new import_stdio2.StdioServerTransport();
   let http;
@@ -6701,7 +6781,7 @@ var import_node_path15 = require("path");
 var import_node_child_process3 = require("child_process");
 
 // src/service/mcp-http.ts
-var import_node_crypto8 = require("crypto");
+var import_node_crypto9 = require("crypto");
 var import_server3 = require("@modelcontextprotocol/sdk/server/index.js");
 var import_streamableHttp2 = require("@modelcontextprotocol/sdk/server/streamableHttp.js");
 var import_types2 = require("@modelcontextprotocol/sdk/types.js");
@@ -7424,7 +7504,7 @@ var McpHttpService = class {
     };
     const server = this.buildServer(session);
     const transport = new import_streamableHttp2.StreamableHTTPServerTransport({
-      sessionIdGenerator: () => (0, import_node_crypto8.randomUUID)(),
+      sessionIdGenerator: () => (0, import_node_crypto9.randomUUID)(),
       onsessioninitialized: (id2) => {
         session.id = id2;
         this.sessions.set(id2, { session, transport, server });
@@ -8041,10 +8121,10 @@ function shellSteps(command, folder, home = null) {
     const { vars, exported, functions } = scope;
     let at = start;
     const saved = [];
-    let words3 = [];
+    let words2 = [];
     const flush = () => {
-      const w = words3;
-      words3 = [];
+      const w = words2;
+      words2 = [];
       if (steps.length >= MAX_STEPS) return;
       for (const t of w) for (const n of t.nested ?? []) walk2(tokenize2(n), at, inner(scope), depth + 1);
       const heredoc = w.map((t) => t.heredoc ?? "").join("");
@@ -8150,10 +8230,10 @@ function shellSteps(command, folder, home = null) {
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i];
       if (t.kind === "word") {
-        words3.push(t);
+        words2.push(t);
         continue;
       }
-      if (t.text === "(" && words3.length === 1 && tokens[i + 1]?.text === ")") {
+      if (t.text === "(" && words2.length === 1 && tokens[i + 1]?.text === ")") {
         let open2 = i + 2;
         while (tokens[open2]?.kind === "op" && tokens[open2].text === ";") open2++;
         if (tokens[open2]?.text === "{") {
@@ -8164,8 +8244,8 @@ function shellSteps(command, folder, home = null) {
             if (tokens[end].text === "{") depthOf++;
             else if (tokens[end].text === "}") depthOf--;
           }
-          functions.set(words3[0].text, tokens.slice(open2 + 1, end - 1));
-          words3 = [];
+          functions.set(words2[0].text, tokens.slice(open2 + 1, end - 1));
+          words2 = [];
           i = end - 1;
           continue;
         }
@@ -8250,12 +8330,12 @@ function describe(step, earlier) {
   }
   for (const e of earlier) if (!runs.includes(`run:${e}`)) facts.add(`after:${e}`);
   if (step.folder) addFolders(facts, step.folder);
-  const words3 = /* @__PURE__ */ new Set();
+  const words2 = /* @__PURE__ */ new Set();
   for (const w of `${step.args.join(" ")} ${step.script}`.match(/[A-Za-z_@][\w.@/-]{1,60}/g) ?? []) {
-    if (words3.size >= 120) break;
-    words3.add(w.replace(/[./-]+$/, ""));
+    if (words2.size >= 120) break;
+    words2.add(w.replace(/[./-]+$/, ""));
   }
-  for (const w of words3) facts.add(`word:${w}`);
+  for (const w of words2) facts.add(`word:${w}`);
   return { runs, facts, text: flat(`${step.args.join(" ")} ${step.script}`).slice(0, MAX_TEXT) };
 }
 var EVERYWHERE = /^\/(?:home|Users|root|tmp|var|private|mnt|(?:home|Users)\/[^/]+)$/;
@@ -8325,8 +8405,8 @@ function looksRandom(s) {
   if (/^[0-9a-f]+$/i.test(s)) return s.length >= 32;
   const digits = (s.match(/\d/g) ?? []).length;
   if (digits < 2 || !/[a-z]/i.test(s)) return false;
-  const words3 = s.split(/[-_.+=]/).filter((w) => w.length > 0);
-  if (words3.every((w) => /^[A-Za-z]+$|^\d{1,8}$|^v?\d+[a-z]?$/.test(w) || w.length <= 6)) return false;
+  const words2 = s.split(/[-_.+=]/).filter((w) => w.length > 0);
+  if (words2.every((w) => /^[A-Za-z]+$|^\d{1,8}$|^v?\d+[a-z]?$/.test(w) || w.length <= 6)) return false;
   return s.length >= 20 && entropy(s) > 3.4;
 }
 function redactLog(text) {
@@ -8469,12 +8549,12 @@ function refine(exp, run2, failed, o) {
   const everything = gather(exp, run2, failed, o);
   let all = everything;
   let live = attempts(all);
-  const words3 = [...o.subjects].map((w) => exp.factId(`word:${w}`)).filter((f) => f !== void 0);
+  const words2 = [...o.subjects].map((w) => exp.factId(`word:${w}`)).filter((f) => f !== void 0);
   const present = [];
   const absent = [];
   const scope = { ...o, program: exp.factName(run2).slice(4).split(" ")[0] };
   const enough = Math.min(o.minSessions, failingSessions(live));
-  for (const w of words3) {
+  for (const w of words2) {
     const kept = all.map((g) => ({ ...g, steps: g.steps.filter((s) => exp.has(s, w)) })).filter((g) => g.steps.length > 0);
     const named = attempts(kept);
     if (failingSessions(named) < Math.max(enough, failingSessions(live) * 0.6)) continue;
@@ -8495,7 +8575,7 @@ function refine(exp, run2, failed, o) {
       };
       for (const s of g.steps) {
         for (const f of exp.traitsOf(s)) count(f);
-        for (const f of words3) if (exp.has(s, f)) count(f);
+        for (const f of words2) if (exp.has(s, f)) count(f);
       }
       const side = g.failed ? "right" : "wrong";
       for (const f of some) {
@@ -8542,7 +8622,7 @@ function refine(exp, run2, failed, o) {
   for (const list of [absent, present]) {
     for (const f of [...list]) {
       if (present.length + absent.length < 2) break;
-      if (words3.includes(f)) continue;
+      if (words2.includes(f)) continue;
       const rest = fit(present.filter((x) => x !== f), absent.filter((x) => x !== f));
       const then = sharesOf(rest);
       if (belief(then) < belief(now4) - 0.01) continue;
@@ -8786,19 +8866,19 @@ function findFix(exp, failures, trigger, causes, advice, said = { rejected: null
 }
 function findInstead(exp, failures, trigger, causes, after) {
   const program = exp.factName(trigger.run).split(" ")[0];
-  const words3 = (step) => [...exp.factsOf(step)].filter((f) => exp.factName(f).startsWith("word:"));
+  const words2 = (step) => [...exp.factsOf(step)].filter((f) => exp.factName(f).startsWith("word:"));
   const workedOn = /* @__PURE__ */ new Map();
   for (const a of failures) {
     const { session, firstStep, lastStep } = exp.actions[a];
     const own = workedOn.get(session) ?? workedOn.set(session, /* @__PURE__ */ new Set()).get(session);
-    for (let s = firstStep; s < lastStep; s++) if (matches(exp, s, trigger)) for (const f of words3(s)) own.add(f);
+    for (let s = firstStep; s < lastStep; s++) if (matches(exp, s, trigger)) for (const f of words2(s)) own.add(f);
   }
   const switched = /* @__PURE__ */ new Map();
   for (const [session, actions] of after) {
     for (const a of actions.slice(0, 6)) {
       if (exp.actions[a].verdict !== "worked") continue;
       for (let s = exp.actions[a].firstStep; s < exp.actions[a].lastStep; s++) {
-        const same = exp.has(s, exp.factId(program)) || words3(s).filter((f) => workedOn.get(session)?.has(f)).length >= 2;
+        const same = exp.has(s, exp.factId(program)) || words2(s).filter((f) => workedOn.get(session)?.has(f)).length >= 2;
         if (same) addRun(exp, s, switched, session);
       }
     }
@@ -9118,8 +9198,8 @@ function writeLesson(l, exp) {
 }
 var bare = (text) => text.replace(/\.$/, "");
 function sameWords(a, b) {
-  const words3 = (s) => new Set(s.toLowerCase().match(/[a-z]{3,}/g) ?? []);
-  const [x, y] = [words3(a), words3(b)];
+  const words2 = (s) => new Set(s.toLowerCase().match(/[a-z]{3,}/g) ?? []);
+  const [x, y] = [words2(a), words2(b)];
   const both = [...x].filter((w) => y.has(w)).length;
   return both >= 4 && both >= Math.min(x.size, y.size) * 0.8;
 }
@@ -10697,107 +10777,10 @@ function masked(e) {
   return { oneOff, command: mask(command), has: has?.map((v) => mask(v)), without: without?.map((v) => mask(v)), here: typeof here === "string" ? mask(here) : here, why: mask(why), fix: mask(fix), example: mask(example) };
 }
 
-// src/consolidate.ts
-function findClusters(candidates, threshold = 0.8, minCluster = 3) {
-  const withEmbeddings = candidates.filter((c) => c.embedding !== null);
-  if (withEmbeddings.length < minCluster) return [];
-  const byType = /* @__PURE__ */ new Map();
-  for (const c of withEmbeddings) {
-    if (!byType.has(c.type)) byType.set(c.type, []);
-    byType.get(c.type).push(c);
-  }
-  const clusters = [];
-  for (const [, group] of byType) {
-    if (group.length < minCluster) continue;
-    const assigned = /* @__PURE__ */ new Set();
-    for (let i = 0; i < group.length; i++) {
-      if (assigned.has(group[i].id)) continue;
-      const cluster = [group[i]];
-      for (let j3 = 0; j3 < group.length; j3++) {
-        if (i === j3) continue;
-        if (assigned.has(group[j3].id)) continue;
-        const sim = cosineSimilarity(
-          group[i].embedding,
-          group[j3].embedding
-        );
-        if (sim >= threshold) {
-          cluster.push(group[j3]);
-        }
-      }
-      if (cluster.length >= minCluster) {
-        for (const m of cluster) assigned.add(m.id);
-        const representative = cluster.reduce(
-          (a, b) => a.weight >= b.weight ? a : b
-        );
-        clusters.push({ episodes: cluster, representative });
-      }
-    }
-  }
-  return clusters;
-}
-function synthesizeRule(cluster) {
-  const episodes = cluster.episodes;
-  const rep = cluster.representative;
-  const allProject = episodes.every((e) => e.scope === "project");
-  const scope = allProject ? "project" : "global";
-  const tagIntersection = episodes.reduce((acc, e, idx) => {
-    if (idx === 0) return new Set(e.tags);
-    for (const t of acc) {
-      if (!e.tags.includes(t)) acc.delete(t);
-    }
-    return acc;
-  }, /* @__PURE__ */ new Set());
-  const maxConfidence = Math.max(...episodes.map((e) => e.confidence));
-  const confidence = Math.min(1, maxConfidence + 0.1 * (episodes.length - 1));
-  return {
-    content: rep.content,
-    type: "task_pattern",
-    scope,
-    tags: Array.from(tagIntersection),
-    domain: rep.domain ?? void 0,
-    confidence,
-    metadata: {
-      synthesized: true,
-      sourceEpisodeIds: episodes.map((e) => e.id),
-      synthesizedAt: (/* @__PURE__ */ new Date()).toISOString()
-    }
-  };
-}
-async function consolidatePass(store, config) {
-  const brain = config.brain ?? {};
-  const threshold = typeof brain.schemaFormationThreshold === "number" ? brain.schemaFormationThreshold : 0.8;
-  const minCluster = typeof brain.schemaFormationMinCluster === "number" ? brain.schemaFormationMinCluster : 3;
-  try {
-    const candidates = await store.getConsolidationCandidates();
-    if (candidates.length === 0) return 0;
-    if (candidates.every((c) => c.embedding === null)) return 0;
-    const clusters = findClusters(candidates, threshold, minCluster);
-    if (clusters.length === 0) return 0;
-    let rulesSynthesized = 0;
-    for (const cluster of clusters) {
-      try {
-        const ruleInput = synthesizeRule(cluster);
-        const rule = await store.store(ruleInput);
-        for (const episode of cluster.episodes) {
-          try {
-            await store.relate(episode.id, rule.id, "derived_from");
-          } catch {
-          }
-        }
-        rulesSynthesized++;
-      } catch {
-      }
-    }
-    return rulesSynthesized;
-  } catch {
-    return 0;
-  }
-}
-
 // src/service/maintenance.ts
 init_projects();
 var MAINTENANCE_META_KEY = "service:maintenance:last";
-async function runMaintenance(root) {
+async function runMaintenance(root, opts = {}) {
   const startedAt = (/* @__PURE__ */ new Date()).toISOString();
   const errors = [];
   let decayed = false;
@@ -10817,12 +10800,10 @@ async function runMaintenance(root) {
   }
   const projects = listProjects(root.connection());
   if (root.settings.brain?.schemaFormation !== false) {
-    for (const p of projects) {
-      try {
-        rulesFormed += await consolidatePass(root.forProject(p.id), root.settings);
-      } catch (e) {
-        errors.push(`consolidate ${p.id}: ${e instanceof Error ? e.message : String(e)}`);
-      }
+    try {
+      rulesFormed = await formRules(root, projects.map((p) => p.id), { useModel: opts.useModel === true });
+    } catch (e) {
+      errors.push(`forming rules: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
   try {
@@ -10851,9 +10832,9 @@ async function runMaintenance(root) {
   }
   return report;
 }
-function scheduleFirstMaintenance(root, enabled, delayMs = 3e4) {
+function scheduleFirstMaintenance(root, enabled, { useModel = () => false, delayMs = 3e4 } = {}) {
   const timer = setTimeout(() => {
-    if (enabled()) void runMaintenance(root).catch(() => void 0);
+    if (enabled()) void runMaintenance(root, { useModel: useModel() }).catch(() => void 0);
   }, delayMs);
   timer.unref();
   return timer;
@@ -10874,7 +10855,7 @@ init_projects();
 // src/service/onboarding.ts
 var import_node_fs15 = require("fs");
 var import_node_path14 = require("path");
-var import_node_crypto9 = require("crypto");
+var import_node_crypto10 = require("crypto");
 init_lifecycle();
 init_projects();
 var SKIP_DIRS = /* @__PURE__ */ new Set([
@@ -11273,7 +11254,7 @@ function startOnboarding(root, req, provider) {
   }
   addAlias(db, `path:${abs}`, project.id, "path");
   const profile = upsertProfile(db, project.id, req.profile);
-  const jobId = `ing_${(0, import_node_crypto9.randomBytes)(6).toString("hex")}`;
+  const jobId = `ing_${(0, import_node_crypto10.randomBytes)(6).toString("hex")}`;
   const progress = { step: "Starting", done: 0, total: 0, stored: 0, reinforced: 0, attached: 0, warnings: [] };
   db.prepare("INSERT INTO ingest_jobs (id, project_id, status, options, progress, created_at) VALUES (?, ?, 'running', ?, ?, ?)").run(
     jobId,
@@ -11554,7 +11535,7 @@ async function runService(opts = {}) {
     if (maintenanceTimer) clearInterval(maintenanceTimer);
     maintenanceTimer = null;
     if (!settings.maintenance.enabled) return;
-    maintenanceTimer = setInterval(() => void runMaintenance(root).catch(() => void 0), settings.maintenance.intervalHours * 36e5);
+    maintenanceTimer = setInterval(() => void runMaintenance(root, { useModel: settings.maintenance.useModel }).catch(() => void 0), settings.maintenance.intervalHours * 36e5);
     maintenanceTimer.unref();
   };
   let stopping = false;
@@ -11764,7 +11745,7 @@ async function runService(opts = {}) {
         if (!await learning.forget(str2(b.id), str2(b.text))) throw new Error("This lesson changed or is gone. Look at the list again.");
         return { forgotten: true };
       case "service-maintenance-run":
-        return runMaintenance(root);
+        return runMaintenance(root, { useModel: settings.maintenance.useModel });
       case "service-autostart":
         return b.enabled === true ? enableAutostart(process.execPath, binPath()) : disableAutostart();
       case "service-restart": {
@@ -11844,7 +11825,7 @@ async function runService(opts = {}) {
   if (process.platform !== "win32") process.on("SIGHUP", () => void shutdown(0));
   await startRemote();
   scheduleMaintenance();
-  scheduleFirstMaintenance(root, () => settings.maintenance.enabled);
+  scheduleFirstMaintenance(root, () => settings.maintenance.enabled, { useModel: () => settings.maintenance.useModel });
   if (settings.learning.readSessionLogs) learning.start();
   console.error(`[realmemory] service ${VERSION} ready: app and MCP at http://127.0.0.1:${port2} (brain ${settings.brainName}, store ${settings.storagePath})`);
 }

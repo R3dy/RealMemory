@@ -21,7 +21,7 @@ import {
   recordLandsOutcome,
   resetProbeForSession,
   resolveHostVersion
-} from "./chunk-KSAHMSLB.js";
+} from "./chunk-5ZKX2SXT.js";
 import {
   inferDomainFromPath,
   isSustainedNegative,
@@ -41,7 +41,7 @@ import {
   formatRecallResults,
   loadConfig,
   parseSummarizationResponse
-} from "./chunk-3PCXSRKT.js";
+} from "./chunk-EOWHHAUQ.js";
 import "./chunk-B5S5KXU7.js";
 import "./chunk-BKNYWHYV.js";
 import {
@@ -1683,7 +1683,7 @@ async function realmemoryPlugin(ctx) {
           await store.recordMetric("memory_bloat_ratio", await store.getBloatRatio());
           const brainConfig = state.config;
           if (brainConfig.brain?.schemaFormation !== false) {
-            const { consolidatePass } = await import("./consolidate-BZ2NHLQG.js");
+            const { consolidatePass } = await import("./consolidate-GVQGGQEN.js");
             const rules = await consolidatePass(
               store,
               state.config

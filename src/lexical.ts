@@ -72,13 +72,3 @@ export function containsStatement(outer: string, inner: string): boolean {
   }
   return false;
 }
-
-/**
- * True when two texts differ in a number, a negation or a condition. However
- * alike they look, one may correct the other, so neither may count as support
- * for the other.
- */
-export function mayDisagree(a: string, b: string): boolean {
-  const telling = (t: string) => [...new Set(words(t).filter((w) => QUALIFIERS.has(w) || /\d/.test(w)))].sort().join(" ");
-  return telling(a) !== telling(b);
-}

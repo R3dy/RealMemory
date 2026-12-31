@@ -98,9 +98,8 @@ async function consolidatePass(store, config) {
     return 0;
   }
 }
-
 export {
+  consolidatePass,
   findClusters,
-  synthesizeRule,
-  consolidatePass
+  synthesizeRule
 };

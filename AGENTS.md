@@ -236,7 +236,7 @@ user turns on `learning.readSessionLogs`.
 | Recall on `chat.message` | `recall` | Agent cooperation |
 | Auto-capture in `tool.execute.after` | `report` | Agent cooperation. The service never sees tool calls. |
 | Reflex block/rewrite/warn | `check_action` | Agent cooperation. Advisory: it cannot stop a command. |
-| Decay, dedup, consolidation in `session.compacting`, telemetry cap | maintenance timer in the service (`maintenance.intervalHours`, first run 30s after start) | Guaranteed while the service runs |
+| Decay, dedup, consolidation in `session.compacting`, telemetry cap | maintenance timer in the service (`maintenance.intervalHours`, first run 30s after start). Rules form there from memories close in meaning (`formRules` in `src/knowledge.ts`); it asks the processing model only when `maintenance.useModel` is on (off by default, because it sends memory text out and can cost money) | Guaranteed while the service runs |
 | Storage, ranking, scoping, audit trail, token checks | service | Guaranteed |
 | Prediction error (bash/read surprise) | the brain (`src/service/learning.ts`) reads Claude Code's session logs, expects from experience and learns from failures | Guaranteed for Claude Code sessions on this machine once "Learn from Claude Code sessions" is on. Other tools: not yet. |
 

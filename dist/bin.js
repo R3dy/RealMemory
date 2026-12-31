@@ -1,27 +1,24 @@
 #!/usr/bin/env node
 import {
-  consolidatePass
-} from "./chunk-YL3I7AVZ.js";
-import {
   DEFAULT_ALLOWED_HOSTS,
   VERSION,
   beliefs,
   commandGuard,
+  formRules,
   getKnowledge,
   hostAllowed,
   readBody,
-  ruleText,
   runRecallTrace,
   settleKnowledge,
   startBrowserServer,
   startMcpServer
-} from "./chunk-O2UYPWXU.js";
+} from "./chunk-FXO26GNT.js";
 import {
   buildReflexCache,
   decideAction,
   matchCall,
   printDoctorTable
-} from "./chunk-KSAHMSLB.js";
+} from "./chunk-5ZKX2SXT.js";
 import {
   resetAffect
 } from "./chunk-MQIYNO7I.js";
@@ -32,7 +29,7 @@ import {
   loadConfig,
   parseSummarizationResponse,
   scrubSecrets
-} from "./chunk-3PCXSRKT.js";
+} from "./chunk-EOWHHAUQ.js";
 import "./chunk-B5S5KXU7.js";
 import "./chunk-BKNYWHYV.js";
 import {
@@ -60,11 +57,12 @@ import {
   reinforceMemory,
   relateMemories,
   restoreMemory,
+  ruleText,
   storeMemory,
   updateProject,
   upsertProfile,
   writeMarker
-} from "./chunk-SWP2DBJM.js";
+} from "./chunk-DFEFG2KP.js";
 import "./chunk-X2BYRLBS.js";
 
 // src/service/cli.ts
@@ -124,7 +122,7 @@ function defaultSettings() {
     remote: { enabled: false, host: "0.0.0.0", port: DEFAULT_REMOTE_PORT },
     embedding: embedModel === null || embedModel === "" ? { mode: "off", model: "Xenova/all-MiniLM-L6-v2" } : legacy.embeddingApiUrl && legacy.embeddingApiKey ? { mode: "remote", model: embedModel ?? "text-embedding-3-small", apiUrl: legacy.embeddingApiUrl, apiKey: legacy.embeddingApiKey } : { mode: "local", model: embedModel ?? "Xenova/all-MiniLM-L6-v2" },
     processing: sp ? { provider, model: sp.model, apiUrl: sp.apiUrl, apiKey: sp.apiKey } : { provider: "none", model: "" },
-    maintenance: { enabled: true, intervalHours: legacy.compactingIntervalHours ?? 4 },
+    maintenance: { enabled: true, intervalHours: legacy.compactingIntervalHours ?? 4, useModel: false },
     learning: { readSessionLogs: false },
     bridgeAutoStart: true,
     importedFrom: imported ? legacyGlobalPath() : void 0
@@ -269,6 +267,7 @@ function applySettingsPatch(cur, patch) {
   if (patch.maintenance && typeof patch.maintenance === "object") {
     const m = patch.maintenance;
     if (typeof m.enabled === "boolean") next.maintenance.enabled = m.enabled;
+    if (typeof m.useModel === "boolean") next.maintenance.useModel = m.useModel;
     if (m.intervalHours !== void 0) {
       const h = Number(m.intervalHours);
       if (!(h > 0 && h <= 168)) throw new Error("Maintenance interval must be between 0 and 168 hours.");
@@ -4774,7 +4773,7 @@ function masked(e) {
 
 // src/service/maintenance.ts
 var MAINTENANCE_META_KEY = "service:maintenance:last";
-async function runMaintenance(root) {
+async function runMaintenance(root, opts = {}) {
   const startedAt = (/* @__PURE__ */ new Date()).toISOString();
   const errors = [];
   let decayed = false;
@@ -4794,12 +4793,10 @@ async function runMaintenance(root) {
   }
   const projects = listProjects(root.connection());
   if (root.settings.brain?.schemaFormation !== false) {
-    for (const p of projects) {
-      try {
-        rulesFormed += await consolidatePass(root.forProject(p.id), root.settings);
-      } catch (e) {
-        errors.push(`consolidate ${p.id}: ${e instanceof Error ? e.message : String(e)}`);
-      }
+    try {
+      rulesFormed = await formRules(root, projects.map((p) => p.id), { useModel: opts.useModel === true });
+    } catch (e) {
+      errors.push(`forming rules: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
   try {
@@ -4828,9 +4825,9 @@ async function runMaintenance(root) {
   }
   return report;
 }
-function scheduleFirstMaintenance(root, enabled, delayMs = 3e4) {
+function scheduleFirstMaintenance(root, enabled, { useModel = () => false, delayMs = 3e4 } = {}) {
   const timer = setTimeout(() => {
-    if (enabled()) void runMaintenance(root).catch(() => void 0);
+    if (enabled()) void runMaintenance(root, { useModel: useModel() }).catch(() => void 0);
   }, delayMs);
   timer.unref();
   return timer;
@@ -5362,7 +5359,7 @@ async function previewInstructionFiles(root, projectId, profileSlug, brain) {
   const project = getProject(db, projectId);
   if (!project) throw new Error("Project not found.");
   if (!project.rootHint) throw new Error("This project has no folder on this machine.");
-  const { getProfile: getProfile2 } = await import("./projects-UFGZDXRK.js");
+  const { getProfile: getProfile2 } = await import("./projects-XVPVPOG5.js");
   const profile = getProfile2(db, project.id, profileSlug);
   const facts = await keyFacts(root.forProject(project.id));
   const dir = project.rootHint;
@@ -5526,7 +5523,7 @@ async function runService(opts = {}) {
     if (maintenanceTimer) clearInterval(maintenanceTimer);
     maintenanceTimer = null;
     if (!settings.maintenance.enabled) return;
-    maintenanceTimer = setInterval(() => void runMaintenance(root).catch(() => void 0), settings.maintenance.intervalHours * 36e5);
+    maintenanceTimer = setInterval(() => void runMaintenance(root, { useModel: settings.maintenance.useModel }).catch(() => void 0), settings.maintenance.intervalHours * 36e5);
     maintenanceTimer.unref();
   };
   let stopping = false;
@@ -5736,7 +5733,7 @@ async function runService(opts = {}) {
         if (!await learning.forget(str(b.id), str(b.text))) throw new Error("This lesson changed or is gone. Look at the list again.");
         return { forgotten: true };
       case "service-maintenance-run":
-        return runMaintenance(root);
+        return runMaintenance(root, { useModel: settings.maintenance.useModel });
       case "service-autostart":
         return b.enabled === true ? enableAutostart(process.execPath, binPath()) : disableAutostart();
       case "service-restart": {
@@ -5816,7 +5813,7 @@ async function runService(opts = {}) {
   if (process.platform !== "win32") process.on("SIGHUP", () => void shutdown(0));
   await startRemote();
   scheduleMaintenance();
-  scheduleFirstMaintenance(root, () => settings.maintenance.enabled);
+  scheduleFirstMaintenance(root, () => settings.maintenance.enabled, { useModel: () => settings.maintenance.useModel });
   if (settings.learning.readSessionLogs) learning.start();
   console.error(`[realmemory] service ${VERSION} ready: app and MCP at http://127.0.0.1:${port2} (brain ${settings.brainName}, store ${settings.storagePath})`);
 }

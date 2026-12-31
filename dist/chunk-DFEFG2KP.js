@@ -253,16 +253,19 @@ function derivedFrom(field, purged) {
   if (f.length < 12) return false;
   return purged.includes(f) || f.includes(purged.trim());
 }
+function ruleText(k) {
+  const steps = k.steps.length ? ` Steps: ${k.steps.map((s, i) => `${i + 1}) ${s}`).join(" ")}` : "";
+  return k.when ? `${k.title}. WHEN ${k.when} THEN ${k.then}${steps}` : `${k.then}${steps}`;
+}
 function scrubKnowledgeText(db, knowledgeId, memoryId, purged) {
   const k = db.prepare("SELECT title, when_text, then_text, steps, pattern FROM knowledge WHERE id = ?").get(knowledgeId);
   const steps = JSON.parse(k.steps || "[]").map((x) => derivedFrom(x, purged) ? REMOVED : x);
   const then = derivedFrom(k.then_text, purged) ? REMOVED : k.then_text;
   const when = derivedFrom(k.when_text, purged) ? REMOVED : k.when_text;
-  db.prepare("UPDATE knowledge SET then_text = ?, when_text = ?, steps = ? WHERE id = ?").run(then, when, JSON.stringify(steps), knowledgeId);
-  if (memoryId) {
-    const stepText = steps.length ? ` Steps: ${steps.map((x, i) => `${i + 1}) ${x}`).join(" ")}` : "";
-    db.prepare("UPDATE memories SET content = ? WHERE id = ?").run(`${k.title}. WHEN ${when} THEN ${then}${stepText}`, memoryId);
-  }
+  const title = derivedFrom(k.title, purged) ? REMOVED : k.title;
+  const pattern = derivedFrom(k.pattern, purged) ? REMOVED : k.pattern;
+  db.prepare("UPDATE knowledge SET title = ?, pattern = ?, then_text = ?, when_text = ?, steps = ? WHERE id = ?").run(title, pattern, then, when, JSON.stringify(steps), knowledgeId);
+  if (memoryId) db.prepare("UPDATE memories SET content = ? WHERE id = ?").run(ruleText({ title, when, then, steps }), memoryId);
 }
 function purgeReach(store, id) {
   const db = store.connection();
@@ -628,6 +631,7 @@ export {
   archiveMemory,
   restoreMemory,
   withdrawRule,
+  ruleText,
   purgeReach,
   purgeMemory,
   MARKER_RELATIVE,

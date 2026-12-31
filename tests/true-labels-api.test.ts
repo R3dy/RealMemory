@@ -250,11 +250,11 @@ describe("where text goes", () => {
 describe("the clean-up switch", () => {
   it("stops the pass after start too, even when it is switched off while that pass is waiting", async () => {
     let on = true;
-    scheduleFirstMaintenance(root, () => on, 30);
+    scheduleFirstMaintenance(root, () => on, { delayMs: 30 });
     on = false;
     await new Promise((r) => setTimeout(r, 120));
     expect(await lastMaintenance(root)).toBeNull();
-    scheduleFirstMaintenance(root, () => true, 1);
+    scheduleFirstMaintenance(root, () => true, { delayMs: 1 });
     await expect.poll(() => lastMaintenance(root)).toMatchObject({ decayed: true });
   });
 });

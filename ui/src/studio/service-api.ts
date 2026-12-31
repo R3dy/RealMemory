@@ -147,7 +147,7 @@ export interface PublicSettings {
   remote: { enabled: boolean; host: string; port: number; publicUrl?: string; tlsCert?: string; tlsKey?: string };
   embedding: { mode: 'local' | 'remote' | 'off'; model: string; apiUrl?: string; apiKeySet: boolean; apiKeyHint: string | null };
   processing: { provider: 'none' | 'anthropic' | 'openai' | 'openrouter' | 'openai-compatible'; model: string; apiUrl?: string; apiKeySet: boolean; apiKeyHint: string | null };
-  maintenance: { enabled: boolean; intervalHours: number };
+  maintenance: { enabled: boolean; intervalHours: number; useModel: boolean };
   bridgeAutoStart: boolean;
   importedFrom?: string;
 }

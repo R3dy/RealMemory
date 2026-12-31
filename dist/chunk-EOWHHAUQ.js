@@ -753,10 +753,6 @@ function containsStatement(outer, inner) {
   }
   return false;
 }
-function mayDisagree(a, b) {
-  const telling = (t) => [...new Set(words(t).filter((w) => QUALIFIERS.has(w) || /\d/.test(w)))].sort().join(" ");
-  return telling(a) !== telling(b);
-}
 
 // src/store.ts
 var DEFAULT_STORAGE_PATH = resolve(
@@ -2646,7 +2642,6 @@ export {
   generateUlid,
   scrubSecrets,
   addsNothing,
-  mayDisagree,
   loadConfig,
   validateConfig,
   createEmbeddingProvider,

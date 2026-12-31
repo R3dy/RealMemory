@@ -21,16 +21,19 @@
  * otherwise a second session confirming one of twenty loosely related memories
  * would make the brain believe whatever was drafted from all twenty.
  *
- * Synthesis uses the configured processing model when there is one, and may
- * answer that there is no rule. Without one, a rule is a memory's own words.
+ * Rules form in the background ({@link formRules}) from memories that are close
+ * in meaning and come from at least two sessions. Synthesis uses the processing
+ * model when it is allowed to, and may answer that there is no rule. Without a
+ * model, a rule is a memory's own words that another session said too.
  * The original experiences are never modified.
  */
 
+import { createHash } from "node:crypto";
 import { generateUlid } from "./db/ulid";
 import type { DbConnection } from "./db/connection";
-import { recordEvent, relateMemories, storeMemory, withdrawRule } from "./lifecycle";
-import { addsNothing, mayDisagree } from "./lexical";
-import { cosineSimilarity, embeddingFromBuffer } from "./similarity";
+import { recordEvent, relateMemories, ruleText, storeMemory, withdrawRule } from "./lifecycle";
+import { addsNothing } from "./lexical";
+import { embeddingFromBuffer } from "./similarity";
 import { MemoryStoreError } from "./errors";
 import type { MemoryStore } from "./store";
 import { callSummaryProvider, providerName } from "./summarize";
@@ -39,6 +42,17 @@ import type { MemoryType } from "./types";
 /** Experiences a run reads from. Existing task patterns are knowledge, not sources. */
 export const SOURCE_TYPES: MemoryType[] = ["lesson_learned", "contextual_note", "session_summary", "codebase_fact"];
 const MAX_SOURCES = 40;
+/** Most memories of one project compared by meaning in one run, newest first. */
+const MAX_COMPARED = 1000;
+/** Memories this close in meaning, on average, may be about one rule. */
+const SAME_THEME = 0.55;
+/** Most memories in one group. More than this is a subject, not a rule. */
+const MAX_THEME = 12;
+/** Most questions to the processing model in one background pass. */
+const MAX_MODEL_CALLS = 5;
+/** Most groups one run looks at when someone asked for it. */
+const MAX_GROUPS = 20;
+const CONSIDERED_KEY = "knowledge:considered";
 /** How many separate sessions must show a rule before the brain believes it. */
 export const SESSIONS_TO_BELIEVE = 2;
 
@@ -109,6 +123,10 @@ export interface ConsolidationRun {
 export interface ConsolidationRequest {
   ids?: string[];
   domain?: string;
+  /** Ask the processing model. Defaults to yes when one is set up. */
+  useModel?: boolean;
+  /** Nobody is waiting: skip groups looked at before, and store only what the model found or two sessions said. */
+  background?: { modelCallsLeft: number };
 }
 
 interface SourceRow {
@@ -215,20 +233,65 @@ function selectSources(store: MemoryStore, req: ConsolidationRequest): SourceRow
     sql += " AND domain = ?";
     params.push(req.domain);
   }
-  sql += " ORDER BY weight DESC LIMIT ?";
-  params.push(MAX_SOURCES);
+  // Mistakes the brain noticed itself are rules already (see learning/).
+  sql += " AND COALESCE(category, '') != 'learned' ORDER BY created_at DESC LIMIT ?";
+  params.push(MAX_COMPARED);
   return db.prepare(sql).all(...params) as unknown as SourceRow[];
 }
 
-function groupSources(rows: SourceRow[], explicit: boolean): SourceRow[][] {
+/**
+ * Group memories that are close in meaning, closest pairs first. A group only
+ * grows while its members stay close on average, so one memory in between does
+ * not chain two subjects together.
+ */
+function groupByMeaning(rows: SourceRow[]): SourceRow[][] {
+  const items = rows.flatMap((row) => {
+    const v = embeddingFromBuffer(row.embedding);
+    const norm = v ? Math.hypot(...v) : 0;
+    return v && norm > 0 ? [{ row, v: v.map((x) => x / norm) }] : [];
+  });
+  const dot = (a: Float32Array, b: Float32Array) => {
+    if (a.length !== b.length) return 0;
+    let s = 0;
+    for (let i = 0; i < a.length; i++) s += a[i] * b[i];
+    return s;
+  };
+  const pairs: Array<[number, number, number]> = [];
+  for (let i = 0; i < items.length; i++) {
+    for (let k = i + 1; k < items.length; k++) {
+      const s = dot(items[i].v, items[k].v);
+      if (s >= SAME_THEME) pairs.push([s, i, k]);
+    }
+  }
+  pairs.sort((a, b) => b[0] - a[0]);
+  const groups = items.map((x, i) => ({ members: [i], sum: Float32Array.from(x.v) }));
+  const at = items.map((_, i) => i);
+  for (const [, i, k] of pairs) {
+    const [a, b] = [groups[at[i]], groups[at[k]]];
+    if (a === b || a.members.length + b.members.length > MAX_THEME) continue;
+    if (dot(a.sum, b.sum) / (a.members.length * b.members.length) < SAME_THEME) continue;
+    for (let d = 0; d < a.sum.length; d++) a.sum[d] += b.sum[d];
+    for (const m of b.members) at[m] = at[i];
+    a.members.push(...b.members);
+    b.members = [];
+  }
+  return groups.filter((g) => g.members.length >= 2).map((g) => g.members.map((m) => items[m].row));
+}
+
+function groupSources(db: DbConnection, rows: SourceRow[], explicit: boolean): SourceRow[][] {
   if (explicit) return rows.length >= 2 ? [rows] : [];
+  if (rows.some((r) => r.embedding)) {
+    // One session cannot show a rule, however much it wrote about it.
+    return groupByMeaning(rows).filter((g) => new Set(g.flatMap((r) => [...sessionsBehind(db, r.id)])).size >= SESSIONS_TO_BELIEVE);
+  }
+  // Without search by meaning, the topic tag is all there is.
   const by = new Map<string, SourceRow[]>();
   for (const r of rows) {
     const k = r.domain ?? "(no domain)";
     if (!by.has(k)) by.set(k, []);
     by.get(k)!.push(r);
   }
-  return [...by.values()].filter((g) => g.length >= 2);
+  return [...by.values()].filter((g) => g.length >= 2).map((g) => g.sort((a, b) => b.weight - a.weight).slice(0, MAX_SOURCES));
 }
 
 // ---------------------------------------------------------------------------
@@ -243,14 +306,6 @@ interface Draft {
   evidence: EvidenceNote[];
 }
 
-const STOP = new Set(
-  "the a an and or of to in on for with is are was were be been it this that as at by from we you i not no but if then when into our their its use used using should must can will".split(" "),
-);
-
-function words(s: string): string[] {
-  return s.toLowerCase().match(/[a-z][a-z0-9_-]{2,}/g)?.filter((w) => !STOP.has(w)) ?? [];
-}
-
 function firstSentence(s: string, max = 160): string {
   const t = s.replace(/\s+/g, " ").trim();
   const m = t.match(/^(.+?[.!?])(\s|$)/);
@@ -260,55 +315,48 @@ function firstSentence(s: string, max = 160): string {
 
 const IMPERATIVE = /^(always|never|avoid|check|confirm|do|don't|ensure|give|keep|make|prefer|rehearse|run|set|take|test|use|verify|wait)\b/i;
 
-/** The first sentence, in source order, that reads as an instruction, and the memory it is from. */
-function instruction(rows: SourceRow[]): { text: string; from: SourceRow } | null {
-  for (const r of rows) {
-    for (const sentence of r.content.replace(/\s+/g, " ").match(/[^.!?]+[.!?]?/g) ?? []) {
-      const t = sentence.trim();
-      if (IMPERATIVE.test(t)) return { text: t.length > 220 ? `${t.slice(0, 219)}…` : t, from: r };
-    }
-  }
-  return null;
+const sentences = (s: string) => s.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+/);
+
+/** The first sentence of a memory that reads as an instruction. */
+function instruction(r: SourceRow): string | null {
+  const t = sentences(r.content).find((x) => IMPERATIVE.test(x));
+  return t && t.length > 220 ? `${t.slice(0, 219)}…` : t ?? null;
 }
 
-/** Two memories this alike in meaning say the same thing, unless a number or a negation differs. */
-const SAME_CLAIM = 0.8;
+/**
+ * Whether one sentence of a memory states the rule. Being close in meaning is
+ * not enough: "install with npm" and "install with pnpm" are almost the same
+ * vector, and counting one as support for the other would turn a disagreement
+ * into a belief.
+ */
+const states = (r: SourceRow, rule: string) => sentences(r.content).some((x) => addsNothing(rule, x));
 
-function saysTheSame(a: SourceRow, b: SourceRow): boolean {
-  if (addsNothing(a.content, b.content) || addsNothing(b.content, a.content)) return true;
-  const [x, y] = [embeddingFromBuffer(a.embedding), embeddingFromBuffer(b.embedding)];
-  return !!x && !!y && x.length === y.length && cosineSimilarity(x, y) >= SAME_CLAIM && !mayDisagree(a.content, b.content);
-}
-
-/** Deterministic synthesis from the sources' own words; no model involved. */
 const RULE_TYPES = ["task_pattern", "lesson_learned", "codebase_fact"];
 
+/** Deterministic synthesis from the sources' own words; no model involved. */
 function heuristicDraft(group: SourceRow[], avoid: Set<string> = new Set()): Draft {
-  const freq = new Map<string, number>();
-  for (const r of group) for (const w of new Set([...words(r.content), ...j<string[]>(r.tags, [])])) freq.set(w, (freq.get(w) ?? 0) + 1);
-  const shared = [...freq.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).map(([w]) => w);
-  // The rule comes from the strongest lesson or pattern; exceptions and
-  // counterexamples stay out of it (they are listed separately).
+  // The rule comes from the strongest lesson or fact; exceptions stay out of
+  // it (they are listed separately).
   const rank = (r: SourceRow) => (avoid.has(r.id) ? 2 : RULE_TYPES.includes(r.type) ? 0 : 1);
   const top = [...group].sort((a, b) => rank(a) - rank(b) || b.weight - a.weight);
-  const domain = group[0].domain ?? "general";
-  const terms = shared.slice(0, 3);
   // The rule is one memory's own words, so only memories that say the same show it.
-  const usable = top.filter((r) => !avoid.has(r.id));
-  const rule = instruction(usable) ?? { text: firstSentence((usable[0] ?? top[0]).content, 220), from: usable[0] ?? top[0] };
-  const title = terms.length ? `${capitalize(domain)}: ${terms.join(", ")}` : `${capitalize(domain)} pattern`;
+  const ruleOf = (r: SourceRow) => instruction(r) ?? firstSentence(r.content, 220);
+  const saying = (from: SourceRow) => group.filter((r) => !avoid.has(r.id) && (r.id === from.id || states(r, ruleOf(from))));
+  const from = top.filter((r) => !avoid.has(r.id)).sort((a, b) => saying(b).length - saying(a).length)[0] ?? top[0];
+  const rule = ruleOf(from);
+  const shown = new Set(saying(from).map((r) => r.id));
   return {
-    title,
-    pattern: `${group.length} experiences in ${domain} share ${terms.length ? terms.join(", ") : "a domain but few common terms"}.`,
-    when: terms.length ? `Work in ${domain} that involves ${terms.join(" or ")}.` : `Work in ${domain}.`,
-    then: rule.text,
+    title: firstSentence(rule, 90).replace(/[.!]$/, ""),
+    pattern: shown.size > 1 ? `${shown.size} memories say this.` : "One memory says this. The others are about the same subject.",
+    when: "",
+    then: rule,
     steps: [],
-    evidence: group.map((r) => {
-      const shared = [...new Set(words(r.content).filter((w) => terms.includes(w)))];
-      const shows = !avoid.has(r.id) && (r.id === rule.from.id || saysTheSame(r, rule.from));
-      const note = r.id === rule.from.id ? "The rule is in its words." : shows ? "Says the same." : shared.length ? `Also mentions ${shared.join(", ")}.` : "Same topic only.";
-      return { memoryId: r.id, role: "supports", note, ...(shows ? { shows: true } : {}) };
-    }),
+    evidence: group.map((r) => ({
+      memoryId: r.id,
+      role: "supports",
+      note: r.id === from.id ? "The rule is in its words." : shown.has(r.id) ? "Says the same." : "About the same subject.",
+      ...(shown.has(r.id) ? { shows: true } : {}),
+    })),
   };
 }
 
@@ -351,10 +399,6 @@ ${list}`;
   };
 }
 
-function capitalize(s: string): string {
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
 /** Active memories linked to any of `ids` by a link that points at them. */
 function pointingAt(db: DbConnection, ids: string[], type: "contradicts" | "exception_to"): EvidenceNote[] {
   if (ids.length === 0) return [];
@@ -395,8 +439,7 @@ function lastSwitch(db: DbConnection, memoryId: string): string | undefined {
 export function weigh(db: DbConnection, k: Knowledge): Standing {
   const status = db.prepare("SELECT status FROM memories WHERE id = ?");
   const shown = k.evidence.filter((e) => e.shows).map((e) => e.memoryId);
-  // Rules drafted before `shows` existed do not say what they rest on, so any source can put them in doubt.
-  const rests = shown.length ? shown : k.sourceIds;
+  const rests = restsOn(k);
   const sessions = new Set(shown.flatMap((id) => [...sessionsBehind(db, id)]));
   if (k.memoryId) for (const s of sessionsBehind(db, k.memoryId)) sessions.add(s);
   const vouched =
@@ -504,96 +547,167 @@ function overlap(a: string[], b: string[]): number {
 }
 
 // ---------------------------------------------------------------------------
+// Forming rules
 
-export async function runConsolidation(store: MemoryStore, req: ConsolidationRequest = {}): Promise<{ run: ConsolidationRun; knowledge: Knowledge[] }> {
+/** The memories a rule rests on: the ones that show it, or all of them for a rule from before that was recorded. */
+function restsOn(k: Knowledge): string[] {
+  const shown = k.evidence.filter((e) => e.shows).map((e) => e.memoryId);
+  return shown.length ? shown : k.sourceIds;
+}
+
+/** True when `ids` is the same experience the rule came from, possibly with more added. */
+function sameExperience(k: Knowledge, ids: string[]): boolean {
+  if (overlap(k.sourceIds, ids) >= 0.5) return true;
+  if (!k.evidence.some((e) => e.shows)) return false;
+  const rests = restsOn(k);
+  return rests.filter((x) => ids.includes(x)).length * 2 > rests.length;
+}
+
+interface RunCounts {
+  sources: number;
+  groups: number;
+  created: number;
+  versioned: number;
+  unchanged: number;
+  noRule: number;
+}
+
+/** Look for one rule in one group of memories and store it. Returns the rule, or null when there is nothing new. */
+async function considerGroup(store: MemoryStore, group: SourceRow[], run: { id: string; useModel: boolean; explicit: boolean; background: boolean; counts: RunCounts; modelFailed?: boolean }): Promise<Knowledge | null> {
+  const db = store.connection();
+  const { counts } = run;
+  const ids = group.map((g) => g.id);
+  const exceptions = pointingAt(db, ids, "exception_to");
+  const near = listKnowledge(db, { includeHistory: true }).filter((k) => sameExperience(k, ids)).sort((a, b) => b.version - a.version);
+  const prior = near.find((k) => OPEN_STATUS.includes(k.status));
+  const settledBefore = near.some((k) => k.status === "rejected" || (k.status === "retired" && sameSet(k.sourceIds, ids)));
+  // Rules from before `shows` existed are looked at once more.
+  const seen = prior && sameSet(prior.sourceIds, ids) && prior.evidence.some((e) => e.shows);
+  // What a person confirmed is not reworded behind their back.
+  if (seen || (!prior && !run.explicit && settledBefore) || (prior?.status === "active" && weigh(db, prior).vouched)) {
+    counts.unchanged++;
+    return null;
+  }
+
+  run.modelFailed = false;
+  const drafted = run.useModel
+    ? await modelDraft(store, group).catch((e: unknown) => {
+        if (run.background) throw e;
+        run.modelFailed = true;
+        return null;
+      })
+    : null;
+  if (drafted === "none") {
+    counts.noRule++;
+    // On a second look its memories do not share a rule.
+    if (prior && prior.status !== "active") retire(db, prior, "Its memories turned out not to share one rule.");
+    return null;
+  }
+  const draft = drafted ?? heuristicDraft(group, new Set(exceptions.map((e) => e.memoryId)));
+
+  // One project's experience never becomes a rule for the others.
+  const projectId = group.find((g) => g.project_id)?.project_id ?? null;
+  const domains = group.map((g) => g.domain).filter((d): d is string => !!d);
+  const id = generateUlid();
+  const k: Knowledge = {
+    id,
+    code: prior ? prior.code : nextCode(db),
+    lineage: prior?.lineage ?? id,
+    version: prior ? prior.version + 1 : 1,
+    status: "candidate",
+    kind: "procedure",
+    title: draft.title,
+    pattern: draft.pattern,
+    when: draft.when,
+    then: draft.then,
+    steps: draft.steps,
+    scope: projectId ? "project" : "global",
+    projectId,
+    domain: domains.sort((a, b) => domains.filter((d) => d === b).length - domains.filter((d) => d === a).length)[0] ?? null,
+    sourceIds: ids,
+    evidence: draft.evidence,
+    counterexamples: [],
+    exceptions,
+    issues: run.modelFailed ? ["The processing model did not answer, so this is one memory's own words."] : [],
+    memoryId: null,
+    runId: run.id,
+    supersedes: prior?.id ?? null,
+    createdAt: now(),
+    updatedAt: now(),
+  };
+  // A rule the brain believes is only replaced by one it would believe as well,
+  // and it does not note down its own hunches when all it has is one memory's words.
+  if ((prior?.status === "active" || (run.background && !drafted)) && weigh(db, k).stand !== "belief") {
+    counts.unchanged++;
+    return null;
+  }
+  insertKnowledge(db, k);
+  if (prior && prior.status !== "active") setStatus(db, prior.id, "superseded");
+  prior ? counts.versioned++ : counts.created++;
+  return k;
+}
+
+function retire(db: DbConnection, k: Knowledge, why: string): void {
+  db.prepare("UPDATE knowledge SET status = 'retired', issues = ?, updated_at = ? WHERE id = ?").run(JSON.stringify([...k.issues, why]), now(), k.id);
+}
+
+/** Groups the model has looked at. The same memories get the same answer, so it is not asked again. */
+class Considered {
+  private seen: string[];
+  constructor(private store: MemoryStore, raw: string | null) {
+    this.seen = j<string[]>(raw, []);
+  }
+  private key(group: SourceRow[]): string {
+    return createHash("sha256").update(group.map((g) => g.id).sort().join(",")).digest("hex").slice(0, 16);
+  }
+  has(group: SourceRow[]): boolean {
+    return this.seen.includes(this.key(group));
+  }
+  async add(group: SourceRow[]): Promise<void> {
+    if (this.has(group)) return;
+    this.seen = [...this.seen, this.key(group)].slice(-2000);
+    await this.store.setMeta(CONSIDERED_KEY, JSON.stringify(this.seen));
+  }
+}
+
+/** Look for rules in the memories one view can see: the given ones, or every group that is close in meaning. */
+export async function runConsolidation(store: MemoryStore, req: ConsolidationRequest = {}): Promise<{ run: ConsolidationRun | null; knowledge: Knowledge[] }> {
   const db = store.connection();
   const runId = generateUlid();
   const explicit = !!(req.ids && req.ids.length);
-  const useModel = !!store.settings.summaryProvider?.apiKey;
-  const method = useModel ? `model:${providerName(store.settings.summaryProvider!)}/${store.settings.summaryProvider!.model}` : "heuristic";
-  db.prepare("INSERT INTO consolidation_runs (id, scope, status, method, summary, created_at) VALUES (?, ?, 'running', ?, '{}', ?)").run(
-    runId,
-    JSON.stringify({ ids: req.ids ?? null, domain: req.domain ?? null, projectId: store.projectId }),
-    method,
-    now(),
-  );
+  const provider = store.settings.summaryProvider;
+  const useModel = !!provider?.apiKey && req.useModel !== false;
+  const counts: RunCounts = { sources: 0, groups: 0, created: 0, versioned: 0, unchanged: 0, noRule: 0 };
+  const sources = selectSources(store, req);
+  let groups = groupSources(db, sources, explicit);
+  const considered = new Considered(store, await store.getMeta(CONSIDERED_KEY));
+  if (req.background && store.projectId) groups = groups.filter((g) => g.some((r) => r.project_id)); // shared memories by themselves are looked at in the view of no project
+  if (useModel && !explicit) groups = [...secondLooks(store, sources), ...groups].filter((g) => !considered.has(g)).slice(0, req.background?.modelCallsLeft ?? MAX_GROUPS);
+  if (req.background) {
+    if (useModel) req.background.modelCallsLeft -= groups.length;
+    if (!groups.length) return { run: null, knowledge: [] };
+  }
+  counts.sources = sources.length;
+  counts.groups = groups.length;
 
   const created: Knowledge[] = [];
-  const counts = { sources: 0, groups: 0, created: 0, versioned: 0, unchanged: 0, noRule: 0 };
+  db.prepare("INSERT INTO consolidation_runs (id, scope, status, method, summary, created_at) VALUES (?, ?, 'running', ?, '{}', ?)").run(
+    runId,
+    JSON.stringify({ ids: req.ids ?? null, domain: req.domain ?? null, projectId: store.projectId, ...(req.background ? { background: true } : {}) }),
+    useModel ? `model:${providerName(provider!)}/${provider!.model}` : "heuristic",
+    now(),
+  );
   try {
-    const sources = selectSources(store, req);
-    counts.sources = sources.length;
-    const groups = groupSources(sources, explicit);
-    counts.groups = groups.length;
     if (explicit && sources.length < 2) throw new MemoryStoreError("Select at least two active experiences in scope to consolidate.");
-
-    const all = listKnowledge(db, { includeHistory: true });
+    const run = { id: runId, useModel, explicit, background: !!req.background, counts, modelFailed: false };
     for (const group of groups) {
-      const ids = group.map((g) => g.id);
-      const exceptions = pointingAt(db, ids, "exception_to");
-      const scope = group.every((g) => g.project_id && g.project_id === store.projectId) ? "project" : "global";
-      const domain = group[0].domain ?? null;
-      const near = all.filter((k) => (k.domain ?? null) === domain && overlap(k.sourceIds, ids) >= 0.5).sort((a, b) => b.version - a.version);
-      const prior = near.find((k) => OPEN_STATUS.includes(k.status));
-      const settledBefore = near.some((k) => k.status === "rejected" || (k.status === "retired" && sameSet(k.sourceIds, ids)));
-      // Rules from before `shows` existed are looked at once more.
-      const seen = prior && sameSet(prior.sourceIds, ids) && prior.evidence.some((e) => e.shows);
-      if (seen || (!prior && !explicit && settledBefore)) {
-        counts.unchanged++;
-        continue;
-      }
-
-      const drafted = await modelDraft(store, group).catch(() => null);
-      if (drafted === "none") {
-        counts.noRule++;
-        // On a second look its memories do not share a rule.
-        if (prior && prior.status !== "active") {
-          db.prepare("UPDATE knowledge SET status = 'retired', issues = ?, updated_at = ? WHERE id = ?").run(JSON.stringify([...prior.issues, "Its memories turned out not to share one rule."]), now(), prior.id);
-        }
-        continue;
-      }
-      const draft = drafted ?? heuristicDraft(group, new Set(exceptions.map((e) => e.memoryId)));
-      const issues = !drafted && useModel ? ["The processing model did not answer, so this is one memory's own words."] : [];
-
-      const id = generateUlid();
-      const k: Knowledge = {
-        id,
-        code: prior ? prior.code.replace(/\.v\d+$/, "") : nextCode(db),
-        lineage: prior?.lineage ?? id,
-        version: prior ? prior.version + 1 : 1,
-        status: "candidate",
-        kind: "procedure",
-        title: draft.title,
-        pattern: draft.pattern,
-        when: draft.when,
-        then: draft.then,
-        steps: draft.steps,
-        scope,
-        projectId: scope === "project" ? store.projectId : null,
-        domain,
-        sourceIds: ids,
-        evidence: draft.evidence,
-        counterexamples: [],
-        exceptions,
-        issues,
-        memoryId: null,
-        runId,
-        supersedes: prior?.id ?? null,
-        createdAt: now(),
-        updatedAt: now(),
-      };
-      // A rule the brain believes is only replaced by one it would believe as well.
-      if (prior?.status === "active" && weigh(db, k).stand !== "belief") {
-        counts.unchanged++;
-        continue;
-      }
-      insertKnowledge(db, k);
-      if (prior && prior.status !== "active") setStatus(db, prior.id, "superseded");
-      prior ? counts.versioned++ : counts.created++;
-      created.push(k);
+      const k = await considerGroup(store, group, run);
+      if (k) created.push(k);
+      if (useModel && !run.modelFailed) await considered.add(group);
     }
     await settleKnowledge(store);
-    db.prepare("UPDATE consolidation_runs SET status = 'completed', summary = ?, finished_at = ? WHERE id = ?").run(JSON.stringify(counts), now(), runId);
+    if (req.background && !counts.created && !counts.versioned && !counts.noRule) db.prepare("DELETE FROM consolidation_runs WHERE id = ?").run(runId); // nothing happened
+    else db.prepare("UPDATE consolidation_runs SET status = 'completed', summary = ?, finished_at = ? WHERE id = ?").run(JSON.stringify(counts), now(), runId);
   } catch (err) {
     db.prepare("UPDATE consolidation_runs SET status = 'failed', error = ?, summary = ?, finished_at = ? WHERE id = ?").run(
       err instanceof Error ? err.message : String(err),
@@ -603,7 +717,34 @@ export async function runConsolidation(store: MemoryStore, req: ConsolidationReq
     );
     throw err;
   }
-  return { run: listRuns(db, 50).find((r) => r.id === runId)!, knowledge: created.map((k) => getKnowledge(db, k.id)!) };
+  return { run: listRuns(db, 50).find((r) => r.id === runId) ?? null, knowledge: created.map((k) => getKnowledge(db, k.id)!) };
+}
+
+/**
+ * Rules drafted before it was recorded which memories show them. The model gets
+ * to say which do, or that they never shared a rule.
+ */
+function secondLooks(store: MemoryStore, sources: SourceRow[]): SourceRow[][] {
+  const byId = new Map(sources.map((r) => [r.id, r]));
+  return listKnowledge(store.connection())
+    .filter((k) => OPEN_STATUS.includes(k.status) && !k.memoryId && k.projectId === (store.projectId ?? null) && !k.evidence.some((e) => e.shows))
+    .map((k) => k.sourceIds.flatMap((id) => byId.get(id) ?? []))
+    .filter((g) => g.length >= 2);
+}
+
+/**
+ * The brain looking back over what it went through, one project at a time so
+ * two projects are never mixed. Part of the background maintenance. Returns how
+ * many rules it formed or reworded.
+ */
+export async function formRules(root: MemoryStore, projectIds: string[], opts: { useModel: boolean }): Promise<number> {
+  const background = { modelCallsLeft: MAX_MODEL_CALLS };
+  let formed = 0;
+  for (const projectId of [null, ...projectIds]) {
+    const { knowledge } = await runConsolidation(root.forProject(projectId), { background, useModel: opts.useModel });
+    formed += knowledge.length;
+  }
+  return formed;
 }
 
 function sameSet(a: string[], b: string[]): boolean {
@@ -619,11 +760,6 @@ function insertKnowledge(db: DbConnection, k: Knowledge): void {
     JSON.stringify(k.sourceIds), JSON.stringify(k.evidence), JSON.stringify(k.counterexamples), JSON.stringify(k.exceptions), JSON.stringify(k.issues),
     k.memoryId, k.runId, k.supersedes, k.createdAt, k.updatedAt,
   );
-}
-
-export function ruleText(k: Pick<Knowledge, "title" | "when" | "then" | "steps">): string {
-  const steps = k.steps.length ? ` Steps: ${k.steps.map((s, i) => `${i + 1}) ${s}`).join(" ")}` : "";
-  return `${k.title}. WHEN ${k.when} THEN ${k.then}${steps}`;
 }
 
 /**
