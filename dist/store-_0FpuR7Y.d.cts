@@ -185,9 +185,9 @@ declare class MemoryStore {
      * Recall memories relevant to a natural-language query. Uses semantic
      * (cosine-similarity) recall when an embedding provider is available, and
      * falls back to FTS5 keyword (bm25) recall otherwise. Results are ranked by
-     * `relevance × storedWeight`, their `accessCount` is bumped and weight
-     * recomputed, and one-hop related memories are attached when `traverse` is
-     * true (default). Applies scope/type/tag filters and a relevance threshold.
+     * `recallScore` (relevance first, weight softly), a corrected memory gives
+     * its place to its correction, `accessCount` is bumped and weight recomputed,
+     * and one-hop related memories are attached when `traverse` is true (default). Applies scope/type/tag filters and a relevance threshold.
      */
     recall(query: RecallQuery): Promise<RecallResult[]>;
     /**
@@ -208,6 +208,12 @@ declare class MemoryStore {
      * Used when no embedding provider is configured (or failed to load).
      */
     private recallKeyword;
+    /**
+     * A memory that was corrected gives its place to its correction, so a question
+     * that matches the old words gets the answer that holds now. `eligible` finds
+     * the correction if the question may see it; otherwise the old one stays.
+     */
+    private withCorrections;
     /**
      * Shared post-processing: build RecallResult objects, bump access_count +
      * recompute weight, and optionally traverse one-hop relationships.

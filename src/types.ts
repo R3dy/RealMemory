@@ -196,7 +196,7 @@ export interface RecallQuery {
   /** Leave out memories of this category. */
   withoutCategory?: string;
   /**
-   * What comes first: `score` (relevance times weight, the default) or
+   * What comes first: `score` (relevance first, weight softly, the default) or
    * `relevance` alone, for when a much-used memory must not push aside the one
    * that fits.
    */

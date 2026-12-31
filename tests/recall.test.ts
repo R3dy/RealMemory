@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { MemoryStore } from "../src/store";
+import { computeWeight } from "../src/weighting";
 import { RecallEngine } from "../src/recall";
 import { createEmbeddingProvider } from "../src/embeddings";
 import type { EmbeddingProvider } from "../src/embeddings";
@@ -398,6 +399,55 @@ describe("recall (keyword-only mode)", () => {
 });
 
 /* --------------------------- RecallEngine wrapper --------------------------- */
+
+describe("what comes first in recall", () => {
+  const use = (store: MemoryStore, id: string, times: number) =>
+    store.connection().prepare("UPDATE memories SET access_count = ?, weight = ? WHERE id = ?").run(times, computeWeight({ createdAt: new Date().toISOString(), accessCount: times, reinforcementCount: 0, confidence: 0.9 }, 1, { decayHalfLifeDays: 30 }), id);
+
+  it("puts the memory that fits before one that is only used a lot", async () => {
+    const store = await keywordStore();
+    const busy = await store.store({ content: "The warehouse team meets on Monday to plan shipping.", type: "codebase_fact" });
+    const fits = await store.store({ content: "Restart the shipping printer with depot reset printer.", type: "codebase_fact" });
+    use(store, busy.id, 100);
+    const results = await store.recall({ query: "restart the shipping printer" });
+    expect(results.map((r) => r.memory.id)[0]).toBe(fits.id);
+    expect(results[0].score).toBeGreaterThan(results[1]?.score ?? 0);
+    await store.close();
+  });
+
+  it("puts the stronger of two that fit equally well first", async () => {
+    const store = await keywordStore();
+    const [weak, strong] = [await store.store({ content: "Orders ship from dock four.", type: "codebase_fact" }), await store.store({ content: "Orders ship from dock nine.", type: "codebase_fact" })];
+    use(store, strong.id, 20);
+    const ids = (await store.recall({ query: "orders ship dock" })).map((r) => r.memory.id);
+    expect(ids).toEqual([strong.id, weak.id]);
+    await store.close();
+  });
+
+  it("answers with the correction when the old words match, but only one the question may see", async () => {
+    const store = await keywordStore({ projectId: "shop" });
+    const old = await store.store({ content: "The label printer listens on port 9100.", type: "codebase_fact" });
+    const newer = await store.store({ content: "Labels go to the cloud queue now.", type: "codebase_fact" });
+    await store.relate(newer.id, old.id, "contradicts");
+    const ids = async (types?: ("codebase_fact" | "lesson_learned")[]) => (await store.recall({ query: "label printer port", types, traverse: false })).map((r) => r.memory.id);
+    expect(await ids()).toEqual([newer.id]);
+    store.connection().prepare("UPDATE memories SET project_id = 'other' WHERE id = ?").run(newer.id);
+    expect(await ids()).toEqual([old.id]);
+    store.connection().prepare("UPDATE memories SET project_id = 'shop', status = 'archived' WHERE id = ?").run(newer.id);
+    expect(await ids()).toEqual([old.id]);
+    await store.close();
+  });
+
+  it("stops at two memories that correct each other", async () => {
+    const store = await keywordStore();
+    const a = await store.store({ content: "Dock four opens at six.", type: "codebase_fact" });
+    const b = await store.store({ content: "Dock four opens at seven thirty.", type: "codebase_fact" });
+    await store.relate(a.id, b.id, "contradicts");
+    await store.relate(b.id, a.id, "contradicts");
+    expect((await store.recall({ query: "dock four opens" })).length).toBeGreaterThan(0);
+    await store.close();
+  });
+});
 
 describe("RecallEngine", () => {
   it("wraps MemoryStore.recall()", async () => {

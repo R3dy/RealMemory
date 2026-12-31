@@ -6,6 +6,9 @@ function computeWeight(memory, relevanceScore, config) {
   const confidenceFactor = clamp01(memory.confidence);
   return clamp01(recencyFactor * relevanceFactor * frequencyFactor * confidenceFactor);
 }
+function recallScore(relevance, weight) {
+  return clamp01(relevance) * clamp01(weight) ** 0.3;
+}
 function computeRecencyFactor(createdAt, halfLifeDays, now = /* @__PURE__ */ new Date()) {
   const ageMs = now.getTime() - new Date(createdAt).getTime();
   const ageDays = ageMs / (1e3 * 60 * 60 * 24);
@@ -22,6 +25,7 @@ function clamp01(n) {
 
 export {
   computeWeight,
+  recallScore,
   computeRecencyFactor,
   computeFrequencyFactor
 };

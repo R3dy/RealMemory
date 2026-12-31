@@ -1197,6 +1197,9 @@ function computeWeight(memory, relevanceScore, config) {
   const confidenceFactor = clamp01(memory.confidence);
   return clamp01(recencyFactor * relevanceFactor * frequencyFactor * confidenceFactor);
 }
+function recallScore(relevance, weight) {
+  return clamp01(relevance) * clamp01(weight) ** 0.3;
+}
 function computeRecencyFactor(createdAt, halfLifeDays, now4 = /* @__PURE__ */ new Date()) {
   const ageMs = now4.getTime() - new Date(createdAt).getTime();
   const ageDays = ageMs / (1e3 * 60 * 60 * 24);
@@ -2053,9 +2056,9 @@ var MemoryStore = class _MemoryStore {
    * Recall memories relevant to a natural-language query. Uses semantic
    * (cosine-similarity) recall when an embedding provider is available, and
    * falls back to FTS5 keyword (bm25) recall otherwise. Results are ranked by
-   * `relevance × storedWeight`, their `accessCount` is bumped and weight
-   * recomputed, and one-hop related memories are attached when `traverse` is
-   * true (default). Applies scope/type/tag filters and a relevance threshold.
+   * `recallScore` (relevance first, weight softly), a corrected memory gives
+   * its place to its correction, `accessCount` is bumped and weight recomputed,
+   * and one-hop related memories are attached when `traverse` is true (default). Applies scope/type/tag filters and a relevance threshold.
    */
   async recall(query) {
     const db = this.requireDb();
@@ -2145,18 +2148,20 @@ var MemoryStore = class _MemoryStore {
         scored2.push({ row, relevance: rel, matchedBy: "keyword" });
       }
     }
-    const rank2 = (c) => query.rankBy === "relevance" ? c.relevance : c.relevance * c.row.weight;
-    scored2.sort((a, b) => rank2(b) - rank2(a));
+    const eligible = new Map(rows.map((r) => [r.id, r]));
+    const ranked = this.withCorrections(scored2, (id2) => eligible.get(id2));
+    const rank2 = (c) => query.rankBy === "relevance" ? c.relevance : recallScore(c.relevance, c.row.weight);
+    ranked.sort((a, b) => rank2(b) - rank2(a));
     if (query.trace) {
-      query.trace.candidates = scored2.slice(0, 25).map((c) => ({
+      query.trace.candidates = ranked.slice(0, 25).map((c) => ({
         id: c.row.id,
         relevance: c.relevance,
         weight: c.row.weight,
-        score: c.relevance * c.row.weight,
+        score: recallScore(c.relevance, c.row.weight),
         matchedBy: c.matchedBy
       }));
     }
-    const top = scored2.slice(0, limit);
+    const top = ranked.slice(0, limit);
     if (top.length === 0) return [];
     return this.finalizeRecallResults(top, query.query, traverse, maxRelated);
   }
@@ -2186,20 +2191,49 @@ var MemoryStore = class _MemoryStore {
       if (relevance < threshold) continue;
       scored2.push({ row: rows[i], relevance, matchedBy: "keyword" });
     }
-    const rank2 = (c) => query.rankBy === "relevance" ? c.relevance : c.relevance * c.row.weight;
-    scored2.sort((a, b) => rank2(b) - rank2(a));
+    const byId = db.prepare(`SELECT m.* FROM memories m WHERE m.id = ? AND ${mWhereSql}`);
+    const ranked = this.withCorrections(scored2, (id2) => byId.get(id2, ...mParams));
+    const rank2 = (c) => query.rankBy === "relevance" ? c.relevance : recallScore(c.relevance, c.row.weight);
+    ranked.sort((a, b) => rank2(b) - rank2(a));
     if (query.trace) {
-      query.trace.candidates = scored2.slice(0, 25).map((c) => ({
+      query.trace.candidates = ranked.slice(0, 25).map((c) => ({
         id: c.row.id,
         relevance: c.relevance,
         weight: c.row.weight,
-        score: c.relevance * c.row.weight,
+        score: recallScore(c.relevance, c.row.weight),
         matchedBy: c.matchedBy
       }));
     }
-    const top = scored2.slice(0, limit);
+    const top = ranked.slice(0, limit);
     if (top.length === 0) return [];
     return this.finalizeRecallResults(top, query.query, traverse, maxRelated);
+  }
+  /**
+   * A memory that was corrected gives its place to its correction, so a question
+   * that matches the old words gets the answer that holds now. `eligible` finds
+   * the correction if the question may see it; otherwise the old one stays.
+   */
+  withCorrections(scored2, eligible) {
+    const newer = this.requireDb().prepare(
+      `SELECT r.source_id AS id FROM relationships r
+       JOIN memories m ON m.id = r.source_id AND m.status = 'active'
+       WHERE r.type = 'contradicts' AND r.target_id = ? ORDER BY r.created_at DESC LIMIT 1`
+    );
+    const out = /* @__PURE__ */ new Map();
+    for (const c of scored2) {
+      let row = c.row;
+      const seen = /* @__PURE__ */ new Set([row.id]);
+      for (; ; ) {
+        const next = newer.get(row.id);
+        const found = next && !seen.has(next.id) ? eligible(next.id) : void 0;
+        if (!found) break;
+        seen.add(found.id);
+        row = found;
+      }
+      const was = out.get(row.id);
+      if (!was || was.relevance < c.relevance) out.set(row.id, { row, relevance: c.relevance, matchedBy: c.matchedBy });
+    }
+    return [...out.values()];
   }
   /**
    * Shared post-processing: build RecallResult objects, bump access_count +
@@ -2230,7 +2264,7 @@ var MemoryStore = class _MemoryStore {
       resultIds.add(memory.id);
       results.push({
         memory,
-        score: relevance * row.weight,
+        score: recallScore(relevance, row.weight),
         matchedBy,
         related: []
       });
@@ -6838,6 +6872,10 @@ function recalled(db, entries, showScore = false) {
     )
   );
 }
+function linked2(db, entries) {
+  const old = supersededBy(db, entries.map((e) => e.id));
+  return entries.map((e) => `  - linked (${e.relationship ?? "related"}${old.has(e.id) ? `, OUTDATED: replaced by ${old.get(e.id)}` : ""}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
+}
 function profileBlock(profile) {
   if (!profile) return ["No agent profile is set for this project. Work as a careful general-purpose engineer."];
   const lines = [`Profile: ${profile.name} (\`${profile.slug}\`)`];
@@ -6931,7 +6969,7 @@ function createAgentTools(root, opts = {}) {
           out.push("", `## Relevant to: ${p.task.trim()}`);
           if (fresh.length === 0) out.push(listed.size ? "Nothing beyond the memories above." : "Nothing stored matches this task yet.");
           out.push(...recalled(db(), fresh));
-          for (const e of trace.related.filter((x) => !listed.has(x.id)).slice(0, 4)) out.push(`  - linked (${e.relationship ?? "related"}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
+          out.push(...linked2(db(), trace.related.filter((x) => !listed.has(x.id)).slice(0, 4)));
         } else {
           const top = await store.search({ scope: "project", sortBy: "weight", sortOrder: "desc", limit: p.limit });
           if (top.memories.length) {
@@ -6954,7 +6992,7 @@ function createAgentTools(root, opts = {}) {
         const trace = await runRecallTrace(store, { query: p.query, scope: p.scope, limit: p.limit, types: p.types, origin: actor(s) });
         if (!trace.selected.length) return `No memories match "${p.query}". If you find the answer, report it.`;
         const out = recalled(db(), trace.selected, true);
-        for (const e of trace.related.slice(0, 5)) out.push(`  - linked (${e.relationship ?? "related"}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
+        out.push(...linked2(db(), trace.related.slice(0, 5)));
         return out.join("\n");
       }
     },
@@ -10218,11 +10256,11 @@ var LearningService = class {
    */
   retire() {
     const db = this.root.connection();
-    const linked2 = new Set([...this.links.values()].map((x) => x.memoryId));
+    const linked3 = new Set([...this.links.values()].map((x) => x.memoryId));
     const rows = db.prepare(`SELECT id, metadata FROM memories WHERE status = 'active' AND metadata LIKE '%"learnedBy":"brain"%'`).all();
     for (const r of rows) {
       const evidence = evidenceIn(r.metadata);
-      if (linked2.has(r.id) || !evidence.length || !evidence.every((id2) => this.known.has(id2))) continue;
+      if (linked3.has(r.id) || !evidence.length || !evidence.every((id2) => this.known.has(id2))) continue;
       this.withdraw(r.id, "Going through the same failures again, the brain no longer draws this lesson from them.");
     }
   }
@@ -10330,8 +10368,8 @@ var LearningService = class {
       if (!isOwn) this.journal.append([{ t: "known", at: this.now(), evidence: l.evidence, memoryId: m.id }]);
       if (isNew) await this.root.insertBrainEvents([{ kind: "encode.stored", payload: { memoryId: m.id, type: "lesson_learned", tool: programIn(text) }, emittedAt: new Date(this.now()).toISOString() }]);
     }
-    const linked2 = new Set([...this.links.values()].map((x) => x.memoryId));
-    for (const id2 of left) if (!linked2.has(id2)) this.withdraw(id2, "It no longer holds, by what happened since.");
+    const linked3 = new Set([...this.links.values()].map((x) => x.memoryId));
+    for (const id2 of left) if (!linked3.has(id2)) this.withdraw(id2, "It no longer holds, by what happened since.");
   }
   /** The same mistake got a better wording: the memory goes with it. */
   inherit(l, current) {

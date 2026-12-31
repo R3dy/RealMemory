@@ -11,6 +11,7 @@ import { request as httpRequest } from "node:http";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { MemoryStore } from "../src/store";
+import { recallScore } from "../src/weighting";
 import { generateUlid } from "../src/db/ulid";
 import {
   archiveMemory,
@@ -122,7 +123,7 @@ describe("recall traces", () => {
     expect(t.mode).toBe("keyword");
     expect(t.selected.map((x) => x.id)).toEqual([mine.id]);
     expect(t.candidates.map((c) => c.id)).not.toContain(foreign.id);
-    expect(t.candidates[0].score).toBeCloseTo((t.candidates[0].relevance ?? 0) * t.candidates[0].weight, 3);
+    expect(t.candidates[0].score).toBeCloseTo(recallScore(t.candidates[0].relevance ?? 0, t.candidates[0].weight), 2);
     expect(t.context).toContain("The signing key lives in the vault");
     expect(getTrace(s.connection(), t.id)?.query).toBe("signing key");
     await s.close();

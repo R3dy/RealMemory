@@ -584,6 +584,9 @@ function computeWeight(memory, relevanceScore, config) {
   const confidenceFactor = clamp01(memory.confidence);
   return clamp01(recencyFactor * relevanceFactor * frequencyFactor * confidenceFactor);
 }
+function recallScore(relevance, weight) {
+  return clamp01(relevance) * clamp01(weight) ** 0.3;
+}
 function computeRecencyFactor(createdAt, halfLifeDays, now3 = /* @__PURE__ */ new Date()) {
   const ageMs = now3.getTime() - new Date(createdAt).getTime();
   const ageDays = ageMs / (1e3 * 60 * 60 * 24);
@@ -1440,9 +1443,9 @@ var MemoryStore = class _MemoryStore {
    * Recall memories relevant to a natural-language query. Uses semantic
    * (cosine-similarity) recall when an embedding provider is available, and
    * falls back to FTS5 keyword (bm25) recall otherwise. Results are ranked by
-   * `relevance × storedWeight`, their `accessCount` is bumped and weight
-   * recomputed, and one-hop related memories are attached when `traverse` is
-   * true (default). Applies scope/type/tag filters and a relevance threshold.
+   * `recallScore` (relevance first, weight softly), a corrected memory gives
+   * its place to its correction, `accessCount` is bumped and weight recomputed,
+   * and one-hop related memories are attached when `traverse` is true (default). Applies scope/type/tag filters and a relevance threshold.
    */
   async recall(query) {
     const db = this.requireDb();
@@ -1532,18 +1535,20 @@ var MemoryStore = class _MemoryStore {
         scored.push({ row, relevance: rel, matchedBy: "keyword" });
       }
     }
-    const rank = (c) => query.rankBy === "relevance" ? c.relevance : c.relevance * c.row.weight;
-    scored.sort((a, b) => rank(b) - rank(a));
+    const eligible = new Map(rows.map((r) => [r.id, r]));
+    const ranked = this.withCorrections(scored, (id2) => eligible.get(id2));
+    const rank = (c) => query.rankBy === "relevance" ? c.relevance : recallScore(c.relevance, c.row.weight);
+    ranked.sort((a, b) => rank(b) - rank(a));
     if (query.trace) {
-      query.trace.candidates = scored.slice(0, 25).map((c) => ({
+      query.trace.candidates = ranked.slice(0, 25).map((c) => ({
         id: c.row.id,
         relevance: c.relevance,
         weight: c.row.weight,
-        score: c.relevance * c.row.weight,
+        score: recallScore(c.relevance, c.row.weight),
         matchedBy: c.matchedBy
       }));
     }
-    const top = scored.slice(0, limit);
+    const top = ranked.slice(0, limit);
     if (top.length === 0) return [];
     return this.finalizeRecallResults(top, query.query, traverse, maxRelated);
   }
@@ -1573,20 +1578,49 @@ var MemoryStore = class _MemoryStore {
       if (relevance < threshold) continue;
       scored.push({ row: rows[i], relevance, matchedBy: "keyword" });
     }
-    const rank = (c) => query.rankBy === "relevance" ? c.relevance : c.relevance * c.row.weight;
-    scored.sort((a, b) => rank(b) - rank(a));
+    const byId = db.prepare(`SELECT m.* FROM memories m WHERE m.id = ? AND ${mWhereSql}`);
+    const ranked = this.withCorrections(scored, (id2) => byId.get(id2, ...mParams));
+    const rank = (c) => query.rankBy === "relevance" ? c.relevance : recallScore(c.relevance, c.row.weight);
+    ranked.sort((a, b) => rank(b) - rank(a));
     if (query.trace) {
-      query.trace.candidates = scored.slice(0, 25).map((c) => ({
+      query.trace.candidates = ranked.slice(0, 25).map((c) => ({
         id: c.row.id,
         relevance: c.relevance,
         weight: c.row.weight,
-        score: c.relevance * c.row.weight,
+        score: recallScore(c.relevance, c.row.weight),
         matchedBy: c.matchedBy
       }));
     }
-    const top = scored.slice(0, limit);
+    const top = ranked.slice(0, limit);
     if (top.length === 0) return [];
     return this.finalizeRecallResults(top, query.query, traverse, maxRelated);
+  }
+  /**
+   * A memory that was corrected gives its place to its correction, so a question
+   * that matches the old words gets the answer that holds now. `eligible` finds
+   * the correction if the question may see it; otherwise the old one stays.
+   */
+  withCorrections(scored, eligible) {
+    const newer = this.requireDb().prepare(
+      `SELECT r.source_id AS id FROM relationships r
+       JOIN memories m ON m.id = r.source_id AND m.status = 'active'
+       WHERE r.type = 'contradicts' AND r.target_id = ? ORDER BY r.created_at DESC LIMIT 1`
+    );
+    const out = /* @__PURE__ */ new Map();
+    for (const c of scored) {
+      let row = c.row;
+      const seen = /* @__PURE__ */ new Set([row.id]);
+      for (; ; ) {
+        const next = newer.get(row.id);
+        const found = next && !seen.has(next.id) ? eligible(next.id) : void 0;
+        if (!found) break;
+        seen.add(found.id);
+        row = found;
+      }
+      const was = out.get(row.id);
+      if (!was || was.relevance < c.relevance) out.set(row.id, { row, relevance: c.relevance, matchedBy: c.matchedBy });
+    }
+    return [...out.values()];
   }
   /**
    * Shared post-processing: build RecallResult objects, bump access_count +
@@ -1617,7 +1651,7 @@ var MemoryStore = class _MemoryStore {
       resultIds.add(memory.id);
       results.push({
         memory,
-        score: relevance * row.weight,
+        score: recallScore(relevance, row.weight),
         matchedBy,
         related: []
       });

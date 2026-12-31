@@ -13,16 +13,16 @@ import {
   runRecallTrace,
   startBrowserServer,
   startMcpServer
-} from "./chunk-WDVRDASD.js";
+} from "./chunk-SDHION4V.js";
 import {
   buildReflexCache,
   decideAction,
   matchCall,
   printDoctorTable
-} from "./chunk-YRVOKE5H.js";
+} from "./chunk-YRHXQ5CV.js";
 import {
   resetAffect
-} from "./chunk-UJBYGW3C.js";
+} from "./chunk-MQIYNO7I.js";
 import {
   MemoryStore,
   callSummaryProvider,
@@ -30,9 +30,9 @@ import {
   loadConfig,
   parseSummarizationResponse,
   scrubSecrets
-} from "./chunk-ARRZIAPX.js";
+} from "./chunk-JMNRMN52.js";
 import "./chunk-B5S5KXU7.js";
-import "./chunk-KBPDWWWR.js";
+import "./chunk-BKNYWHYV.js";
 import {
   TRAITS_META_KEY,
   parseResetScope,
@@ -1047,6 +1047,10 @@ function recalled(db, entries, showScore = false) {
     )
   );
 }
+function linked(db, entries) {
+  const old = supersededBy(db, entries.map((e) => e.id));
+  return entries.map((e) => `  - linked (${e.relationship ?? "related"}${old.has(e.id) ? `, OUTDATED: replaced by ${old.get(e.id)}` : ""}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
+}
 function profileBlock(profile) {
   if (!profile) return ["No agent profile is set for this project. Work as a careful general-purpose engineer."];
   const lines = [`Profile: ${profile.name} (\`${profile.slug}\`)`];
@@ -1140,7 +1144,7 @@ function createAgentTools(root, opts = {}) {
           out.push("", `## Relevant to: ${p.task.trim()}`);
           if (fresh.length === 0) out.push(listed.size ? "Nothing beyond the memories above." : "Nothing stored matches this task yet.");
           out.push(...recalled(db(), fresh));
-          for (const e of trace.related.filter((x) => !listed.has(x.id)).slice(0, 4)) out.push(`  - linked (${e.relationship ?? "related"}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
+          out.push(...linked(db(), trace.related.filter((x) => !listed.has(x.id)).slice(0, 4)));
         } else {
           const top = await store.search({ scope: "project", sortBy: "weight", sortOrder: "desc", limit: p.limit });
           if (top.memories.length) {
@@ -1163,7 +1167,7 @@ function createAgentTools(root, opts = {}) {
         const trace = await runRecallTrace(store, { query: p.query, scope: p.scope, limit: p.limit, types: p.types, origin: actor(s) });
         if (!trace.selected.length) return `No memories match "${p.query}". If you find the answer, report it.`;
         const out = recalled(db(), trace.selected, true);
-        for (const e of trace.related.slice(0, 5)) out.push(`  - linked (${e.relationship ?? "related"}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
+        out.push(...linked(db(), trace.related.slice(0, 5)));
         return out.join("\n");
       }
     },
@@ -4420,11 +4424,11 @@ var LearningService = class {
    */
   retire() {
     const db = this.root.connection();
-    const linked = new Set([...this.links.values()].map((x) => x.memoryId));
+    const linked2 = new Set([...this.links.values()].map((x) => x.memoryId));
     const rows = db.prepare(`SELECT id, metadata FROM memories WHERE status = 'active' AND metadata LIKE '%"learnedBy":"brain"%'`).all();
     for (const r of rows) {
       const evidence = evidenceIn(r.metadata);
-      if (linked.has(r.id) || !evidence.length || !evidence.every((id) => this.known.has(id))) continue;
+      if (linked2.has(r.id) || !evidence.length || !evidence.every((id) => this.known.has(id))) continue;
       this.withdraw(r.id, "Going through the same failures again, the brain no longer draws this lesson from them.");
     }
   }
@@ -4532,8 +4536,8 @@ var LearningService = class {
       if (!isOwn) this.journal.append([{ t: "known", at: this.now(), evidence: l.evidence, memoryId: m.id }]);
       if (isNew) await this.root.insertBrainEvents([{ kind: "encode.stored", payload: { memoryId: m.id, type: "lesson_learned", tool: programIn(text) }, emittedAt: new Date(this.now()).toISOString() }]);
     }
-    const linked = new Set([...this.links.values()].map((x) => x.memoryId));
-    for (const id of left) if (!linked.has(id)) this.withdraw(id, "It no longer holds, by what happened since.");
+    const linked2 = new Set([...this.links.values()].map((x) => x.memoryId));
+    for (const id of left) if (!linked2.has(id)) this.withdraw(id, "It no longer holds, by what happened since.");
   }
   /** The same mistake got a better wording: the memory goes with it. */
   inherit(l, current) {

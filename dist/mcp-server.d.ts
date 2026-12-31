@@ -1,5 +1,5 @@
 import { Tool } from '@modelcontextprotocol/sdk/types.js';
-import { M as MemoryStore } from './store-sMC9Tpxs.js';
+import { M as MemoryStore } from './store-mSysMP0c.js';
 import { MemoryStoreConfig } from './types.js';
 
 /** A single MCP tool descriptor: name, description, JSON-Schema input, and handler. */

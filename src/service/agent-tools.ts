@@ -180,6 +180,12 @@ function recalled(db: DbConnection, entries: TraceEntry[], showScore = false): s
   );
 }
 
+/** Memories that links brought in, superseded ones labelled. */
+function linked(db: DbConnection, entries: TraceEntry[]): string[] {
+  const old = supersededBy(db, entries.map((e) => e.id));
+  return entries.map((e) => `  - linked (${e.relationship ?? "related"}${old.has(e.id) ? `, OUTDATED: replaced by ${old.get(e.id)}` : ""}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
+}
+
 function profileBlock(profile: AgentProfile | null): string[] {
   if (!profile) return ["No agent profile is set for this project. Work as a careful general-purpose engineer."];
   const lines = [`Profile: ${profile.name} (\`${profile.slug}\`)`];
@@ -298,7 +304,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
           out.push("", `## Relevant to: ${p.task.trim()}`);
           if (fresh.length === 0) out.push(listed.size ? "Nothing beyond the memories above." : "Nothing stored matches this task yet.");
           out.push(...recalled(db(), fresh));
-          for (const e of trace.related.filter((x) => !listed.has(x.id)).slice(0, 4)) out.push(`  - linked (${e.relationship ?? "related"}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
+          out.push(...linked(db(), trace.related.filter((x) => !listed.has(x.id)).slice(0, 4)));
         } else {
           const top = await store.search({ scope: "project", sortBy: "weight", sortOrder: "desc", limit: p.limit });
           if (top.memories.length) {
@@ -321,7 +327,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
         const trace = await runRecallTrace(store, { query: p.query, scope: p.scope, limit: p.limit, types: p.types as MemoryType[] | undefined, origin: actor(s) });
         if (!trace.selected.length) return `No memories match "${p.query}". If you find the answer, report it.`;
         const out = recalled(db(), trace.selected, true);
-        for (const e of trace.related.slice(0, 5)) out.push(`  - linked (${e.relationship ?? "related"}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
+        out.push(...linked(db(), trace.related.slice(0, 5)));
         return out.join("\n");
       },
     },
