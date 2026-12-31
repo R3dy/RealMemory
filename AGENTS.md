@@ -68,7 +68,7 @@ Commit the rebuilt output with the source change.
 | `bench/learning/` | the learning experiment: real agents, controls, protocol and results |
 | `src/recall-trace.ts` | saved recall traces |
 | `src/activity.ts` | what agents and people did, from traces, the audit log and sessions |
-| `src/knowledge.ts` | Knowledge Forge consolidation, versions, promote/reject |
+| `src/knowledge.ts` | Knowledge: rules drawn from memories, and whether the evidence makes each a hunch, a belief or a doubt (`weigh`, `settleKnowledge`) |
 | `src/evaluation.ts` | Learning Lab paired evaluation on a snapshot |
 | `src/browser/server.ts` | localhost HTTP server, static files, read API |
 | `src/browser/local-api.ts` | studio read endpoints and the guarded command path |
@@ -187,7 +187,7 @@ project. `get_context` returns them; SOUL.md is generated from them.
 
 | Tool | What it does |
 |---|---|
-| `get_context` | Project, profile, rules (preferences, promoted knowledge), and the memories most relevant to the task. Call first. |
+| `get_context` | Project, profile, rules (preferences, rules the brain believes), and the memories most relevant to the task. Call first. |
 | `recall` | Ranked recall for a question, saved as a recall trace. |
 | `report` | Record what was learned. `kind`: discovery, decision, correction (`supersedes` links and deweights the old memory), preference, lesson (optional `command`/`filePath` for check_action), procedure, checkpoint. Duplicates reinforce. |
 | `check_action` | allow, warn or block for a planned command or file edit, from stored lessons (the old reflex layer). |

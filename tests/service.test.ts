@@ -26,6 +26,7 @@ import {
 } from "../src/service/projects";
 import { BLOCK_BEGIN, BLOCK_END, mergeManagedBlock, writeInstructionFiles } from "../src/service/onboarding";
 import { McpHttpService } from "../src/service/mcp-http";
+import { getKnowledge, runConsolidation } from "../src/knowledge";
 
 let dir: string;
 let prevHome: string | undefined;
@@ -296,5 +297,53 @@ describe("MCP over HTTP", () => {
     expect(links.map((l) => l.type)).toContain("contradicts");
     await c.close();
     expect(getProject(root.connection(), appId)).not.toBeNull();
+  });
+
+  describe("rules", () => {
+    const SAID = "Rebuild the search index after every import.";
+    const open: Client[] = [];
+    const agent = async (run?: string) => {
+      const c = await connect(`${localUrl}/mcp/${appId}${run ? `?run=${run}` : ""}`, localToken());
+      open.push(c);
+      return async (name: string, args: Record<string, unknown>) => text(await c.callTool({ name, arguments: args }));
+    };
+    afterEach(async () => {
+      for (const c of open.splice(0)) await c.close();
+    });
+    /** A rule that one session showed twice, so it is still a hunch. */
+    const hunch = async (run: string) => {
+      const say = await agent(run);
+      await say("report", { kind: "lesson", content: SAID });
+      await say("report", { kind: "discovery", content: SAID });
+      const ids = (root.connection().prepare("SELECT id FROM memories").all() as Array<{ id: string }>).map((x) => x.id);
+      return (await runConsolidation(root.forProject(appId), { ids })).knowledge[0];
+    };
+
+    it("gives agents a rule once, as soon as a second session shows it, and lets them use it by its code", async () => {
+      const k = await hunch("run-aaaaaaaa");
+      expect(k.status).toBe("candidate");
+      const other = await agent("run-bbbbbbbb");
+      expect(await other("get_context", {})).not.toContain("rule K-");
+      expect(await other("report", { kind: "lesson", content: SAID })).toContain(`Enough separate sessions now show ${k.code}`);
+
+      const context = await other("get_context", { task: "import a catalogue and rebuild the search index" });
+      expect(context.split("THEN").length - 1).toBe(1);
+      expect(context).toContain(`, rule ${k.code}, seen in 2 sessions)`);
+      expect(await other("recall", { query: "rebuild search index", types: ["task_pattern"] })).toContain(`rule ${k.code}`);
+      expect(JSON.parse(await other("get_memory", { id: k.code })).memory.type).toBe("task_pattern");
+
+      // correcting the rule by its code takes it away from the next agent
+      expect(await other("report", { kind: "correction", content: "The import rebuilds the search index by itself.", supersedes: k.code })).toContain("linked it as contradicted");
+      expect(await (await agent("run-cccccccc"))("get_context", {})).not.toContain("rule K-");
+      expect(getKnowledge(root.connection(), k.id)?.status).toBe("needs_review");
+    });
+
+    it("counts an agent that had to reconnect as one session", async () => {
+      const k = await hunch("run-aaaaaaaa");
+      const back = await agent("run-aaaaaaaa");
+      await back("report", { kind: "lesson", content: SAID });
+      await back("reinforce", { id: k.evidence.find((e) => e.shows)!.memoryId });
+      expect(getKnowledge(root.connection(), k.id)?.status).toBe("candidate");
+    });
   });
 });

@@ -6,7 +6,7 @@ import { storeMemory, relateMemories, deweightMemory, archiveMemory, readAnyMemo
 import { runRecallTrace, type TraceEntry } from "../recall-trace";
 import type { DbConnection } from "../db/connection";
 import { buildReflexCache, matchCall, decideAction, type InhibitionLevel } from "../reflex";
-import { listKnowledge, ruleText } from "../knowledge";
+import { beliefs, getKnowledge, ruleText, settleKnowledge } from "../knowledge";
 import type { Principal } from "./auth";
 import type { LearningService } from "./learning";
 import { getProfile, getProject, listProjects, type AgentProfile, type Project } from "./projects";
@@ -14,6 +14,11 @@ import { getProfile, getProject, listProjects, type AgentProfile, type Project }
 /** One MCP session as the service sees it. */
 export interface AgentSession {
   id: string;
+  /**
+   * The bridge process behind this session. It stays the same when the bridge
+   * reconnects, so one agent's work never counts as two sessions of evidence.
+   */
+  run?: string | null;
   via: "local" | "remote";
   principal: Principal;
   projectId: string | null;
@@ -80,6 +85,8 @@ const MAX_CORRECTIONS = 15;
 const PREFERENCES_ROOM = 12_000;
 /** Most learned ways of working get_context lists, strongest first. */
 const MAX_PATTERNS = 5;
+/** Most rules get_context lists, the ones most sessions showed first. */
+const MAX_BELIEFS = 6;
 /** Most mistakes the brain noticed that get_context lists. check_action knows them all. */
 const MAX_LEARNED = 8;
 
@@ -169,13 +176,21 @@ function supersededBy(db: DbConnection, ids: string[]): Map<string, string> {
   return new Map(rows.map((x) => [x.old, x.new]));
 }
 
+/** Which of `ids` state a rule the brain believes, mapped to the rule's code. */
+function ruleCodes(db: DbConnection, ids: string[]): Map<string, string> {
+  if (!ids.length) return new Map();
+  const rows = db.prepare(`SELECT memory_id, code FROM knowledge WHERE status = 'active' AND memory_id IN (${ids.map(() => "?").join(", ")})`).all(...ids) as Array<{ memory_id: string; code: string }>;
+  return new Map(rows.map((x) => [x.memory_id, x.code]));
+}
+
 /** Current memories first (order kept), superseded ones last and labelled. */
 function recalled(db: DbConnection, entries: TraceEntry[], showScore = false): string[] {
   const old = supersededBy(db, entries.map((e) => e.id));
+  const rules = ruleCodes(db, entries.map((e) => e.id));
   return [...entries.filter((e) => !old.has(e.id)), ...entries.filter((e) => old.has(e.id))].map((e) =>
     short(
       { id: e.id, type: e.type as MemoryType, content: e.content, weight: e.weight, scope: e.scope as "project" },
-      `${showScore && e.score !== undefined ? `, score ${e.score}` : ""}${old.has(e.id) ? `, OUTDATED: replaced by ${old.get(e.id)}` : ""}`,
+      `${rules.has(e.id) ? `, rule ${rules.get(e.id)}` : ""}${showScore && e.score !== undefined ? `, score ${e.score}` : ""}${old.has(e.id) ? `, OUTDATED: replaced by ${old.get(e.id)}` : ""}`,
     ),
   );
 }
@@ -212,14 +227,32 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
     return { project, store: root.forProject(project.id), profile: getProfile(db(), project.id, s.profileSlug) };
   };
 
-  const visible = (s: AgentSession, id: string): Memory => {
+  /** A memory this session may see. A rule can be named by its code (K-002) as well as by its memory's id. */
+  const visible = (s: AgentSession, ref: string): Memory => {
+    const id = (/^K-\d+$/i.test(ref) && getKnowledge(db(), ref.toUpperCase())?.memoryId) || ref;
     const m = readAnyMemory(root, id);
     const row = db().prepare("SELECT project_id FROM memories WHERE id = ?").get(id) as { project_id: string | null } | undefined;
     if (!m || !row || (row.project_id !== null && row.project_id !== s.projectId)) throw new Error(`Memory ${id} not found in this project.`);
     return m;
   };
 
+  /** The session a report or a confirmation counts for. */
+  const evidenceSession = (s: AgentSession) => s.run ?? s.id;
+
   const actor = (s: AgentSession) => `agent:${s.profileSlug ?? "agent"}${s.client ? `@${s.client}` : ""}`;
+
+  /**
+   * What an agent just reported can make the brain believe a rule or doubt one.
+   * It never fails the tool call: the report itself is already stored.
+   */
+  const settled = async (): Promise<string[]> => {
+    try {
+      const { believed } = await settleKnowledge(root);
+      return believed.length ? [`Enough separate sessions now show ${believed.join(", ")}, so agents get it as a rule.`] : [];
+    } catch {
+      return [];
+    }
+  };
 
   return [
     {
@@ -256,7 +289,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
           for (const m of corrections) list(m);
         }
 
-        const rules = listKnowledge(db(), { status: "active" }).filter((k) => k.projectId === project.id || k.scope === "global");
+        const rules = beliefs(db(), project.id).slice(0, MAX_BELIEFS);
         // Everything the user asked for, whole, however new or rarely matched it
         // is: a preference an agent never sees is one the user has to repeat.
         const reachable = db().prepare("SELECT id FROM memories WHERE status = 'active' AND (project_id IS NULL OR project_id = ?)").all(project.id) as Array<{ id: string }>;
@@ -276,10 +309,17 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
           if (left) out.push(`- ${left} more did not fit here. Read them with search, types ["user_preference"].`);
         }
 
-        const patterns = withoutOutdated((await store.search({ types: ["task_pattern"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: MAX_PATTERNS })).memories);
+        // A rule is a task_pattern memory too, so leave those out here or each is printed twice.
+        const found = (await store.search({ types: ["task_pattern"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: MAX_PATTERNS + 50 })).memories;
+        const isRule = ruleCodes(db(), found.map((m) => m.id));
+        const patterns = withoutOutdated(found.filter((m) => !isRule.has(m.id))).slice(0, MAX_PATTERNS);
         if (rules.length || patterns.length) {
           out.push("", "## Rules and ways of working");
-          for (const k of rules.slice(0, 6)) out.push(`- [${k.code}] ${ruleText(k).replace(/\s+/g, " ")}`);
+          for (const k of rules) {
+            listed.add(k.memoryId!);
+            const seen = k.standing.sessions >= k.standing.needed ? `seen in ${k.standing.sessions} sessions` : "confirmed by the user";
+            out.push(short({ id: k.memoryId!, type: "task_pattern", content: ruleText(k), weight: 1, scope: k.projectId ? "project" : "global" }, `, rule ${k.code}, ${seen}`, 700));
+          }
           for (const m of patterns) list(m);
         }
         const learned = withoutOutdated((await store.search({ category: "learned", scope: "all", sortBy: "weight", sortOrder: "desc", limit: MAX_LEARNED })).memories);
@@ -361,7 +401,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
             category,
             tags: [...new Set([...p.tags.map(String), `report:${p.kind}`])].slice(0, 20),
             confidence: kind.confidence,
-            source: { project: project.id, session: s.id, ...(p.ref ? { ref: p.ref, refType } : {}) },
+            source: { project: project.id, session: evidenceSession(s), ...(p.ref ? { ref: p.ref, refType } : {}) },
             metadata,
           },
           `report:${p.kind}`,
@@ -369,17 +409,21 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
         );
         const lines = [`${before.has(m.id) ? "Already known, so reinforced instead of adding" : "Recorded"} ${p.kind} as [${m.id}] (${m.type}) in ${project.name}.`];
         if (superseded && superseded.id !== m.id) {
-          try {
-            await relateMemories(store, m.id, superseded.id, "contradicts", `correction by ${actor(s)}`, actor(s));
-          } catch {
-            // already linked
-          }
-          await deweightMemory(store, superseded.id, `superseded by ${m.id}`, actor(s));
-          lines.push(`Weakened the superseded memory [${superseded.id}] and linked it as contradicted.`);
+          // Weaken it first: correcting a rule takes its memory out of use.
+          if (superseded.status === "active") {
+            await deweightMemory(store, superseded.id, `superseded by ${m.id}`, actor(s));
+            try {
+              await relateMemories(store, m.id, superseded.id, "contradicts", `correction by ${actor(s)}`, actor(s));
+            } catch {
+              // already linked
+            }
+            lines.push(`Weakened the superseded memory [${superseded.id}] and linked it as contradicted.`);
+          } else lines.push(`The superseded memory [${superseded.id}] was already out of use.`);
         }
         if (superseded && superseded.id === m.id) {
           lines.push("Nothing was corrected: the new text states the same thing as the memory it should replace. Report again and say what is different.");
         }
+        lines.push(...(await settled()));
         if (p.command || p.filePath) lines.push("check_action will now surface this when a matching action comes up.");
         return lines.join("\n");
       },
@@ -474,8 +518,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
       handler: async (args, s) => {
         const p = idSchema.parse(args);
         requireProject(s);
-        visible(s, p.id);
-        const full = await root.get(p.id, true);
+        const full = await root.get(visible(s, p.id).id, true);
         // Hundreds of numbers nobody can read would fill the agent's context.
         return JSON.stringify(full, (key, value: unknown) => (key === "embedding" ? undefined : value), 2);
       },
@@ -487,10 +530,10 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
       handler: async (args, s) => {
         const p = relateSchema.parse(args);
         const { store } = requireProject(s);
-        visible(s, p.sourceId);
-        visible(s, p.targetId);
-        await relateMemories(store, p.sourceId, p.targetId, p.type as RelationshipType, p.reason ?? `linked by ${actor(s)}`, actor(s));
-        return `Linked [${p.sourceId}] ${p.type} [${p.targetId}].`;
+        const source = visible(s, p.sourceId).id;
+        const target = visible(s, p.targetId).id;
+        await relateMemories(store, source, target, p.type as RelationshipType, p.reason ?? `linked by ${actor(s)}`, actor(s));
+        return [`Linked [${source}] ${p.type} [${target}].`, ...(await settled())].join("\n");
       },
     },
     {
@@ -500,9 +543,8 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
       handler: async (args, s) => {
         const p = reinforceSchema.parse(args);
         const { store } = requireProject(s);
-        visible(s, p.id);
-        const m = await reinforceMemory(store, p.id, p.reason ?? `confirmed by ${actor(s)}`, actor(s));
-        return `Reinforced [${m.id}]; weight is now ${m.weight.toFixed(2)}.`;
+        const m = await reinforceMemory(store, visible(s, p.id).id, p.reason ?? `confirmed by ${actor(s)}`, actor(s), evidenceSession(s));
+        return [`Reinforced [${m.id}]; weight is now ${m.weight.toFixed(2)}.`, ...(await settled())].join("\n");
       },
     },
     {
@@ -512,9 +554,9 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
       handler: async (args, s) => {
         const p = archiveSchema.parse(args);
         const { store } = requireProject(s);
-        visible(s, p.id);
-        archiveMemory(store, p.id, p.reason, actor(s));
-        return `Archived [${p.id}]. It can be restored in the RealMemory app.`;
+        const { id } = visible(s, p.id);
+        archiveMemory(store, id, p.reason, actor(s));
+        return [`Archived [${id}]. It can be restored in the RealMemory app.`, ...(await settled())].join("\n");
       },
     },
   ];

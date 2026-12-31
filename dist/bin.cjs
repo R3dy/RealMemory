@@ -188,7 +188,8 @@ async function storeMemory(store, input, reason, actor = "ui") {
     deduplicated,
     type: memory.type,
     scope: memory.scope,
-    after: snapshot(memory)
+    after: snapshot(memory),
+    ...input.source?.session ? { session: input.source.session } : {}
   }, actor);
   return memory;
 }
@@ -198,9 +199,10 @@ async function relateMemories(store, sourceId, targetId, type, reason, actor = "
   const detail = { relationshipId: rel.id, type, sourceId, targetId };
   recordEvent(db, sourceId, "relate", reason?.trim() || null, { ...detail, direction: "outgoing" }, actor);
   recordEvent(db, targetId, "relate", reason?.trim() || null, { ...detail, direction: "incoming" }, actor);
+  if (type === "contradicts") transaction(db, () => doubtKnowledge(db, targetId, "corrected"));
   return rel;
 }
-async function reinforceMemory(store, id2, reason, actor = "ui") {
+async function reinforceMemory(store, id2, reason, actor = "ui", session) {
   const why = requireReason(reason);
   const prev = readAnyMemory(store, id2);
   if (!prev || prev.status !== "active") throw new MemoryNotFoundError(id2);
@@ -209,7 +211,7 @@ async function reinforceMemory(store, id2, reason, actor = "ui") {
     reinforce: true,
     metadata: { reinforced: [...history, { date: nowIso(), context: why }] }
   });
-  recordEvent(store.connection(), id2, "reinforce", why, { before: snapshot(prev), after: snapshot(next) }, actor);
+  recordEvent(store.connection(), id2, "reinforce", why, { before: snapshot(prev), after: snapshot(next), ...session ? { session } : {} }, actor);
   return next;
 }
 async function deweightMemory(store, id2, reason, actor = "ui") {
@@ -234,7 +236,7 @@ function archiveMemory(store, id2, reason, actor = "ui") {
   transaction(db, () => {
     db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run(nowIso(), id2);
     recordEvent(db, id2, "archive", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "archived" } }, actor);
-    flagKnowledge(db, id2, `Source ${id2} was archived: re-check that the rule still holds.`, false);
+    doubtKnowledge(db, id2, "archived", why);
   });
   return readAnyMemory(store, id2);
 }
@@ -247,11 +249,13 @@ function restoreMemory(store, id2, reason, actor = "ui") {
   transaction(db, () => {
     db.prepare("UPDATE memories SET status = 'active', updated_at = ? WHERE id = ?").run(nowIso(), id2);
     recordEvent(db, id2, "restore", why, { before: snapshot(prev), after: { ...snapshot(prev), status: "active" } }, actor);
+    db.prepare("UPDATE knowledge SET status = 'candidate', updated_at = ? WHERE memory_id = ? AND status IN ('rejected', 'retired')").run(nowIso(), id2);
   });
   return readAnyMemory(store, id2);
 }
 function knowledgeCiting(db, id2) {
-  return db.prepare("SELECT id, code, title, status, source_ids, evidence, issues, memory_id FROM knowledge WHERE source_ids LIKE ?").all(`%"${id2}"%`).filter((k) => {
+  return db.prepare("SELECT id, code, title, status, source_ids, evidence, issues, memory_id FROM knowledge WHERE source_ids LIKE ? OR memory_id = ?").all(`%"${id2}"%`, id2).filter((k) => {
+    if (k.memory_id === id2) return true;
     try {
       return JSON.parse(k.source_ids).includes(id2);
     } catch {
@@ -259,18 +263,32 @@ function knowledgeCiting(db, id2) {
     }
   });
 }
-function flagKnowledge(db, id2, issue, remove, purgedContent) {
+function doubtKnowledge(db, id2, what, reason, purgedContent) {
   const rows = knowledgeCiting(db, id2);
   for (const k of rows) {
-    const issues = [...JSON.parse(k.issues || "[]"), issue];
+    const isRule = k.memory_id === id2;
+    const purged = what === "purged";
+    if (!purged && !OPEN.has(k.status)) continue;
     let sources = JSON.parse(k.source_ids);
     let evidence = JSON.parse(k.evidence || "[]");
-    if (remove) {
-      sources = sources.filter((s) => s !== id2);
-      evidence = evidence.filter((e) => e.memoryId !== id2);
+    const shown = evidence.filter((e) => e.shows);
+    const rests = isRule || shown.length === 0 || shown.some((e) => e.memoryId === id2);
+    if (!purged && !rests) continue;
+    const doubted = OPEN.has(k.status) && rests;
+    const status = !doubted ? k.status : isRule && what !== "corrected" ? "rejected" : "needs_review";
+    const issues = JSON.parse(k.issues || "[]");
+    if (purged) {
+      if (isRule) {
+        db.prepare("UPDATE knowledge SET title = ?, pattern = '', when_text = '', then_text = '', steps = '[]' WHERE id = ?").run(REMOVED, k.id);
+      } else {
+        if (rests) issues.push("One of the memories behind it was deleted.");
+        sources = sources.filter((s) => s !== id2);
+        evidence = evidence.filter((e) => e.memoryId !== id2);
+        if (purgedContent) scrubKnowledgeText(db, k.id, k.memory_id, purgedContent);
+      }
+    } else if (isRule && what === "archived") {
+      issues.push(`Not true: ${reason ?? "its memory was archived"}`);
     }
-    const status = k.status === "retired" ? "retired" : "needs_review";
-    if (remove && purgedContent) scrubKnowledgeText(db, k.id, k.memory_id, purgedContent);
     db.prepare("UPDATE knowledge SET status = ?, issues = ?, source_ids = ?, evidence = ?, updated_at = ? WHERE id = ?").run(
       status,
       JSON.stringify(issues),
@@ -279,12 +297,15 @@ function flagKnowledge(db, id2, issue, remove, purgedContent) {
       nowIso(),
       k.id
     );
-    if (remove && k.memory_id) {
-      db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ? AND status = 'active'").run(nowIso(), k.memory_id);
-      recordEvent(db, k.memory_id, "archive", `Knowledge ${k.code} lost source ${id2} to a purge; held for review.`, { knowledgeId: k.id }, "system");
+    if (k.memory_id && doubted && !(isRule && what !== "corrected")) {
+      withdrawRule(db, k.memory_id, `Rule ${k.code} is in doubt: ${isRule ? "it was corrected" : DOUBT_WHY[what]}.`, k.id);
     }
   }
   return rows.length;
+}
+function withdrawRule(db, memoryId, why, knowledgeId, actor = "brain") {
+  const { changes } = db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ? AND status = 'active'").run(nowIso(), memoryId);
+  if (changes) recordEvent(db, memoryId, "archive", why, { knowledgeId }, actor);
 }
 function derivedFrom(field, purged) {
   const f = field.replace(/…$/, "").trim();
@@ -339,7 +360,7 @@ function purgeMemory(store, id2, confirm) {
     db.prepare("DELETE FROM memories WHERE id = ?").run(id2);
     redactTraces(db, id2, content);
     db.prepare("UPDATE memory_events SET detail = ? WHERE memory_id = ?").run(JSON.stringify({ redacted: true }), id2);
-    knowledgeFlagged = flagKnowledge(db, id2, `Source ${id2} was purged: evidence removed, rule held for review.`, true, content);
+    knowledgeFlagged = doubtKnowledge(db, id2, "purged", void 0, content);
     recordEvent(db, id2, "purge", "Explicit purge", {
       relationshipsRemoved: reach.relationships,
       knowledgeFlagged,
@@ -374,13 +395,19 @@ function redactTraces(db, id2, purged) {
     );
   }
 }
-var DEWEIGHT_FACTOR, MIN_CONFIDENCE, REMOVED;
+var DEWEIGHT_FACTOR, MIN_CONFIDENCE, DOUBT_WHY, OPEN, REMOVED;
 var init_lifecycle = __esm({
   "src/lifecycle.ts"() {
     "use strict";
     init_errors();
     DEWEIGHT_FACTOR = 0.6;
     MIN_CONFIDENCE = 0.05;
+    DOUBT_WHY = {
+      corrected: "a memory behind it was corrected",
+      archived: "a memory behind it was archived",
+      purged: "a memory behind it was deleted"
+    };
+    OPEN = /* @__PURE__ */ new Set(["candidate", "active", "needs_review"]);
     REMOVED = "[removed: source purged]";
   }
 });
@@ -1251,6 +1278,10 @@ function containsStatement(outer, inner) {
     if (startsClean && endsClean) return true;
   }
   return false;
+}
+function mayDisagree(a, b) {
+  const telling = (t) => [...new Set(words(t).filter((w) => QUALIFIERS.has(w) || /\d/.test(w)))].sort().join(" ");
+  return telling(a) !== telling(b);
 }
 
 // src/config.ts
@@ -2546,6 +2577,10 @@ var MemoryStore = class _MemoryStore {
               try {
                 this.db.prepare("UPDATE memories SET reinforcement_count = reinforcement_count + 1, updated_at = ? WHERE id = ?").run((/* @__PURE__ */ new Date()).toISOString(), higher.id);
                 this.db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run((/* @__PURE__ */ new Date()).toISOString(), lower.id);
+                this.db.prepare(
+                  `INSERT INTO memory_events (memory_id, action, reason, actor, detail, recorded_at)
+                     SELECT ?, 'reinforce', 'Another memory said the same', 'system', json_object('mergedFrom', id, 'session', CASE WHEN json_valid(source) THEN json_extract(source, '$.session') END), ? FROM memories WHERE id = ?`
+                ).run(higher.id, (/* @__PURE__ */ new Date()).toISOString(), lower.id);
                 merged.add(lower.id);
                 merges++;
               } catch {
@@ -3572,7 +3607,7 @@ async function callSummaryProvider(provider, prompt) {
 // src/knowledge.ts
 var SOURCE_TYPES = ["lesson_learned", "contextual_note", "session_summary", "codebase_fact"];
 var MAX_SOURCES = 40;
-var MIN_SUPPORT = 3;
+var SESSIONS_TO_BELIEVE = 2;
 var now = () => (/* @__PURE__ */ new Date()).toISOString();
 var j = (v, d) => {
   try {
@@ -3614,7 +3649,7 @@ function listKnowledge(db, opts = {}) {
   return rows.map(rowToKnowledge).filter((k) => opts.status ? k.status === opts.status : opts.includeHistory || k.status !== "superseded" && k.status !== "rejected");
 }
 function getKnowledge(db, id2) {
-  const r = db.prepare("SELECT * FROM knowledge WHERE id = ? OR code = ?").get(id2, id2);
+  const r = db.prepare("SELECT * FROM knowledge WHERE id = ? OR code = ? ORDER BY status = 'active' DESC, version DESC LIMIT 1").get(id2, id2);
   return r ? rowToKnowledge(r) : null;
 }
 function knowledgeVersions(db, lineage) {
@@ -3635,15 +3670,16 @@ function listRuns(db, limit = 20) {
 function selectSources(store, req) {
   const db = store.connection();
   const pid = store.projectId;
-  const scopeSql = "(project_id IS ? OR project_id IS NULL)";
+  const scopeSql = `(project_id IS ? OR project_id IS NULL) AND NOT EXISTS (
+    SELECT 1 FROM relationships r JOIN memories n ON n.id = r.source_id AND n.status = 'active' WHERE r.target_id = memories.id AND r.type = 'contradicts')`;
   if (req.ids && req.ids.length > 0) {
     const ids = req.ids.slice(0, MAX_SOURCES);
     const ph = ids.map(() => "?").join(",");
-    return db.prepare(`SELECT id, content, type, scope, project_id, domain, tags, weight, confidence, created_at FROM memories WHERE status = 'active' AND id IN (${ph}) AND ${scopeSql}`).all(...ids, pid);
+    return db.prepare(`SELECT id, content, type, scope, project_id, domain, tags, weight, confidence, created_at, embedding FROM memories WHERE status = 'active' AND id IN (${ph}) AND ${scopeSql}`).all(...ids, pid);
   }
   const tph = SOURCE_TYPES.map(() => "?").join(",");
   const params = [...SOURCE_TYPES, pid];
-  let sql = `SELECT id, content, type, scope, project_id, domain, tags, weight, confidence, created_at FROM memories WHERE status = 'active' AND type IN (${tph}) AND ${scopeSql}`;
+  let sql = `SELECT id, content, type, scope, project_id, domain, tags, weight, confidence, created_at, embedding FROM memories WHERE status = 'active' AND type IN (${tph}) AND ${scopeSql}`;
   if (req.domain) {
     sql += " AND domain = ?";
     params.push(req.domain);
@@ -3679,10 +3715,16 @@ function instruction(rows) {
   for (const r of rows) {
     for (const sentence2 of r.content.replace(/\s+/g, " ").match(/[^.!?]+[.!?]?/g) ?? []) {
       const t = sentence2.trim();
-      if (IMPERATIVE.test(t)) return t.length > 220 ? `${t.slice(0, 219)}\u2026` : t;
+      if (IMPERATIVE.test(t)) return { text: t.length > 220 ? `${t.slice(0, 219)}\u2026` : t, from: r };
     }
   }
   return null;
+}
+var SAME_CLAIM = 0.8;
+function saysTheSame(a, b) {
+  if (addsNothing(a.content, b.content) || addsNothing(b.content, a.content)) return true;
+  const [x, y] = [embeddingFromBuffer(a.embedding), embeddingFromBuffer(b.embedding)];
+  return !!x && !!y && x.length === y.length && cosineSimilarity(x, y) >= SAME_CLAIM && !mayDisagree(a.content, b.content);
 }
 var RULE_TYPES = ["task_pattern", "lesson_learned", "codebase_fact"];
 function heuristicDraft(group, avoid = /* @__PURE__ */ new Set()) {
@@ -3693,20 +3735,20 @@ function heuristicDraft(group, avoid = /* @__PURE__ */ new Set()) {
   const top = [...group].sort((a, b) => rank2(a) - rank2(b) || b.weight - a.weight);
   const domain = group[0].domain ?? "general";
   const terms = shared.slice(0, 3);
+  const usable2 = top.filter((r) => !avoid.has(r.id));
+  const rule = instruction(usable2) ?? { text: firstSentence((usable2[0] ?? top[0]).content, 220), from: usable2[0] ?? top[0] };
   const title = terms.length ? `${capitalize(domain)}: ${terms.join(", ")}` : `${capitalize(domain)} pattern`;
   return {
     title,
     pattern: `${group.length} experiences in ${domain} share ${terms.length ? terms.join(", ") : "a domain but few common terms"}.`,
     when: terms.length ? `Work in ${domain} that involves ${terms.join(" or ")}.` : `Work in ${domain}.`,
-    then: instruction(top.filter((r) => !avoid.has(r.id))) ?? firstSentence(top[0].content, 220),
-    steps: top.slice(1, 4).filter((r) => !avoid.has(r.id)).map((r) => firstSentence(r.content)),
+    then: rule.text,
+    steps: [],
     evidence: group.map((r) => {
-      const overlap3 = words2(r.content).filter((w) => terms.includes(w));
-      return {
-        memoryId: r.id,
-        role: "supports",
-        note: overlap3.length ? `Mentions ${[...new Set(overlap3)].join(", ")}.` : "Same domain; no shared terms (weak support)."
-      };
+      const shared2 = [...new Set(words2(r.content).filter((w) => terms.includes(w)))];
+      const shows = !avoid.has(r.id) && (r.id === rule.from.id || saysTheSame(r, rule.from));
+      const note = r.id === rule.from.id ? "The rule is in its words." : shows ? "Says the same." : shared2.length ? `Also mentions ${shared2.join(", ")}.` : "Same topic only.";
+      return { memoryId: r.id, role: "supports", note, ...shows ? { shows: true } : {} };
     })
   };
 }
@@ -3714,18 +3756,29 @@ async function modelDraft(store, group) {
   const provider = store.settings.summaryProvider;
   if (!provider || !provider.apiKey) return null;
   const list = group.map((r) => `- [${r.id}] (${r.type}) ${r.content.slice(0, 600)}`).join("\n");
-  const prompt = `You consolidate an AI agent's experiences into one reusable rule.
-Only use what the experiences say. If they do not agree, say so in the pattern.
-Return JSON only: {"title": str, "pattern": str, "when": str, "then": str, "steps": [str], "evidence": [{"memoryId": str, "note": str}]}
-Every evidence memoryId must be one of the ids below, with a short note on what it shows.
+  const prompt = `Below are things AI agents wrote down in different work sessions.
+Is there ONE rule that at least two of them show, each on its own, without help from the others?
+Being about the same subject is not enough. Two different facts about one subject are not a rule. If you would need "and" to join two pieces of advice, there is no single rule.
+Only use what they say. Keep every name, number, command and path exactly as written.
 
-Experiences:
+If there is no such rule, return {"rule": null}.
+Otherwise return {"title": str, "when": str, "then": str, "pattern": str, "steps": [str], "evidence": [{"memoryId": str, "note": str}]}
+- title: the rule in under 12 words
+- when: the situation it applies to, one sentence
+- then: what to do or what is true, one or two short sentences
+- pattern: why it holds, one sentence
+- steps: only when order matters, otherwise []
+- evidence: only the ones that show the rule on their own, by the id in brackets, with a note of a few words on what each shows
+Return JSON only.
+
 ${list}`;
   const text = await callSummaryProvider(provider, prompt);
   const m = text.match(/\{[\s\S]*\}/);
   if (!m) throw new Error("Model reply had no JSON object.");
   const raw = JSON.parse(m[0]);
   const ids = new Set(group.map((g) => g.id));
+  const shown = [...new Map((raw.evidence ?? []).filter((e) => e.memoryId && ids.has(e.memoryId)).map((e) => [e.memoryId, e])).values()];
+  if (!raw.title || !raw.then || shown.length < 2) return "none";
   return {
     title: String(raw.title ?? "Untitled pattern").slice(0, 120),
     pattern: String(raw.pattern ?? ""),
@@ -3733,32 +3786,91 @@ ${list}`;
     then: String(raw.then ?? ""),
     steps: Array.isArray(raw.steps) ? raw.steps.map(String).slice(0, 8) : [],
     // drop citations to anything that is not one of the sources
-    evidence: (raw.evidence ?? []).filter((e) => e.memoryId && ids.has(e.memoryId)).map((e) => ({ memoryId: String(e.memoryId), note: String(e.note ?? ""), role: "supports" }))
+    evidence: shown.map((e) => ({ memoryId: String(e.memoryId), note: String(e.note ?? ""), role: "supports", shows: true }))
   };
 }
 function capitalize(s) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
-function linked(db, ids, type) {
+function pointingAt(db, ids, type) {
   if (ids.length === 0) return [];
-  const ph = ids.map(() => "?").join(",");
   const rows = db.prepare(
-    `SELECT r.source_id, r.target_id FROM relationships r
-       WHERE r.type = ? AND (r.source_id IN (${ph}) OR r.target_id IN (${ph}))`
-  ).all(type, ...ids, ...ids);
-  const seen = /* @__PURE__ */ new Set();
-  const out = [];
-  const read = db.prepare("SELECT id, content FROM memories WHERE id = ? AND status = 'active'");
-  for (const r of rows) {
-    const mid = type === "exception_to" ? r.source_id : ids.includes(r.source_id) && !ids.includes(r.target_id) ? r.target_id : r.source_id;
-    const anchor = mid === r.source_id ? r.target_id : r.source_id;
-    if (seen.has(mid)) continue;
-    const m = read.get(mid);
-    if (!m) continue;
-    seen.add(mid);
-    out.push({ memoryId: mid, role: type === "contradicts" ? "counterexample" : "exception", note: `${firstSentence(m.content, 140)} (linked to ${anchor} by ${type})` });
+    `SELECT DISTINCT m.id, m.content FROM relationships r JOIN memories m ON m.id = r.source_id AND m.status = 'active'
+       WHERE r.type = ? AND r.target_id IN (${ids.map(() => "?").join(",")})`
+  ).all(type, ...ids);
+  return rows.map((m) => ({ memoryId: m.id, role: type === "contradicts" ? "counterexample" : "exception", note: firstSentence(m.content, 160) }));
+}
+function sessionsBehind(db, memoryId) {
+  const rows = db.prepare(
+    `SELECT CASE WHEN json_valid(source) THEN json_extract(source, '$.session') END AS s FROM memories WHERE id = ?
+       UNION
+       SELECT json_extract(detail, '$.session') FROM memory_events WHERE memory_id = ? AND action = 'reinforce'`
+  ).all(memoryId, memoryId);
+  return new Set(rows.map((x) => x.s).filter((x) => !!x));
+}
+function lastSwitch(db, memoryId) {
+  return db.prepare("SELECT action FROM memory_events WHERE memory_id = ? AND action IN ('archive', 'restore') ORDER BY seq DESC LIMIT 1").get(memoryId)?.action;
+}
+function weigh(db, k) {
+  const status = db.prepare("SELECT status FROM memories WHERE id = ?");
+  const shown = k.evidence.filter((e) => e.shows).map((e) => e.memoryId);
+  const rests = shown.length ? shown : k.sourceIds;
+  const sessions = new Set(shown.flatMap((id2) => [...sessionsBehind(db, id2)]));
+  if (k.memoryId) for (const s of sessionsBehind(db, k.memoryId)) sessions.add(s);
+  const vouched = !!k.memoryId && !!db.prepare("SELECT 1 FROM memory_events WHERE memory_id = ? AND actor = 'ui' AND action IN ('knowledge', 'reinforce', 'restore') AND COALESCE(reason, '') NOT LIKE 'confirmed by agent:%' LIMIT 1").get(k.memoryId);
+  const stated = db.prepare("SELECT memory_id FROM knowledge WHERE lineage = ? AND memory_id IS NOT NULL").all(k.lineage).map((x) => x.memory_id);
+  const ruleWrong = pointingAt(db, stated, "contradicts").filter((e) => !k.sourceIds.includes(e.memoryId));
+  const sourceWrong = pointingAt(db, rests, "contradicts").filter((e) => !ruleWrong.some((x) => x.memoryId === e.memoryId));
+  const takenBack = rests.some((id2) => status.get(id2)?.status === "archived" && lastSwitch(db, id2) === "archive");
+  const deleted = k.issues.some((x) => /\bdeleted\b|\bpurged\b/.test(x));
+  const base = { sessions: sessions.size, needed: SESSIONS_TO_BELIEVE, vouched, against: [...ruleWrong, ...sourceWrong] };
+  const doubt = ruleWrong.length ? "A newer memory corrects it." : sourceWrong.length ? "A newer memory corrects something it was built on." : takenBack ? "A memory it was built on was archived." : deleted ? "A memory it was built on was deleted." : null;
+  if (doubt) return { ...base, stand: "doubt", why: doubt };
+  if (vouched) return { ...base, stand: "belief", why: "You confirmed it, and nothing disputes it." };
+  if (sessions.size >= SESSIONS_TO_BELIEVE) return { ...base, stand: "belief", why: `${sessions.size} separate sessions show it, and nothing disputes it.` };
+  return {
+    ...base,
+    stand: "hunch",
+    why: sessions.size ? "Only one session shows it so far." : "No session is known to show it yet."
+  };
+}
+function beliefs(db, projectId) {
+  const live = db.prepare("SELECT 1 FROM memories WHERE id = ? AND status = 'active'");
+  return listKnowledge(db, { status: "active" }).filter((k) => (k.projectId === projectId || k.projectId === null) && k.memoryId && live.get(k.memoryId)).map((k) => ({ ...k, standing: weigh(db, k) })).filter((k) => k.standing.stand === "belief").sort((a, b) => b.standing.sessions - a.standing.sessions);
+}
+var OPEN_STATUS = ["candidate", "active", "needs_review"];
+var settling = /* @__PURE__ */ new WeakMap();
+function settleKnowledge(root) {
+  const db = root.connection();
+  const run2 = (settling.get(db) ?? Promise.resolve()).then(() => settle(root));
+  settling.set(db, run2.catch(() => void 0));
+  return run2;
+}
+async function settle(root) {
+  const db = root.connection();
+  const out = { believed: [], doubted: [] };
+  for (const k of listKnowledge(db).filter((x) => OPEN_STATUS.includes(x.status))) {
+    const { stand, why, sessions } = weigh(db, k);
+    if (stand === "belief") {
+      if (k.status !== "active") {
+        await believe(root, k, why, sessions);
+        out.believed.push(k.code);
+      } else if (k.memoryId && db.prepare("SELECT status FROM memories WHERE id = ?").get(k.memoryId)?.status !== "active") {
+        setStatus(db, k.id, "retired");
+      }
+      continue;
+    }
+    const next = stand === "doubt" ? "needs_review" : "candidate";
+    if (k.memoryId) withdrawRule(db, k.memoryId, `Rule ${k.code} is ${stand === "doubt" ? "in doubt" : "a hunch again"}: ${why}`, k.id);
+    if (k.status !== next) {
+      setStatus(db, k.id, next);
+      if (stand === "doubt") out.doubted.push(k.code);
+    }
   }
   return out;
+}
+function setStatus(db, id2, status) {
+  db.prepare("UPDATE knowledge SET status = ?, updated_at = ? WHERE id = ?").run(status, now(), id2);
 }
 function nextCode(db) {
   const row = db.prepare("SELECT code FROM knowledge ORDER BY created_at DESC, code DESC LIMIT 200").all();
@@ -3784,34 +3896,37 @@ async function runConsolidation(store, req = {}) {
     now()
   );
   const created = [];
-  const counts = { sources: 0, groups: 0, created: 0, versioned: 0, unchanged: 0, needsReview: 0 };
+  const counts = { sources: 0, groups: 0, created: 0, versioned: 0, unchanged: 0, noRule: 0 };
   try {
     const sources = selectSources(store, req);
     counts.sources = sources.length;
     const groups = groupSources(sources, explicit);
     counts.groups = groups.length;
     if (explicit && sources.length < 2) throw new MemoryStoreError("Select at least two active experiences in scope to consolidate.");
-    const existing = listKnowledge(db).filter((k) => ["candidate", "active", "needs_review"].includes(k.status));
+    const all = listKnowledge(db, { includeHistory: true });
     for (const group of groups) {
       const ids = group.map((g) => g.id);
-      const counterexamples = linked(db, ids, "contradicts");
-      const exceptions = linked(db, ids, "exception_to");
-      let draft = await modelDraft(store, group).catch(() => null);
-      const drafted = draft ? method : "heuristic";
-      if (!draft) draft = heuristicDraft(group, new Set([...counterexamples, ...exceptions].map((e) => e.memoryId)));
-      const issues = [];
-      if (group.length < MIN_SUPPORT) issues.push(`Only ${group.length} supporting experiences; ${MIN_SUPPORT} or more are needed before this counts as established.`);
-      if (counterexamples.length) issues.push(`${counterexamples.length} contradicting experience${counterexamples.length > 1 ? "s" : ""} found.`);
-      const weak = draft.evidence.filter((e) => /weak support/.test(e.note)).length;
-      if (weak) issues.push(`${weak} source${weak > 1 ? "s" : ""} share the domain but not the pattern.`);
-      if (drafted === "heuristic" && useModel) issues.push("Model synthesis failed; built from source text instead.");
+      const exceptions = pointingAt(db, ids, "exception_to");
       const scope = group.every((g) => g.project_id && g.project_id === store.projectId) ? "project" : "global";
       const domain = group[0].domain ?? null;
-      const prior = existing.filter((k2) => (k2.domain ?? null) === domain && overlap(k2.sourceIds, ids) >= 0.5).sort((a, b) => b.version - a.version)[0];
-      if (prior && sameSet(prior.sourceIds, ids) && prior.issues.join("|") === issues.join("|")) {
+      const near = all.filter((k2) => (k2.domain ?? null) === domain && overlap(k2.sourceIds, ids) >= 0.5).sort((a, b) => b.version - a.version);
+      const prior = near.find((k2) => OPEN_STATUS.includes(k2.status));
+      const settledBefore = near.some((k2) => k2.status === "rejected" || k2.status === "retired" && sameSet(k2.sourceIds, ids));
+      const seen = prior && sameSet(prior.sourceIds, ids) && prior.evidence.some((e) => e.shows);
+      if (seen || !prior && !explicit && settledBefore) {
         counts.unchanged++;
         continue;
       }
+      const drafted = await modelDraft(store, group).catch(() => null);
+      if (drafted === "none") {
+        counts.noRule++;
+        if (prior && prior.status !== "active") {
+          db.prepare("UPDATE knowledge SET status = 'retired', issues = ?, updated_at = ? WHERE id = ?").run(JSON.stringify([...prior.issues, "Its memories turned out not to share one rule."]), now(), prior.id);
+        }
+        continue;
+      }
+      const draft = drafted ?? heuristicDraft(group, new Set(exceptions.map((e) => e.memoryId)));
+      const issues = !drafted && useModel ? ["The processing model did not answer, so this is one memory's own words."] : [];
       const id2 = generateUlid();
       const k = {
         id: id2,
@@ -3830,7 +3945,7 @@ async function runConsolidation(store, req = {}) {
         domain,
         sourceIds: ids,
         evidence: draft.evidence,
-        counterexamples,
+        counterexamples: [],
         exceptions,
         issues,
         memoryId: null,
@@ -3839,14 +3954,16 @@ async function runConsolidation(store, req = {}) {
         createdAt: now(),
         updatedAt: now()
       };
-      insertKnowledge(db, k);
-      if (prior && prior.status === "candidate") {
-        db.prepare("UPDATE knowledge SET status = 'superseded', updated_at = ? WHERE id = ?").run(now(), prior.id);
+      if (prior?.status === "active" && weigh(db, k).stand !== "belief") {
+        counts.unchanged++;
+        continue;
       }
+      insertKnowledge(db, k);
+      if (prior && prior.status !== "active") setStatus(db, prior.id, "superseded");
       prior ? counts.versioned++ : counts.created++;
-      if (issues.length) counts.needsReview++;
       created.push(k);
     }
+    await settleKnowledge(store);
     db.prepare("UPDATE consolidation_runs SET status = 'completed', summary = ?, finished_at = ? WHERE id = ?").run(JSON.stringify(counts), now(), runId);
   } catch (err) {
     db.prepare("UPDATE consolidation_runs SET status = 'failed', error = ?, summary = ?, finished_at = ? WHERE id = ?").run(
@@ -3857,7 +3974,7 @@ async function runConsolidation(store, req = {}) {
     );
     throw err;
   }
-  return { run: listRuns(db, 50).find((r) => r.id === runId), knowledge: created };
+  return { run: listRuns(db, 50).find((r) => r.id === runId), knowledge: created.map((k) => getKnowledge(db, k.id)) };
 }
 function sameSet(a, b) {
   return a.length === b.length && a.every((x) => b.includes(x));
@@ -3893,52 +4010,29 @@ function insertKnowledge(db, k) {
     k.updatedAt
   );
 }
-function reviseKnowledge(store, id2, patch) {
-  const db = store.connection();
-  const k = getKnowledge(db, id2);
-  if (!k) throw new MemoryStoreError(`Knowledge ${id2} not found.`);
-  if (k.status !== "candidate" && k.status !== "needs_review") throw new MemoryStoreError("Only candidates and rules held for review can be edited.");
-  const clip2 = (s, n) => typeof s === "string" ? s.trim().slice(0, n) : void 0;
-  db.prepare("UPDATE knowledge SET title = ?, when_text = ?, then_text = ?, steps = ?, updated_at = ? WHERE id = ?").run(
-    clip2(patch.title, 120) || k.title,
-    clip2(patch.when, 600) ?? k.when,
-    clip2(patch.then, 1200) ?? k.then,
-    JSON.stringify(Array.isArray(patch.steps) ? patch.steps.map((s) => String(s).slice(0, 300)).slice(0, 12) : k.steps),
-    now(),
-    k.id
-  );
-  return getKnowledge(db, k.id);
-}
 function ruleText(k) {
   const steps = k.steps.length ? ` Steps: ${k.steps.map((s, i) => `${i + 1}) ${s}`).join(" ")}` : "";
   return `${k.title}. WHEN ${k.when} THEN ${k.then}${steps}`;
 }
-async function promoteKnowledge(root, id2, reason) {
+async function believe(root, k, why, sessions) {
   const db = root.connection();
-  const k = getKnowledge(db, id2);
-  if (!k) throw new MemoryStoreError(`Knowledge ${id2} not found.`);
   const store = k.scope === "project" && k.projectId && k.projectId !== root.projectId ? root.forProject(k.projectId) : root;
-  if (k.status !== "candidate" && k.status !== "needs_review") throw new MemoryStoreError(`Knowledge ${k.code} is ${k.status}; only candidates can be promoted.`);
-  const live = k.sourceIds.filter((sid) => {
-    const r = db.prepare("SELECT status FROM memories WHERE id = ?").get(sid);
-    return r?.status === "active";
-  });
-  if (live.length < 2) throw new MemoryStoreError("Fewer than two of its sources are still active; re-run consolidation instead.");
+  const shown = k.evidence.filter((e) => e.shows).map((e) => e.memoryId);
   let memoryId = k.memoryId;
   if (memoryId) {
-    db.prepare("UPDATE memories SET status = 'active', content = ?, updated_at = ? WHERE id = ?").run(ruleText(k), now(), memoryId);
+    db.prepare("UPDATE memories SET status = 'active', updated_at = ? WHERE id = ?").run(now(), memoryId);
   } else {
     const mem = await store.store({
       content: ruleText(k),
       type: "task_pattern",
       scope: k.scope === "project" ? "project" : "global",
       domain: k.domain ?? void 0,
-      confidence: Math.min(0.95, 0.5 + 0.1 * live.length),
+      confidence: Math.min(0.95, 0.5 + 0.1 * sessions),
       tags: ["knowledge", k.code.toLowerCase()],
-      metadata: { knowledgeId: k.id, lineage: k.lineage, version: k.version, synthesized: true, sourceEpisodeIds: live }
+      metadata: { knowledgeId: k.id, lineage: k.lineage, version: k.version, synthesized: true, sourceEpisodeIds: shown }
     });
     memoryId = mem.id;
-    for (const sid of live) {
+    for (const sid of shown) {
       try {
         await store.relate(sid, mem.id, "derived_from");
       } catch {
@@ -3948,30 +4042,37 @@ async function promoteKnowledge(root, id2, reason) {
   db.exec("BEGIN");
   try {
     for (const old of knowledgeVersions(db, k.lineage)) {
-      if (old.id !== k.id && old.status === "active") {
-        db.prepare("UPDATE knowledge SET status = 'superseded', updated_at = ? WHERE id = ?").run(now(), old.id);
-        if (old.memoryId && old.memoryId !== memoryId) {
-          db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run(now(), old.memoryId);
-          recordEvent(db, old.memoryId, "archive", `Superseded by ${k.code} v${k.version}`, { knowledgeId: old.id }, "system");
-        }
-      }
+      if (old.id === k.id || old.status !== "active") continue;
+      setStatus(db, old.id, "superseded");
+      if (old.memoryId && old.memoryId !== memoryId) withdrawRule(db, old.memoryId, `Replaced by ${k.code} v${k.version}`, old.id);
     }
     db.prepare("UPDATE knowledge SET status = 'active', memory_id = ?, updated_at = ? WHERE id = ?").run(memoryId, now(), k.id);
-    recordEvent(db, memoryId, "knowledge", reason?.trim() || `Promoted ${k.code} v${k.version}`, { knowledgeId: k.id, sources: live }, "ui");
+    recordEvent(db, memoryId, "knowledge", `Believed: ${why}`, { knowledgeId: k.id, sources: shown }, "brain");
     db.exec("COMMIT");
   } catch (e) {
     db.exec("ROLLBACK");
     throw e;
   }
-  return getKnowledge(db, k.id);
 }
-function rejectKnowledge(store, id2, reason) {
-  const db = store.connection();
+async function rejectKnowledge(root, id2, reason, instead) {
+  const db = root.connection();
   const k = getKnowledge(db, id2);
   if (!k) throw new MemoryStoreError(`Knowledge ${id2} not found.`);
-  const issues = [...k.issues, `Rejected: ${reason?.trim() || "no reason given"}`];
-  db.prepare("UPDATE knowledge SET status = ?, issues = ?, updated_at = ? WHERE id = ?").run(k.status === "active" ? "retired" : "rejected", JSON.stringify(issues), now(), k.id);
-  if (k.memoryId) db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run(now(), k.memoryId);
+  if (!OPEN_STATUS.includes(k.status)) throw new MemoryStoreError(`${k.code} is already out of use.`);
+  const why = reason?.trim() || "You said it is wrong";
+  const right = instead?.trim();
+  if (right) {
+    const store = k.scope === "project" && k.projectId && k.projectId !== root.projectId ? root.forProject(k.projectId) : root;
+    const mem = await storeMemory(
+      store,
+      { content: right, type: "lesson_learned", scope: k.scope === "project" ? "project" : "global", domain: k.domain ?? void 0, confidence: 0.9, tags: ["correction"], category: "correction", metadata: { corrects: k.code } },
+      why,
+      "ui"
+    );
+    if (k.memoryId) await relateMemories(store, mem.id, k.memoryId, "contradicts", why, "ui");
+  }
+  db.prepare("UPDATE knowledge SET status = 'rejected', issues = ?, updated_at = ? WHERE id = ?").run(JSON.stringify([...k.issues, `Not true: ${why}`]), now(), k.id);
+  if (k.memoryId) withdrawRule(db, k.memoryId, `Rule ${k.code} is wrong: ${why}`, k.id, "ui");
   return getKnowledge(db, k.id);
 }
 
@@ -4291,7 +4392,7 @@ var MEMORY_SYSTEMS = {
   procedural: {
     label: "Procedural",
     types: ["task_pattern", "lesson_learned"],
-    description: "How to act: task patterns, promoted knowledge and lessons learned from mistakes."
+    description: "How to act: task patterns, rules the brain believes and lessons learned from mistakes."
   },
   working: {
     label: "Working",
@@ -4466,7 +4567,7 @@ async function handleStudioRead(pathname, url, res, store) {
   }
   if (pathname === "/api/knowledge") {
     const all = url.searchParams.get("history") === "1";
-    send(res, 200, { knowledge: listKnowledge(db, { includeHistory: all }), runs: listRuns(db, 10) });
+    send(res, 200, { knowledge: listKnowledge(db, { includeHistory: all }).map((k) => ({ ...k, standing: weigh(db, k) })), runs: listRuns(db, 10) });
     return true;
   }
   const know = pathname.match(/^\/api\/knowledge\/([A-Za-z0-9_.-]+)$/);
@@ -4476,12 +4577,13 @@ async function handleStudioRead(pathname, url, res, store) {
       send(res, 404, { error: "Knowledge not found" });
       return true;
     }
-    const ids = [.../* @__PURE__ */ new Set([...k.sourceIds, ...k.counterexamples.map((c) => c.memoryId), ...k.exceptions.map((c) => c.memoryId)])];
+    const standing = weigh(db, k);
+    const ids = [.../* @__PURE__ */ new Set([...k.sourceIds, ...standing.against.map((c) => c.memoryId), ...k.counterexamples.map((c) => c.memoryId), ...k.exceptions.map((c) => c.memoryId)])];
     const sources = ids.map((id2) => {
       const m = readAnyMemory(store, id2);
       return m ? { id: m.id, content: m.content, type: m.type, scope: m.scope, domain: m.domain ?? null, status: m.status, createdAt: m.createdAt, weight: m.weight } : { id: id2, missing: true };
     });
-    send(res, 200, { knowledge: k, versions: knowledgeVersions(db, k.lineage), sources });
+    send(res, 200, { knowledge: { ...k, standing }, versions: knowledgeVersions(db, k.lineage), sources });
     return true;
   }
   if (pathname === "/api/evals") {
@@ -4543,6 +4645,7 @@ var id = (v) => {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(s)) throw new Error("A valid id is required.");
   return s;
 };
+var CHANGES_EVIDENCE = /* @__PURE__ */ new Set(["store", "relate", "reinforce", "archive", "restore", "purge", "knowledge-reject"]);
 async function handleCommand(name, req, res, store, allowedHosts = DEFAULT_ALLOWED_HOSTS) {
   const refused = commandGuard(req, allowedHosts);
   if (refused) {
@@ -4558,6 +4661,7 @@ async function handleCommand(name, req, res, store, allowedHosts = DEFAULT_ALLOW
   }
   try {
     const out = await runCommand(name, body, store);
+    if (CHANGES_EVIDENCE.has(name)) await settleKnowledge(store).catch(() => void 0);
     if (out === void 0) send(res, 404, { error: `Unknown command: ${name}` });
     else send(res, 200, out);
   } catch (e) {
@@ -4626,17 +4730,8 @@ async function runCommand(name, b, store) {
       const view = ids?.length && store.browsesAllProjects ? store.forProject(projectOfMemories(store, ids)) : projectView(store, b.projectId);
       return runConsolidation(view, { ids, domain: str(b.domain) || void 0 });
     }
-    case "knowledge-revise":
-      return reviseKnowledge(store, id(b.id), {
-        title: str(b.title) || void 0,
-        when: typeof b.when === "string" ? b.when : void 0,
-        then: typeof b.then === "string" ? b.then : void 0,
-        steps: Array.isArray(b.steps) ? b.steps.map(String) : void 0
-      });
-    case "knowledge-promote":
-      return promoteKnowledge(store, id(b.id), str(b.reason));
     case "knowledge-reject":
-      return rejectKnowledge(store, id(b.id), str(b.reason));
+      return rejectKnowledge(store, id(b.id), str(b.reason).slice(0, 1e3), str(b.instead).slice(0, 4e3));
     case "eval-start": {
       const taskSet = loadTaskSet(str(b.taskSet));
       let provider = testProvider;
@@ -6385,6 +6480,7 @@ async function restartService() {
 }
 
 // src/service/bridge.ts
+var import_node_crypto7 = require("crypto");
 var import_node_fs12 = require("fs");
 var import_node_path10 = require("path");
 var import_stdio2 = require("@modelcontextprotocol/sdk/server/stdio.js");
@@ -6518,6 +6614,7 @@ async function runBridge(opts = {}) {
     }
   }
   const url = bridgeUrl(base, opts, local);
+  url.searchParams.set("run", (0, import_node_crypto7.randomUUID)());
   log(`relaying to ${url.origin}${url.pathname}`);
   const stdio = new import_stdio2.StdioServerTransport();
   let http;
@@ -6604,7 +6701,7 @@ var import_node_path15 = require("path");
 var import_node_child_process3 = require("child_process");
 
 // src/service/mcp-http.ts
-var import_node_crypto7 = require("crypto");
+var import_node_crypto8 = require("crypto");
 var import_server3 = require("@modelcontextprotocol/sdk/server/index.js");
 var import_streamableHttp2 = require("@modelcontextprotocol/sdk/server/streamableHttp.js");
 var import_types2 = require("@modelcontextprotocol/sdk/types.js");
@@ -6789,6 +6886,7 @@ var STANDING = /* @__PURE__ */ new Set(["correction", "safety", "cost"]);
 var MAX_CORRECTIONS = 15;
 var PREFERENCES_ROOM = 12e3;
 var MAX_PATTERNS = 5;
+var MAX_BELIEFS = 6;
 var MAX_LEARNED = 8;
 var getContextSchema = import_zod2.z.object({
   task: import_zod2.z.string().optional().describe("One line: what you are about to work on. Used to pull the relevant memories."),
@@ -6863,16 +6961,22 @@ function supersededBy(db, ids) {
   ).all(...ids);
   return new Map(rows.map((x) => [x.old, x.new]));
 }
+function ruleCodes(db, ids) {
+  if (!ids.length) return /* @__PURE__ */ new Map();
+  const rows = db.prepare(`SELECT memory_id, code FROM knowledge WHERE status = 'active' AND memory_id IN (${ids.map(() => "?").join(", ")})`).all(...ids);
+  return new Map(rows.map((x) => [x.memory_id, x.code]));
+}
 function recalled(db, entries, showScore = false) {
   const old = supersededBy(db, entries.map((e) => e.id));
+  const rules = ruleCodes(db, entries.map((e) => e.id));
   return [...entries.filter((e) => !old.has(e.id)), ...entries.filter((e) => old.has(e.id))].map(
     (e) => short(
       { id: e.id, type: e.type, content: e.content, weight: e.weight, scope: e.scope },
-      `${showScore && e.score !== void 0 ? `, score ${e.score}` : ""}${old.has(e.id) ? `, OUTDATED: replaced by ${old.get(e.id)}` : ""}`
+      `${rules.has(e.id) ? `, rule ${rules.get(e.id)}` : ""}${showScore && e.score !== void 0 ? `, score ${e.score}` : ""}${old.has(e.id) ? `, OUTDATED: replaced by ${old.get(e.id)}` : ""}`
     )
   );
 }
-function linked2(db, entries) {
+function linked(db, entries) {
   const old = supersededBy(db, entries.map((e) => e.id));
   return entries.map((e) => `  - linked (${e.relationship ?? "related"}${old.has(e.id) ? `, OUTDATED: replaced by ${old.get(e.id)}` : ""}): [${e.id}] ${e.content.replace(/\s+/g, " ").slice(0, 300)}`);
 }
@@ -6894,13 +6998,23 @@ function createAgentTools(root, opts = {}) {
     if (!project) throw new Error(`Project ${s.projectId} is not known to this brain. Call list_projects.`);
     return { project, store: root.forProject(project.id), profile: getProfile(db(), project.id, s.profileSlug) };
   };
-  const visible = (s, id2) => {
+  const visible = (s, ref) => {
+    const id2 = /^K-\d+$/i.test(ref) && getKnowledge(db(), ref.toUpperCase())?.memoryId || ref;
     const m = readAnyMemory(root, id2);
     const row = db().prepare("SELECT project_id FROM memories WHERE id = ?").get(id2);
     if (!m || !row || row.project_id !== null && row.project_id !== s.projectId) throw new Error(`Memory ${id2} not found in this project.`);
     return m;
   };
+  const evidenceSession = (s) => s.run ?? s.id;
   const actor = (s) => `agent:${s.profileSlug ?? "agent"}${s.client ? `@${s.client}` : ""}`;
+  const settled = async () => {
+    try {
+      const { believed } = await settleKnowledge(root);
+      return believed.length ? [`Enough separate sessions now show ${believed.join(", ")}, so agents get it as a rule.`] : [];
+    } catch {
+      return [];
+    }
+  };
   return [
     {
       name: "get_context",
@@ -6928,7 +7042,7 @@ function createAgentTools(root, opts = {}) {
           out.push("", "## Corrections in force", "Earlier work here was rejected or had to be fixed because of these. They apply to new work too, also where the code at hand does not show them yet. The user's own instructions win if they conflict.");
           for (const m of corrections) list(m);
         }
-        const rules = listKnowledge(db(), { status: "active" }).filter((k) => k.projectId === project.id || k.scope === "global");
+        const rules = beliefs(db(), project.id).slice(0, MAX_BELIEFS);
         const reachable = db().prepare("SELECT id FROM memories WHERE status = 'active' AND (project_id IS NULL OR project_id = ?)").all(project.id);
         const wishes = await Promise.all(reachable.filter((r) => asked.has(r.id)).map(async (r) => (await store.get(r.id, false)).memory));
         const prefs = withoutOutdated(wishes).sort((a, b) => b.weight - a.weight);
@@ -6945,10 +7059,16 @@ function createAgentTools(root, opts = {}) {
           }
           if (left) out.push(`- ${left} more did not fit here. Read them with search, types ["user_preference"].`);
         }
-        const patterns = withoutOutdated((await store.search({ types: ["task_pattern"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: MAX_PATTERNS })).memories);
+        const found = (await store.search({ types: ["task_pattern"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: MAX_PATTERNS + 50 })).memories;
+        const isRule = ruleCodes(db(), found.map((m) => m.id));
+        const patterns = withoutOutdated(found.filter((m) => !isRule.has(m.id))).slice(0, MAX_PATTERNS);
         if (rules.length || patterns.length) {
           out.push("", "## Rules and ways of working");
-          for (const k of rules.slice(0, 6)) out.push(`- [${k.code}] ${ruleText(k).replace(/\s+/g, " ")}`);
+          for (const k of rules) {
+            listed.add(k.memoryId);
+            const seen = k.standing.sessions >= k.standing.needed ? `seen in ${k.standing.sessions} sessions` : "confirmed by the user";
+            out.push(short({ id: k.memoryId, type: "task_pattern", content: ruleText(k), weight: 1, scope: k.projectId ? "project" : "global" }, `, rule ${k.code}, ${seen}`, 700));
+          }
           for (const m of patterns) list(m);
         }
         const learned = withoutOutdated((await store.search({ category: "learned", scope: "all", sortBy: "weight", sortOrder: "desc", limit: MAX_LEARNED })).memories);
@@ -6969,7 +7089,7 @@ function createAgentTools(root, opts = {}) {
           out.push("", `## Relevant to: ${p.task.trim()}`);
           if (fresh.length === 0) out.push(listed.size ? "Nothing beyond the memories above." : "Nothing stored matches this task yet.");
           out.push(...recalled(db(), fresh));
-          out.push(...linked2(db(), trace.related.filter((x) => !listed.has(x.id)).slice(0, 4)));
+          out.push(...linked(db(), trace.related.filter((x) => !listed.has(x.id)).slice(0, 4)));
         } else {
           const top = await store.search({ scope: "project", sortBy: "weight", sortOrder: "desc", limit: p.limit });
           if (top.memories.length) {
@@ -6992,7 +7112,7 @@ function createAgentTools(root, opts = {}) {
         const trace = await runRecallTrace(store, { query: p.query, scope: p.scope, limit: p.limit, types: p.types, origin: actor(s) });
         if (!trace.selected.length) return `No memories match "${p.query}". If you find the answer, report it.`;
         const out = recalled(db(), trace.selected, true);
-        out.push(...linked2(db(), trace.related.slice(0, 5)));
+        out.push(...linked(db(), trace.related.slice(0, 5)));
         return out.join("\n");
       }
     },
@@ -7025,7 +7145,7 @@ function createAgentTools(root, opts = {}) {
             category,
             tags: [.../* @__PURE__ */ new Set([...p.tags.map(String), `report:${p.kind}`])].slice(0, 20),
             confidence: kind.confidence,
-            source: { project: project.id, session: s.id, ...p.ref ? { ref: p.ref, refType } : {} },
+            source: { project: project.id, session: evidenceSession(s), ...p.ref ? { ref: p.ref, refType } : {} },
             metadata
           },
           `report:${p.kind}`,
@@ -7033,16 +7153,19 @@ function createAgentTools(root, opts = {}) {
         );
         const lines = [`${before.has(m.id) ? "Already known, so reinforced instead of adding" : "Recorded"} ${p.kind} as [${m.id}] (${m.type}) in ${project.name}.`];
         if (superseded && superseded.id !== m.id) {
-          try {
-            await relateMemories(store, m.id, superseded.id, "contradicts", `correction by ${actor(s)}`, actor(s));
-          } catch {
-          }
-          await deweightMemory(store, superseded.id, `superseded by ${m.id}`, actor(s));
-          lines.push(`Weakened the superseded memory [${superseded.id}] and linked it as contradicted.`);
+          if (superseded.status === "active") {
+            await deweightMemory(store, superseded.id, `superseded by ${m.id}`, actor(s));
+            try {
+              await relateMemories(store, m.id, superseded.id, "contradicts", `correction by ${actor(s)}`, actor(s));
+            } catch {
+            }
+            lines.push(`Weakened the superseded memory [${superseded.id}] and linked it as contradicted.`);
+          } else lines.push(`The superseded memory [${superseded.id}] was already out of use.`);
         }
         if (superseded && superseded.id === m.id) {
           lines.push("Nothing was corrected: the new text states the same thing as the memory it should replace. Report again and say what is different.");
         }
+        lines.push(...await settled());
         if (p.command || p.filePath) lines.push("check_action will now surface this when a matching action comes up.");
         return lines.join("\n");
       }
@@ -7134,8 +7257,7 @@ function createAgentTools(root, opts = {}) {
       handler: async (args, s) => {
         const p = idSchema.parse(args);
         requireProject(s);
-        visible(s, p.id);
-        const full = await root.get(p.id, true);
+        const full = await root.get(visible(s, p.id).id, true);
         return JSON.stringify(full, (key, value) => key === "embedding" ? void 0 : value, 2);
       }
     },
@@ -7146,10 +7268,10 @@ function createAgentTools(root, opts = {}) {
       handler: async (args, s) => {
         const p = relateSchema2.parse(args);
         const { store } = requireProject(s);
-        visible(s, p.sourceId);
-        visible(s, p.targetId);
-        await relateMemories(store, p.sourceId, p.targetId, p.type, p.reason ?? `linked by ${actor(s)}`, actor(s));
-        return `Linked [${p.sourceId}] ${p.type} [${p.targetId}].`;
+        const source = visible(s, p.sourceId).id;
+        const target = visible(s, p.targetId).id;
+        await relateMemories(store, source, target, p.type, p.reason ?? `linked by ${actor(s)}`, actor(s));
+        return [`Linked [${source}] ${p.type} [${target}].`, ...await settled()].join("\n");
       }
     },
     {
@@ -7159,9 +7281,8 @@ function createAgentTools(root, opts = {}) {
       handler: async (args, s) => {
         const p = reinforceSchema.parse(args);
         const { store } = requireProject(s);
-        visible(s, p.id);
-        const m = await reinforceMemory(store, p.id, p.reason ?? `confirmed by ${actor(s)}`, actor(s));
-        return `Reinforced [${m.id}]; weight is now ${m.weight.toFixed(2)}.`;
+        const m = await reinforceMemory(store, visible(s, p.id).id, p.reason ?? `confirmed by ${actor(s)}`, actor(s), evidenceSession(s));
+        return [`Reinforced [${m.id}]; weight is now ${m.weight.toFixed(2)}.`, ...await settled()].join("\n");
       }
     },
     {
@@ -7171,9 +7292,9 @@ function createAgentTools(root, opts = {}) {
       handler: async (args, s) => {
         const p = archiveSchema.parse(args);
         const { store } = requireProject(s);
-        visible(s, p.id);
-        archiveMemory(store, p.id, p.reason, actor(s));
-        return `Archived [${p.id}]. It can be restored in the RealMemory app.`;
+        const { id: id2 } = visible(s, p.id);
+        archiveMemory(store, id2, p.reason, actor(s));
+        return [`Archived [${id2}]. It can be restored in the RealMemory app.`, ...await settled()].join("\n");
       }
     }
   ];
@@ -7290,8 +7411,10 @@ var McpHttpService = class {
     const profileWanted = url.searchParams.get("profile") || (principal.kind === "token" ? principal.profileSlug : null);
     const profile = projectId ? getProfile(db, projectId, profileWanted) : null;
     if (projectId && profileWanted && !profile) return rpcError(res, 404, `Unknown agent profile "${profileWanted}".`);
+    const run2 = url.searchParams.get("run");
     const session = {
       id: "",
+      run: run2 && /^[\w-]{8,64}$/.test(run2) ? run2 : null,
       via,
       principal,
       projectId,
@@ -7301,7 +7424,7 @@ var McpHttpService = class {
     };
     const server = this.buildServer(session);
     const transport = new import_streamableHttp2.StreamableHTTPServerTransport({
-      sessionIdGenerator: () => (0, import_node_crypto7.randomUUID)(),
+      sessionIdGenerator: () => (0, import_node_crypto8.randomUUID)(),
       onsessioninitialized: (id2) => {
         session.id = id2;
         this.sessions.set(id2, { session, transport, server });
@@ -10256,11 +10379,11 @@ var LearningService = class {
    */
   retire() {
     const db = this.root.connection();
-    const linked3 = new Set([...this.links.values()].map((x) => x.memoryId));
+    const linked2 = new Set([...this.links.values()].map((x) => x.memoryId));
     const rows = db.prepare(`SELECT id, metadata FROM memories WHERE status = 'active' AND metadata LIKE '%"learnedBy":"brain"%'`).all();
     for (const r of rows) {
       const evidence = evidenceIn(r.metadata);
-      if (linked3.has(r.id) || !evidence.length || !evidence.every((id2) => this.known.has(id2))) continue;
+      if (linked2.has(r.id) || !evidence.length || !evidence.every((id2) => this.known.has(id2))) continue;
       this.withdraw(r.id, "Going through the same failures again, the brain no longer draws this lesson from them.");
     }
   }
@@ -10368,8 +10491,8 @@ var LearningService = class {
       if (!isOwn) this.journal.append([{ t: "known", at: this.now(), evidence: l.evidence, memoryId: m.id }]);
       if (isNew) await this.root.insertBrainEvents([{ kind: "encode.stored", payload: { memoryId: m.id, type: "lesson_learned", tool: programIn(text) }, emittedAt: new Date(this.now()).toISOString() }]);
     }
-    const linked3 = new Set([...this.links.values()].map((x) => x.memoryId));
-    for (const id2 of left) if (!linked3.has(id2)) this.withdraw(id2, "It no longer holds, by what happened since.");
+    const linked2 = new Set([...this.links.values()].map((x) => x.memoryId));
+    for (const id2 of left) if (!linked2.has(id2)) this.withdraw(id2, "It no longer holds, by what happened since.");
   }
   /** The same mistake got a better wording: the memory goes with it. */
   inherit(l, current) {
@@ -10703,6 +10826,11 @@ async function runMaintenance(root) {
     }
   }
   try {
+    await settleKnowledge(root);
+  } catch (e) {
+    errors.push(`rules: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  try {
     telemetryTrimmed = await root.capBrainEvents(root.settings.brain?.eventRetention ?? 5e4);
   } catch (e) {
     errors.push(`telemetry: ${e instanceof Error ? e.message : String(e)}`);
@@ -10746,7 +10874,7 @@ init_projects();
 // src/service/onboarding.ts
 var import_node_fs15 = require("fs");
 var import_node_path14 = require("path");
-var import_node_crypto8 = require("crypto");
+var import_node_crypto9 = require("crypto");
 init_lifecycle();
 init_projects();
 var SKIP_DIRS = /* @__PURE__ */ new Set([
@@ -11145,7 +11273,7 @@ function startOnboarding(root, req, provider) {
   }
   addAlias(db, `path:${abs}`, project.id, "path");
   const profile = upsertProfile(db, project.id, req.profile);
-  const jobId = `ing_${(0, import_node_crypto8.randomBytes)(6).toString("hex")}`;
+  const jobId = `ing_${(0, import_node_crypto9.randomBytes)(6).toString("hex")}`;
   const progress = { step: "Starting", done: 0, total: 0, stored: 0, reinforced: 0, attached: 0, warnings: [] };
   db.prepare("INSERT INTO ingest_jobs (id, project_id, status, options, progress, created_at) VALUES (?, ?, 'running', ?, ?, ?)").run(
     jobId,

@@ -16,12 +16,12 @@ import { Segmented } from './kit';
 type Tab = 'rule' | 'evidence' | 'exceptions';
 
 const STATUS_LABEL: Record<Knowledge['status'], string> = {
-  candidate: 'TO REVIEW · AGENTS DON’T GET IT YET',
-  needs_review: 'TO REVIEW AGAIN · AGENTS DON’T GET IT',
-  active: 'IN USE · AGENTS GET IT',
+  candidate: 'HUNCH · AGENTS DON’T GET IT',
+  needs_review: 'IN DOUBT · AGENTS DON’T GET IT',
+  active: 'BELIEVED · AGENTS GET IT',
   superseded: 'REPLACED BY A NEWER VERSION',
-  rejected: 'REJECTED',
-  retired: 'RETIRED',
+  rejected: 'WRONG',
+  retired: 'NO LONGER USED',
 };
 
 /** Memory types a run reads. Same list as SOURCE_TYPES on the server. */
@@ -58,7 +58,7 @@ export default function KnowledgeForge() {
   const [runOpen, setRunOpen] = useState(!!params.get('ids'));
   // Phones show one column at a time: the rule first, its experience and understanding a tap away.
   const [pane, setPane] = useState<'rule' | 'experience' | 'understanding'>('rule');
-  const [act, setAct] = useState<'promote' | 'reject' | 'edit' | 'versions' | null>(null);
+  const [act, setAct] = useState<'wrong' | 'versions' | null>(null);
   const [inspect, setInspect] = useState<string | null>(null);
   const run = list.data?.runs[0] ?? null;
 
@@ -73,8 +73,7 @@ export default function KnowledgeForge() {
     : [];
   const missing = k ? k.sourceIds.filter((id) => !sourceById.get(id) || 'missing' in (sourceById.get(id) ?? {})) : [];
   const conflicts = k ? k.counterexamples.length : 0;
-  const toReview = items.filter((it) => it.status === 'candidate' || it.status === 'needs_review').length;
-  const inUse = items.filter((it) => it.status === 'active').length;
+  const count = (status: Knowledge['status']) => items.filter((it) => it.status === status).length;
   const provenance = (() => {
     if (!k) return '';
     const id = pickedSource ?? k.evidence[0]?.memoryId;
@@ -104,7 +103,7 @@ export default function KnowledgeForge() {
           <h1 id="forge-heading">
             Knowledge<span>.</span>
           </h1>
-          <p className="rm-lede">Rules drafted from what your memories have in common, with the evidence behind each one. Agents get a rule only after you approve it.</p>
+          <p className="rm-lede">Rules RealMemory draws from what your agents went through. It believes one once separate sessions show it, and doubts it when something behind it is corrected.</p>
         </div>
         <div className="heading-actions">
           <button className="subtle-button" type="button" onClick={() => navigate('/')}>
@@ -113,7 +112,7 @@ export default function KnowledgeForge() {
           </button>
           <button className="primary-button" type="button" onClick={() => setRunOpen(true)}>
             <Icon name="sparkles" />
-            Draft rules
+            Look for rules
           </button>
         </div>
       </div>
@@ -123,20 +122,20 @@ export default function KnowledgeForge() {
           <Icon name="layers" />
         </span>
         <div>
-          <strong>{live ? (run ? `Last drafted ${fmtTime(run.createdAt)}` : 'No rules drafted yet') : 'Sample run'}</strong>
+          <strong>{live ? (run ? `Last looked for rules ${fmtTime(run.createdAt)}` : 'Not looked for rules yet') : 'Sample run'}</strong>
           <span>{live ? (run ? `${howMade(run.method)}${run.status === 'completed' ? '' : ` · ${run.status}`}` : 'Pick a project and see what its memories have in common.') : 'Made-up memories, to show how it works.'}</span>
         </div>
         <div className="forge-count">
-          <strong>{live ? items.length : 1}</strong>
-          <span>{(live ? items.length : 1) === 1 ? 'rule' : 'rules'}</span>
+          <strong>{live ? count('active') : 1}</strong>
+          <span>believed</span>
         </div>
         <div className="forge-count">
-          <strong>{live ? toReview : 0}</strong>
-          <span>to review</span>
+          <strong>{live ? count('needs_review') : 0}</strong>
+          <span>in doubt</span>
         </div>
         <div className="forge-count">
-          <strong>{live ? inUse : 1}</strong>
-          <span>in use</span>
+          <strong>{live ? count('candidate') : 0}</strong>
+          <span>{live && count('candidate') === 1 ? 'hunch' : 'hunches'}</span>
         </div>
       </div>
 
@@ -168,11 +167,11 @@ export default function KnowledgeForge() {
           <Icon name="layers" />
           <h2>{list.loading ? 'Loading rules…' : 'No rules yet.'}</h2>
           <p>
-            RealMemory can read a project’s memories, group them by topic and draft one rule per topic, with the memories behind it. Agents get a rule only after you approve it.
+            RealMemory can read a project’s memories, group them by topic and look for a rule in each group. Agents get a rule once two separate sessions show it.
           </p>
           <button className="primary-button" type="button" onClick={() => setRunOpen(true)}>
             <Icon name="sparkles" />
-            Draft rules
+            Look for rules
           </button>
         </div>
       ) : (
@@ -198,7 +197,7 @@ export default function KnowledgeForge() {
               </span>
               <div>
                 <h2>Memories</h2>
-                <span>What the rule was drafted from.</span>
+                <span>What the rule comes from.</span>
               </div>
             </div>
             <div className="source-episodes">
@@ -394,21 +393,9 @@ export default function KnowledgeForge() {
               </div>
               {live && canCommand() && (k.status === 'candidate' || k.status === 'needs_review' || k.status === 'active') && (
                 <div className="rm-schema-actions">
-                  {k.status !== 'active' && (
-                    <>
-                      <button type="button" className="primary-button" onClick={() => setAct('promote')}>
-                        <Icon name="check" />
-                        Approve
-                      </button>
-                      <button type="button" className="subtle-button" onClick={() => setAct('edit')}>
-                        <Icon name="edit" />
-                        Edit
-                      </button>
-                    </>
-                  )}
-                  <button type="button" className="subtle-button" onClick={() => setAct('reject')}>
+                  <button type="button" className="subtle-button" onClick={() => setAct('wrong')}>
                     <Icon name="close" />
-                    {k.status === 'active' ? 'Retire' : 'Reject'}
+                    That’s wrong
                   </button>
                 </div>
               )}
@@ -432,11 +419,11 @@ export default function KnowledgeForge() {
       {k && (
         <div className="forge-provenance">
           <span className="overline">WHY THIS RULE EXISTS</span>
-          <p>{provenance}</p>
+          <p>{k.standing ? `${k.standing.why} ` : ''}{provenance}</p>
           <span className="provenance-state">{k.status === 'active' ? 'In use' : 'Not in use'}</span>
         </div>
       )}
-      {!live && <div className="evaluation-footnote"><Icon name="flask" />Made-up sample data. Connect to a running RealMemory to draft rules from your own memories.</div>}
+      {!live && <div className="evaluation-footnote"><Icon name="flask" />Made-up sample data. Connect to a running RealMemory to see the rules in your own memories.</div>}
 
       <RunDialog
         key={params.get('ids') ?? 'none'}
@@ -452,7 +439,7 @@ export default function KnowledgeForge() {
         presetIds={params.get('ids')?.split(',').filter(Boolean) ?? []}
         onDone={(first) => first && select(first)}
       />
-      {k && act && act !== 'versions' && <KnowledgeAction k={k} kind={act} onClose={() => setAct(null)} />}
+      {k && act === 'wrong' && <WrongDialog k={k} onClose={() => setAct(null)} />}
       <StudioDialog title={`${k?.code ?? ''} versions`} open={act === 'versions'} onClose={() => setAct(null)}>
         <ul className="rm-list">
           {(d?.versions ?? []).map((v) => (
@@ -513,9 +500,9 @@ function RunDialog({ open, onClose, presetIds, onDone }: { open: boolean; onClos
 
   const s = result?.run.summary;
   return (
-    <StudioDialog title="Draft rules" open={open} onClose={() => { setResult(null); onClose(); }}>
+    <StudioDialog title="Look for rules" open={open} onClose={() => { setResult(null); onClose(); }}>
       <h2>Find what your memories have in common.</h2>
-      <p className="rm-muted">Reads up to 40 of the strongest lessons, facts, notes and session summaries, groups them by topic and drafts one rule per topic. Your memories are not changed, and agents get a rule only after you approve it.</p>
+      <p className="rm-muted">Reads up to 40 of the strongest lessons, facts, notes and session summaries, groups them by topic and looks for a rule in each group. Your memories are not changed. Agents get a rule once two separate sessions show it.</p>
       {!allowed && <p className="rm-note">This writes to your own RealMemory, so it only works in the app that your RealMemory serves.</p>}
       <div className="rm-seg-row" role="radiogroup" aria-label="What to read">
         <label><input type="radio" checked={mode === 'topic'} onChange={() => setMode('topic')} /> A project</label>
@@ -550,36 +537,32 @@ function RunDialog({ open, onClose, presetIds, onDone }: { open: boolean; onClos
       )}
       <div className="rm-form-row">
         <button className="primary-button" type="button" disabled={!allowed || busy || project.loading} onClick={() => void go()}>
-          {busy ? 'Reading…' : 'Draft rules'}
+          {busy ? 'Reading…' : 'Look for rules'}
         </button>
       </div>
       {error && <p className="rm-error" role="alert">{error}</p>}
       {result && s && (
         <div key={result.run.id} ref={showResult} className="rm-ok rm-result" role="status">
           Read {s.sources ?? 0} memories, found {s.groups ?? 0} {s.groups === 1 ? 'topic' : 'topics'} with two or more: {s.created ?? 0} new {s.created === 1 ? 'rule' : 'rules'}, {s.versioned ?? 0} updated, {s.unchanged ?? 0} unchanged
-          {s.needsReview ? `, ${s.needsReview} with open questions` : ''}. {howMade(result.run.method)}.
+          {s.noRule ? `, ${s.noRule} without a shared rule` : ''}. {howMade(result.run.method)}.
         </div>
       )}
     </StudioDialog>
   );
 }
 
-function KnowledgeAction({ k, kind, onClose }: { k: Knowledge; kind: 'promote' | 'reject' | 'edit'; onClose: () => void }) {
+/** Tell the brain a rule is wrong, and what is right if you know. */
+function WrongDialog({ k, onClose }: { k: Knowledge; onClose: () => void }) {
   const [reason, setReason] = useState('');
-  const [title, setTitle] = useState(k.title);
-  const [when, setWhen] = useState(k.when);
-  const [then, setThen] = useState(k.then);
-  const [steps, setSteps] = useState(k.steps.join('\n'));
+  const [instead, setInstead] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const titles = { promote: `Approve ${k.code}`, reject: k.status === 'active' ? `Retire ${k.code}` : `Reject ${k.code}`, edit: `Edit ${k.code}` };
 
   const go = async () => {
     setBusy(true);
     setError(null);
     try {
-      if (kind === 'edit') await command('knowledge-revise', { id: k.id, title, when, then, steps: steps.split('\n').map((s) => s.trim()).filter(Boolean) });
-      else await command(kind === 'promote' ? 'knowledge-promote' : 'knowledge-reject', { id: k.id, reason });
+      await command('knowledge-reject', { id: k.id, reason, instead });
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -589,37 +572,20 @@ function KnowledgeAction({ k, kind, onClose }: { k: Knowledge; kind: 'promote' |
   };
 
   return (
-    <StudioDialog title={titles[kind]} open onClose={onClose}>
-      {kind === 'promote' && (
-        <>
-          <h2>Give this rule to {reach(k)}.</h2>
-          <p className="rm-muted">It is saved as a memory, linked to the memories it came from, and comes up when it fits what an agent asks. An older approved version of {k.code} is retired.</p>
-          {k.issues.length > 0 && (
-            <ul className="rm-warn-list">
-              {k.issues.map((i) => (
-                <li key={i}>{i}</li>
-              ))}
-            </ul>
-          )}
-        </>
-      )}
-      {kind === 'reject' && <p className="rm-muted">{k.status === 'active' ? 'Agents stop getting this rule: its memory is archived. The memories it came from stay as they are.' : 'Agents never get this rule. The memories it came from stay as they are.'}</p>}
-      {kind === 'edit' ? (
-        <>
-          <label className="rm-field"><span>Title</span><input value={title} onChange={(e) => setTitle(e.target.value)} /></label>
-          <label className="rm-field"><span>When</span><textarea rows={2} value={when} onChange={(e) => setWhen(e.target.value)} /></label>
-          <label className="rm-field"><span>Then</span><textarea rows={3} value={then} onChange={(e) => setThen(e.target.value)} /></label>
-          <label className="rm-field"><span>Steps (one per line)</span><textarea rows={4} value={steps} onChange={(e) => setSteps(e.target.value)} /></label>
-        </>
-      ) : (
-        <label className="rm-field">
-          <span>Reason (kept with the rule)</span>
-          <input value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
-        </label>
-      )}
+    <StudioDialog title={`${k.code} is wrong`} open onClose={onClose}>
+      <h2>{k.title}</h2>
+      <p className="rm-muted">{k.status === 'active' ? 'Agents stop getting this rule now, and it' : 'This rule goes away, and it'} is not formed again from the same memories. Those memories stay as they are.</p>
+      <label className="rm-field">
+        <span>What is right instead? (optional) Saved as a correction for {reach(k)}.</span>
+        <textarea rows={3} value={instead} onChange={(e) => setInstead(e.target.value)} autoFocus />
+      </label>
+      <label className="rm-field">
+        <span>Why is it wrong? (optional) Kept with the rule.</span>
+        <input value={reason} onChange={(e) => setReason(e.target.value)} />
+      </label>
       <div className="rm-form-row">
-        <button className="primary-button" type="button" disabled={busy || (kind === 'reject' && !reason.trim())} onClick={() => void go()}>
-          {busy ? 'Working…' : kind === 'promote' ? 'Approve' : kind === 'edit' ? 'Save' : titles[kind].split(' ')[0]}
+        <button className="primary-button" type="button" disabled={busy} onClick={() => void go()}>
+          {busy ? 'Saving…' : 'It’s wrong'}
         </button>
         <button className="subtle-button" type="button" onClick={onClose}>Cancel</button>
       </div>

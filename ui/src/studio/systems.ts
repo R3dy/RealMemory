@@ -45,7 +45,7 @@ export const SYSTEM_COPY: Record<SystemKey, { label: string; region: string; sma
     small: 'How to do things',
     state: 'Lessons, patterns and rules',
     title: ['Knowing how.', 'And knowing why.'],
-    description: 'Lessons from what worked and what failed, ways to do recurring tasks, and the rules you approved.',
+    description: 'Lessons from what worked and what failed, ways to do recurring tasks, and the rules RealMemory believes.',
     icon: 'layers',
   },
   working: {

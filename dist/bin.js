@@ -5,21 +5,23 @@ import {
 import {
   DEFAULT_ALLOWED_HOSTS,
   VERSION,
+  beliefs,
   commandGuard,
+  getKnowledge,
   hostAllowed,
-  listKnowledge,
   readBody,
   ruleText,
   runRecallTrace,
+  settleKnowledge,
   startBrowserServer,
   startMcpServer
-} from "./chunk-SDHION4V.js";
+} from "./chunk-O2UYPWXU.js";
 import {
   buildReflexCache,
   decideAction,
   matchCall,
   printDoctorTable
-} from "./chunk-YRHXQ5CV.js";
+} from "./chunk-KSAHMSLB.js";
 import {
   resetAffect
 } from "./chunk-MQIYNO7I.js";
@@ -30,7 +32,7 @@ import {
   loadConfig,
   parseSummarizationResponse,
   scrubSecrets
-} from "./chunk-JMNRMN52.js";
+} from "./chunk-3PCXSRKT.js";
 import "./chunk-B5S5KXU7.js";
 import "./chunk-BKNYWHYV.js";
 import {
@@ -62,7 +64,7 @@ import {
   updateProject,
   upsertProfile,
   writeMarker
-} from "./chunk-7VHNU3VN.js";
+} from "./chunk-SWP2DBJM.js";
 import "./chunk-X2BYRLBS.js";
 
 // src/service/cli.ts
@@ -704,6 +706,7 @@ async function restartService() {
 }
 
 // src/service/bridge.ts
+import { randomUUID } from "crypto";
 import { existsSync as existsSync6 } from "fs";
 import { dirname as dirname3, join as join5, resolve } from "path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -836,6 +839,7 @@ async function runBridge(opts = {}) {
     }
   }
   const url = bridgeUrl(base, opts, local);
+  url.searchParams.set("run", randomUUID());
   log(`relaying to ${url.origin}${url.pathname}`);
   const stdio = new StdioServerTransport();
   let http;
@@ -922,7 +926,7 @@ import { join as join10, resolve as resolve3, dirname as dirname5 } from "path";
 import { spawn as spawn2 } from "child_process";
 
 // src/service/mcp-http.ts
-import { randomUUID } from "crypto";
+import { randomUUID as randomUUID2 } from "crypto";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema, isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
@@ -964,6 +968,7 @@ var STANDING = /* @__PURE__ */ new Set(["correction", "safety", "cost"]);
 var MAX_CORRECTIONS = 15;
 var PREFERENCES_ROOM = 12e3;
 var MAX_PATTERNS = 5;
+var MAX_BELIEFS = 6;
 var MAX_LEARNED = 8;
 var getContextSchema = z.object({
   task: z.string().optional().describe("One line: what you are about to work on. Used to pull the relevant memories."),
@@ -1038,12 +1043,18 @@ function supersededBy(db, ids) {
   ).all(...ids);
   return new Map(rows.map((x) => [x.old, x.new]));
 }
+function ruleCodes(db, ids) {
+  if (!ids.length) return /* @__PURE__ */ new Map();
+  const rows = db.prepare(`SELECT memory_id, code FROM knowledge WHERE status = 'active' AND memory_id IN (${ids.map(() => "?").join(", ")})`).all(...ids);
+  return new Map(rows.map((x) => [x.memory_id, x.code]));
+}
 function recalled(db, entries, showScore = false) {
   const old = supersededBy(db, entries.map((e) => e.id));
+  const rules = ruleCodes(db, entries.map((e) => e.id));
   return [...entries.filter((e) => !old.has(e.id)), ...entries.filter((e) => old.has(e.id))].map(
     (e) => short(
       { id: e.id, type: e.type, content: e.content, weight: e.weight, scope: e.scope },
-      `${showScore && e.score !== void 0 ? `, score ${e.score}` : ""}${old.has(e.id) ? `, OUTDATED: replaced by ${old.get(e.id)}` : ""}`
+      `${rules.has(e.id) ? `, rule ${rules.get(e.id)}` : ""}${showScore && e.score !== void 0 ? `, score ${e.score}` : ""}${old.has(e.id) ? `, OUTDATED: replaced by ${old.get(e.id)}` : ""}`
     )
   );
 }
@@ -1069,13 +1080,23 @@ function createAgentTools(root, opts = {}) {
     if (!project) throw new Error(`Project ${s.projectId} is not known to this brain. Call list_projects.`);
     return { project, store: root.forProject(project.id), profile: getProfile(db(), project.id, s.profileSlug) };
   };
-  const visible = (s, id) => {
+  const visible = (s, ref) => {
+    const id = /^K-\d+$/i.test(ref) && getKnowledge(db(), ref.toUpperCase())?.memoryId || ref;
     const m = readAnyMemory(root, id);
     const row = db().prepare("SELECT project_id FROM memories WHERE id = ?").get(id);
     if (!m || !row || row.project_id !== null && row.project_id !== s.projectId) throw new Error(`Memory ${id} not found in this project.`);
     return m;
   };
+  const evidenceSession = (s) => s.run ?? s.id;
   const actor = (s) => `agent:${s.profileSlug ?? "agent"}${s.client ? `@${s.client}` : ""}`;
+  const settled = async () => {
+    try {
+      const { believed } = await settleKnowledge(root);
+      return believed.length ? [`Enough separate sessions now show ${believed.join(", ")}, so agents get it as a rule.`] : [];
+    } catch {
+      return [];
+    }
+  };
   return [
     {
       name: "get_context",
@@ -1103,7 +1124,7 @@ function createAgentTools(root, opts = {}) {
           out.push("", "## Corrections in force", "Earlier work here was rejected or had to be fixed because of these. They apply to new work too, also where the code at hand does not show them yet. The user's own instructions win if they conflict.");
           for (const m of corrections) list(m);
         }
-        const rules = listKnowledge(db(), { status: "active" }).filter((k) => k.projectId === project.id || k.scope === "global");
+        const rules = beliefs(db(), project.id).slice(0, MAX_BELIEFS);
         const reachable = db().prepare("SELECT id FROM memories WHERE status = 'active' AND (project_id IS NULL OR project_id = ?)").all(project.id);
         const wishes = await Promise.all(reachable.filter((r) => asked.has(r.id)).map(async (r) => (await store.get(r.id, false)).memory));
         const prefs = withoutOutdated(wishes).sort((a, b) => b.weight - a.weight);
@@ -1120,10 +1141,16 @@ function createAgentTools(root, opts = {}) {
           }
           if (left) out.push(`- ${left} more did not fit here. Read them with search, types ["user_preference"].`);
         }
-        const patterns = withoutOutdated((await store.search({ types: ["task_pattern"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: MAX_PATTERNS })).memories);
+        const found = (await store.search({ types: ["task_pattern"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: MAX_PATTERNS + 50 })).memories;
+        const isRule = ruleCodes(db(), found.map((m) => m.id));
+        const patterns = withoutOutdated(found.filter((m) => !isRule.has(m.id))).slice(0, MAX_PATTERNS);
         if (rules.length || patterns.length) {
           out.push("", "## Rules and ways of working");
-          for (const k of rules.slice(0, 6)) out.push(`- [${k.code}] ${ruleText(k).replace(/\s+/g, " ")}`);
+          for (const k of rules) {
+            listed.add(k.memoryId);
+            const seen = k.standing.sessions >= k.standing.needed ? `seen in ${k.standing.sessions} sessions` : "confirmed by the user";
+            out.push(short({ id: k.memoryId, type: "task_pattern", content: ruleText(k), weight: 1, scope: k.projectId ? "project" : "global" }, `, rule ${k.code}, ${seen}`, 700));
+          }
           for (const m of patterns) list(m);
         }
         const learned = withoutOutdated((await store.search({ category: "learned", scope: "all", sortBy: "weight", sortOrder: "desc", limit: MAX_LEARNED })).memories);
@@ -1200,7 +1227,7 @@ function createAgentTools(root, opts = {}) {
             category,
             tags: [.../* @__PURE__ */ new Set([...p.tags.map(String), `report:${p.kind}`])].slice(0, 20),
             confidence: kind.confidence,
-            source: { project: project.id, session: s.id, ...p.ref ? { ref: p.ref, refType } : {} },
+            source: { project: project.id, session: evidenceSession(s), ...p.ref ? { ref: p.ref, refType } : {} },
             metadata
           },
           `report:${p.kind}`,
@@ -1208,16 +1235,19 @@ function createAgentTools(root, opts = {}) {
         );
         const lines = [`${before.has(m.id) ? "Already known, so reinforced instead of adding" : "Recorded"} ${p.kind} as [${m.id}] (${m.type}) in ${project.name}.`];
         if (superseded && superseded.id !== m.id) {
-          try {
-            await relateMemories(store, m.id, superseded.id, "contradicts", `correction by ${actor(s)}`, actor(s));
-          } catch {
-          }
-          await deweightMemory(store, superseded.id, `superseded by ${m.id}`, actor(s));
-          lines.push(`Weakened the superseded memory [${superseded.id}] and linked it as contradicted.`);
+          if (superseded.status === "active") {
+            await deweightMemory(store, superseded.id, `superseded by ${m.id}`, actor(s));
+            try {
+              await relateMemories(store, m.id, superseded.id, "contradicts", `correction by ${actor(s)}`, actor(s));
+            } catch {
+            }
+            lines.push(`Weakened the superseded memory [${superseded.id}] and linked it as contradicted.`);
+          } else lines.push(`The superseded memory [${superseded.id}] was already out of use.`);
         }
         if (superseded && superseded.id === m.id) {
           lines.push("Nothing was corrected: the new text states the same thing as the memory it should replace. Report again and say what is different.");
         }
+        lines.push(...await settled());
         if (p.command || p.filePath) lines.push("check_action will now surface this when a matching action comes up.");
         return lines.join("\n");
       }
@@ -1309,8 +1339,7 @@ function createAgentTools(root, opts = {}) {
       handler: async (args, s) => {
         const p = idSchema.parse(args);
         requireProject(s);
-        visible(s, p.id);
-        const full = await root.get(p.id, true);
+        const full = await root.get(visible(s, p.id).id, true);
         return JSON.stringify(full, (key, value) => key === "embedding" ? void 0 : value, 2);
       }
     },
@@ -1321,10 +1350,10 @@ function createAgentTools(root, opts = {}) {
       handler: async (args, s) => {
         const p = relateSchema.parse(args);
         const { store } = requireProject(s);
-        visible(s, p.sourceId);
-        visible(s, p.targetId);
-        await relateMemories(store, p.sourceId, p.targetId, p.type, p.reason ?? `linked by ${actor(s)}`, actor(s));
-        return `Linked [${p.sourceId}] ${p.type} [${p.targetId}].`;
+        const source = visible(s, p.sourceId).id;
+        const target = visible(s, p.targetId).id;
+        await relateMemories(store, source, target, p.type, p.reason ?? `linked by ${actor(s)}`, actor(s));
+        return [`Linked [${source}] ${p.type} [${target}].`, ...await settled()].join("\n");
       }
     },
     {
@@ -1334,9 +1363,8 @@ function createAgentTools(root, opts = {}) {
       handler: async (args, s) => {
         const p = reinforceSchema.parse(args);
         const { store } = requireProject(s);
-        visible(s, p.id);
-        const m = await reinforceMemory(store, p.id, p.reason ?? `confirmed by ${actor(s)}`, actor(s));
-        return `Reinforced [${m.id}]; weight is now ${m.weight.toFixed(2)}.`;
+        const m = await reinforceMemory(store, visible(s, p.id).id, p.reason ?? `confirmed by ${actor(s)}`, actor(s), evidenceSession(s));
+        return [`Reinforced [${m.id}]; weight is now ${m.weight.toFixed(2)}.`, ...await settled()].join("\n");
       }
     },
     {
@@ -1346,9 +1374,9 @@ function createAgentTools(root, opts = {}) {
       handler: async (args, s) => {
         const p = archiveSchema.parse(args);
         const { store } = requireProject(s);
-        visible(s, p.id);
-        archiveMemory(store, p.id, p.reason, actor(s));
-        return `Archived [${p.id}]. It can be restored in the RealMemory app.`;
+        const { id } = visible(s, p.id);
+        archiveMemory(store, id, p.reason, actor(s));
+        return [`Archived [${id}]. It can be restored in the RealMemory app.`, ...await settled()].join("\n");
       }
     }
   ];
@@ -1464,8 +1492,10 @@ var McpHttpService = class {
     const profileWanted = url.searchParams.get("profile") || (principal.kind === "token" ? principal.profileSlug : null);
     const profile = projectId ? getProfile(db, projectId, profileWanted) : null;
     if (projectId && profileWanted && !profile) return rpcError(res, 404, `Unknown agent profile "${profileWanted}".`);
+    const run2 = url.searchParams.get("run");
     const session = {
       id: "",
+      run: run2 && /^[\w-]{8,64}$/.test(run2) ? run2 : null,
       via,
       principal,
       projectId,
@@ -1475,7 +1505,7 @@ var McpHttpService = class {
     };
     const server = this.buildServer(session);
     const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: () => randomUUID(),
+      sessionIdGenerator: () => randomUUID2(),
       onsessioninitialized: (id) => {
         session.id = id;
         this.sessions.set(id, { session, transport, server });
@@ -4773,6 +4803,11 @@ async function runMaintenance(root) {
     }
   }
   try {
+    await settleKnowledge(root);
+  } catch (e) {
+    errors.push(`rules: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  try {
     telemetryTrimmed = await root.capBrainEvents(root.settings.brain?.eventRetention ?? 5e4);
   } catch (e) {
     errors.push(`telemetry: ${e instanceof Error ? e.message : String(e)}`);
@@ -5327,7 +5362,7 @@ async function previewInstructionFiles(root, projectId, profileSlug, brain) {
   const project = getProject(db, projectId);
   if (!project) throw new Error("Project not found.");
   if (!project.rootHint) throw new Error("This project has no folder on this machine.");
-  const { getProfile: getProfile2 } = await import("./projects-O5FW3Y3W.js");
+  const { getProfile: getProfile2 } = await import("./projects-UFGZDXRK.js");
   const profile = getProfile2(db, project.id, profileSlug);
   const facts = await keyFacts(root.forProject(project.id));
   const dir = project.rootHint;

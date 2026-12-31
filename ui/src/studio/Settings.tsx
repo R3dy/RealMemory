@@ -379,7 +379,7 @@ function ProcessingCard({ cur, refresh }: { cur: PublicSettings | null; refresh:
     <Card
       title="Processing model"
       level={3}
-      description="Optional. Drafts rules on the Knowledge page, writes project summaries during setup and runs evaluations. For that, the text of the memories or files involved is sent to this provider. Keys stay on this computer and are never sent back to the browser."
+      description="Optional. Looks for rules in your memories, writes project summaries during setup and runs evaluations. For that, the text of the memories or files involved is sent to this provider. Keys stay on this computer and are never sent back to the browser."
       actions={configured ? <Badge tone={test.state === 'error' ? 'error' : 'ok'}><Dot tone={test.state === 'error' ? 'error' : 'ok'} /> {PROVIDER_LABEL[c.provider].split(' ')[0]} · {c.model || 'no model'}</Badge> : <Badge>Not set up</Badge>}
     >
       <div className="ui-grid-2">
@@ -596,7 +596,7 @@ function MaintenanceCard({ cur, st, refresh }: { cur: PublicSettings | null; st:
       <div className="ui-card-head">
         <div>
           <h2 id="maint-h">Maintenance</h2>
-          <p>Keeps memory tidy in the background: weakens and archives what nobody uses (never your preferences), merges duplicates, and, with search by meaning on, forms rules from lessons that repeat. Agents get those rules right away; only rules drafted on the Knowledge page wait for your approval.</p>
+          <p>Keeps memory tidy in the background: weakens and archives what nobody uses (never your preferences), merges duplicates, and, with search by meaning on, forms rules from lessons that repeat. Agents get those rules right away.</p>
         </div>
         <div className="ui-card-actions">
           <Button icon="play" busy={run.busy} onClick={() => void run.run(() => command<{ duplicatesMerged?: number; rulesFormed?: number }>('service-maintenance-run', {}), { success: (r) => `Finished: ${r.duplicatesMerged ?? 0} duplicates merged, ${r.rulesFormed ?? 0} rules formed.` }).then(refresh)}>Run now</Button>

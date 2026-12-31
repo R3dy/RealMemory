@@ -1,5 +1,6 @@
 import type { MemoryStore } from "../store";
 import { consolidatePass } from "../consolidate";
+import { settleKnowledge } from "../knowledge";
 import { listProjects } from "./projects";
 
 /** What one maintenance run did. Stored in meta `service:maintenance:last`. */
@@ -20,7 +21,8 @@ export const MAINTENANCE_META_KEY = "service:maintenance:last";
  * The background work the OpenCode plugin used to do on `session.compacting`
  * and `session.created`: decay weights and archive what faded, merge near
  * duplicates, form rules from repeated experiences (per project, so a rule
- * never mixes two projects), and trim the telemetry tape. Runs inside the
+ * never mixes two projects), bring rules in line with their evidence, and trim
+ * the telemetry tape. Runs inside the
  * service on a timer, so it no longer depends on an agent session.
  */
 export async function runMaintenance(root: MemoryStore): Promise<MaintenanceReport> {
@@ -50,6 +52,11 @@ export async function runMaintenance(root: MemoryStore): Promise<MaintenanceRepo
         errors.push(`consolidate ${p.id}: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
+  }
+  try {
+    await settleKnowledge(root);
+  } catch (e) {
+    errors.push(`rules: ${e instanceof Error ? e.message : String(e)}`);
   }
   try {
     telemetryTrimmed = await root.capBrainEvents(root.settings.brain?.eventRetention ?? 50_000);

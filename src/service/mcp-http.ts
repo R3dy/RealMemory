@@ -153,8 +153,11 @@ export class McpHttpService {
     const profile = projectId ? getProfile(db, projectId, profileWanted) : null;
     if (projectId && profileWanted && !profile) return rpcError(res, 404, `Unknown agent profile "${profileWanted}".`);
 
+    // The bridge names its own process, so reconnecting does not look like another agent.
+    const run = url.searchParams.get("run");
     const session: AgentSession = {
       id: "",
+      run: run && /^[\w-]{8,64}$/.test(run) ? run : null,
       via,
       principal,
       projectId,

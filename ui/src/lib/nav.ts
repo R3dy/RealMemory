@@ -16,7 +16,7 @@ export const NAV: NavItem[] = [
   { to: '/', label: 'Overview', icon: 'brain', group: 'brain', title: 'Overview: what your agents remember' },
   { to: '/memories', label: 'Memories', icon: 'memory', group: 'brain', title: 'Memories: every stored memory, searchable' },
   { to: '/learning', label: 'Learning', icon: 'pulse', group: 'brain', title: 'Learning: mistakes it noticed by itself and what it learned from them' },
-  { to: '/forge', label: 'Knowledge', icon: 'layers', group: 'brain', title: 'Knowledge: rules drafted from your memories, for you to approve' },
+  { to: '/forge', label: 'Knowledge', icon: 'layers', group: 'brain', title: 'Knowledge: the rules RealMemory believes, doubts and suspects' },
   { to: '/lab', label: 'Evaluations', icon: 'chart', group: 'brain', title: 'Evaluations: measure what memory changes' },
   { to: '/projects', label: 'Projects', icon: 'folder', group: 'setup', title: 'Projects: the codebases and folders this brain knows' },
   { to: '/connect', label: 'Connect an agent', icon: 'link', group: 'setup', title: 'Connect an agent: give a coding agent this memory' },
