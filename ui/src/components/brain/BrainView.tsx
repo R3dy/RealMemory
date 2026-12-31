@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, 
 import { loadAnatomy, type BrainAnatomy } from '@/lib/brain-anatomy';
 import { placeMemories } from '@/lib/brain-places';
 import type { Memory } from '@/lib/data';
+import { systemOf, type SystemKey } from '@/studio/systems';
 import { BrainScene, REST, type Arc, type Insets, type Light, type Pose } from './brain-scene';
 
 export interface BrainHandle {
@@ -53,6 +54,8 @@ export interface BrainViewProps {
   onReady?: (fresh: boolean) => void;
   onFailed?: () => void;
 }
+
+const TONE: Record<SystemKey, number> = { episodic: 0, semantic: 1, procedural: 2, working: 0 };
 
 /** One scene for the whole app: a page borrows it. */
 let engine: BrainScene | null = null;
@@ -119,7 +122,7 @@ const BrainView = forwardRef<BrainHandle, BrainViewProps>(function BrainView(
   const lights = useMemo<Light[]>(() => {
     const order = [...memories].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
     const turn = new Map(order.map((m, i) => [m.id, order.length > 1 ? i / (order.length - 1) : 0]));
-    return memories.map((m) => ({ id: m.id, strength: m.weight, archived: m.status === 'archived', turn: turn.get(m.id) ?? 0, savedAt: Date.parse(m.createdAt) || 0, uses: m.accessCount }));
+    return memories.map((m) => ({ id: m.id, strength: m.weight, archived: m.status === 'archived', turn: turn.get(m.id) ?? 0, savedAt: Date.parse(m.createdAt) || 0, tone: TONE[systemOf(m.type)] }));
   }, [memories]);
 
   useEffect(() => scene.current?.setStill(still), [still]);

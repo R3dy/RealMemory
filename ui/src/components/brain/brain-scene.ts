@@ -4,24 +4,17 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { BrainAnatomy } from '@/lib/brain-anatomy';
-import { BACKDROP_FRAG, BACKDROP_VERT, FIBRE_FRAG, FIBRE_VERT, HOT_SPOTS, LIGHT_FRAG, LIGHT_VERT, PATH_FRAG, PATH_VERT, SHELL_FRAG, SHELL_VERT, SPARK_FRAG, SPARK_VERT } from './brain-shaders';
-import { firingOf, NEVER, type Firing } from '@/lib/firing';
+import { BACKDROP_FRAG, BACKDROP_VERT, FIBRE_FRAG, FIBRE_VERT, HOT_SPOTS, LIGHT_FRAG, LIGHT_VERT, PATH_FRAG, PATH_VERT, SHELL_FRAG, SHELL_VERT } from './brain-shaders';
 
 /**
- * The living brain behind the app. The glass, the fibres and the slow sway are
+ * The brain on the Overview page. The glass, the fibres and the slow sway are
  * anatomy: an illustration. Everything that lights up is data:
- *  - every light is one stored memory, brighter when it is stronger;
- *  - it fires more often the more often agents recalled it, and stays silent
- *    when they never did (see `lib/firing.ts`); the impulse then runs along the
- *    fibre next to it. Fibres without such a neighbour carry a faint impulse
- *    now and then, which is anatomy too;
+ *  - every light is one stored memory, coloured by its kind and brighter when
+ *    it is stronger. It glows steadily: a light that blinks means something;
  *  - red is a memory an agent just got, and the paths run from it to the front
  *    of the brain, where the agent's attention is;
  *  - a flash is a memory being saved or used while you watch.
- * Nothing is random: the same memories always fire in the same rhythm.
- *
- * There is one scene for the whole app. Pages take turns giving it a place in
- * the document (`attach`), so the brain flies from page to page.
+ * Nothing lights up on its own and nothing is random.
  */
 
 /** One memory's light. */
@@ -34,8 +27,8 @@ export interface Light {
   turn: number;
   /** When it was saved, ms. */
   savedAt: number;
-  /** How often agents recalled it. */
-  uses: number;
+  /** Its kind: 0 what happened, 1 what is true, 2 how to do things. */
+  tone: number;
 }
 
 /** Where the brain is looked at from. */
@@ -112,7 +105,6 @@ export class BrainScene {
   };
   private readonly lightMat: THREE.ShaderMaterial;
   private readonly pathMat: THREE.ShaderMaterial;
-  private readonly sparkMat: THREE.ShaderMaterial;
   private readonly backdrop: THREE.ShaderMaterial;
   private observers: { disconnect(): void }[] = [];
 
@@ -122,15 +114,10 @@ export class BrainScene {
   private places = new Float32Array(0);
   private points: THREE.Points | null = null;
   private paths: THREE.Mesh | null = null;
-  private fibreGeo: THREE.BufferGeometry | null = null;
-  private sparkGeo: THREE.BufferGeometry | null = null;
-  private rhythm: Firing[] = [];
   /** Light attributes on their way to a new value. */
   private readonly fading = new Map<string, Float32Array>();
   private restPose: Pose = REST;
   private life = 1;
-  /** Impulses step back while a page points at some memories only. */
-  private hush = 1;
   private callouts: Callout[] = [];
   private labelBoxes: { x: number; y: number; w: number; h: number }[] = [];
   private reticle: HTMLElement | null = null;
@@ -171,7 +158,7 @@ export class BrainScene {
 
   constructor() {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false, powerPreference: 'high-performance' });
-    this.renderer.setClearColor(0x0b0f14, 1);
+    this.renderer.setClearColor(0x07090c, 1);
     const el = this.renderer.domElement;
     el.style.display = 'block';
     // Sideways turns the brain, up and down still scrolls the page.
@@ -186,7 +173,6 @@ export class BrainScene {
     const glow = { transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending };
     this.lightMat = new THREE.ShaderMaterial({ ...glow, vertexShader: LIGHT_VERT, fragmentShader: LIGHT_FRAG, uniforms: { ...this.shared, uUntil: { value: 1e15 }, uBase: { value: 0 }, uPicking: { value: 0 }, uWave: { value: -1 }, uWaveFrom: { value: new THREE.Vector3() }, uSize: { value: 1 } } });
     this.pathMat = new THREE.ShaderMaterial({ ...glow, side: THREE.DoubleSide, vertexShader: PATH_VERT, fragmentShader: PATH_FRAG, uniforms: { ...this.shared, uStart: { value: 0 }, uScreen: { value: new THREE.Vector2(1, 1) }, uLoop: { value: 1 } } });
-    this.sparkMat = new THREE.ShaderMaterial({ ...glow, vertexShader: SPARK_VERT, fragmentShader: SPARK_FRAG, uniforms: { ...this.shared, uFibres: { value: null }, uSteps: { value: 1 }, uHush: { value: 1 } } });
 
     this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
     this.composer.addPass(new RenderPass(this.scene, this.camera));
@@ -281,9 +267,8 @@ export class BrainScene {
     // Depth first, so only the nearest folds are drawn and the glass stays clear.
     const mask = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
     mask.renderOrder = 1;
-    this.brain.add(mask, shell, this.buildFibres(a), this.buildSparks(a));
+    this.brain.add(mask, shell, this.buildFibres(a));
     this.born = 0;
-    this.wireFibres();
   }
 
   private buildFibres(a: BrainAnatomy): THREE.LineSegments {
@@ -313,82 +298,17 @@ export class BrainScene {
     g.setAttribute('aAlong', new THREE.BufferAttribute(along, 1));
     g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
     g.setAttribute('aDir', new THREE.BufferAttribute(dir, 3));
-    g.setAttribute('aFire', new THREE.BufferAttribute(new Float32Array(count * n * 4), 4));
     g.setIndex(new THREE.BufferAttribute(idx, 1));
-    this.fibreGeo = g;
     const lines = new THREE.LineSegments(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, vertexShader: FIBRE_VERT, fragmentShader: FIBRE_FRAG, uniforms: this.shared }));
     lines.frustumCulled = false;
     lines.renderOrder = 5;
     return lines;
   }
 
-  /** The heads of the impulses: two per fibre, one each way from where it starts. */
-  private buildSparks(a: BrainAnatomy): THREE.Points {
-    const n = a.fibrePoints;
-    const count = a.fibres.length / 3 / n;
-    const data = new Float32Array(count * n * 4);
-    for (let i = 0; i < count * n; i++) data.set([a.fibres[i * 3], a.fibres[i * 3 + 1], a.fibres[i * 3 + 2], 1], i * 4);
-    const tex = new THREE.DataTexture(data, n, count, THREE.RGBAFormat, THREE.FloatType);
-    tex.needsUpdate = true;
-    this.sparkMat.uniforms.uFibres.value = tex;
-    this.sparkMat.uniforms.uSteps.value = n;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 2 * 3), 3));
-    g.setAttribute('aWhich', new THREE.BufferAttribute(Float32Array.from({ length: count * 4 }, (_, i) => (i % 2 ? (i % 4 === 1 ? 1 : -1) : Math.floor(i / 4))), 2));
-    g.setAttribute('aFire', new THREE.BufferAttribute(new Float32Array(count * 2 * 4), 4));
-    this.sparkGeo = g;
-    const p = new THREE.Points(g, this.sparkMat);
-    p.frustumCulled = false;
-    p.renderOrder = 6;
-    return p;
-  }
-
-  /** Give each fibre the rhythm of the closest memory that fires, so the impulse starts at that memory when it fires. */
-  private wireFibres(): void {
-    const a = this.anatomy;
-    if (!a || !this.fibreGeo || !this.sparkGeo) return;
-    const n = a.fibrePoints;
-    const count = a.fibres.length / 3 / n;
-    const firing = this.lights
-      .map((l, i) => ({ i, uses: l.archived ? 0 : l.uses }))
-      .filter((l) => l.uses > 0)
-      .sort((x, y) => y.uses - x.uses)
-      .slice(0, 600);
-    const onLine = this.fibreGeo.getAttribute('aFire') as THREE.BufferAttribute;
-    const onHead = this.sparkGeo.getAttribute('aFire') as THREE.BufferAttribute;
-    const probes = [0, 0.25, 0.5, 0.75, 1].map((k) => Math.round(k * (n - 1)));
-    for (let f = 0; f < count; f++) {
-      let best = 22 * 22;
-      let who = -1;
-      let from = 0;
-      for (const k of probes) {
-        const o = (f * n + k) * 3;
-        for (const l of firing) {
-          const d = (a.fibres[o] - this.places[l.i * 3]) ** 2 + (a.fibres[o + 1] - this.places[l.i * 3 + 1]) ** 2 + (a.fibres[o + 2] - this.places[l.i * 3 + 2]) ** 2;
-          if (d < best) {
-            best = d;
-            who = l.i;
-            from = k / (n - 1);
-          }
-        }
-      }
-      // No neighbour that fires: a faint impulse now and then.
-      const own = (f * 0.618034) % 1;
-      const r = who >= 0 ? this.rhythm[who] : { every: 9 + own * 14, offset: own * 23 };
-      const v: [number, number, number, number] = [r.every, r.offset, who >= 0 ? from : 1, who >= 0 ? 1 : 0.34];
-      for (let k = 0; k < n; k++) onLine.setXYZW(f * n + k, ...v);
-      onHead.setXYZW(f * 2, ...v);
-      onHead.setXYZW(f * 2 + 1, ...v);
-    }
-    onLine.needsUpdate = true;
-    onHead.needsUpdate = true;
-  }
-
   /** The memories, with one place (xyz) each. Lights that were already there keep their state. */
   setLights(lights: Light[], places: Float32Array<ArrayBuffer>): void {
     this.lights = lights;
     this.places = places;
-    this.rhythm = lights.map((l) => (l.archived ? NEVER : firingOf(l.id, l.uses)));
     this.fading.clear();
     this.index = new Map(lights.map((l, i) => [l.id, i]));
     const n = lights.length;
@@ -404,7 +324,7 @@ export class BrainScene {
     attr('aSaved', 1, (i) => (lights[i].savedAt - base) / 60_000);
     attr('aDim', 1, () => 0);
     attr('aMark', 1, () => 0);
-    attr('aFire', 2, (i) => (i % 2 ? this.rhythm[i >> 1].offset : this.rhythm[i >> 1].every));
+    attr('aTone', 1, (i) => lights[i].tone);
     attr('aPicked', 1, () => 0);
     attr('aFlash', 1, () => -100);
     if (this.points) {
@@ -417,13 +337,11 @@ export class BrainScene {
     this.brain.add(this.points);
     this.lightMat.uniforms.uSize.value = Math.min(1.25, Math.max(0.62, Math.sqrt(420 / Math.max(1, n))));
     if (this.recall.ids.length) this.lightRecall();
-    this.wireFibres();
   }
 
   /** Dim every memory that is not in the set. `null` shows them all. */
   setShown(ids: ReadonlySet<string> | null): void {
     this.fade('aDim', (l) => (ids && !ids.has(l.id) ? 1 : 0));
-    this.hush = ids ? 0.35 : 1;
   }
 
   /** Make these stand out, without moving the brain. */
@@ -806,7 +724,6 @@ export class BrainScene {
     this.shift.y = smooth(this.shift.y, this.toShift.y, 4, dt);
     this.fit = smooth(this.fit, this.toFit, 4, dt);
     this.shared.uLife.value = smooth(this.shared.uLife.value, this.life, 1.6, dt);
-    this.sparkMat.uniforms.uHush.value = smooth(this.sparkMat.uniforms.uHush.value as number, this.hush, 4, dt);
     this.stepFades(dt);
     this.target.lerp(this.toTarget, 1 - Math.exp(-3.1 * dt));
 

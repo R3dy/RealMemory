@@ -19,7 +19,7 @@
 .km svg { display: block; overflow: visible; }
 .km text { fill: #9ba5a7; font: 12px/1 'Inter', system-ui, sans-serif; }
 /* words sit on top of the threads, with a gap cut around the letters */
-.km .km-head text, .km .km-topic { paint-order: stroke; stroke: #0b0f14; stroke-width: 8px; stroke-linejoin: round; }
+.km .km-head text, .km .km-topic { paint-order: stroke; stroke: #07090c; stroke-width: 8px; stroke-linejoin: round; }
 .km .km-title { fill: #f4f2ee; font: 600 18px/1 'Bricolage Grotesque', 'Inter', sans-serif; }
 .km .km-title .km-count { fill: #9ba5a7; font: 500 13px 'JetBrains Mono', ui-monospace, monospace; }
 .km .km-topic { fill: #cdd7dc; }
@@ -53,11 +53,11 @@
 .km-node:hover .km-ring, .km-node.on .km-ring { stroke: #cdd7dc80; }
 .km-node.chosen .km-ring { stroke: #fa2f4c; }
 .km-node:focus-visible .km-ring { stroke: #fa2f4c; stroke-width: 2.5; }
-.km .km-node text { fill: #cdd7dc; font: 12px/1 'JetBrains Mono', ui-monospace, monospace; text-anchor: middle; paint-order: stroke; stroke: #0b0f14; stroke-width: 5px; }
+.km .km-node text { fill: #cdd7dc; font: 12px/1 'JetBrains Mono', ui-monospace, monospace; text-anchor: middle; paint-order: stroke; stroke: #07090c; stroke-width: 5px; }
 .km .km-node.chosen text { fill: #f4f2ee; font-weight: 600; }
 .km-tap, .km-hit { fill: transparent; }
 .km-hit { cursor: pointer; }
-.km-tip { position: absolute; transform: translate(-50%, -100%); width: max-content; max-width: 260px; padding: 7px 10px; border: 1px solid #2e3742; border-radius: 8px; background: #0b0f14; color: #f4f2ee; font: 12.5px/1.4 'Inter', system-ui, sans-serif; pointer-events: none; z-index: 2; box-shadow: 0 6px 20px #0008; }
+.km-tip { position: absolute; transform: translate(-50%, -100%); width: max-content; max-width: 260px; padding: 7px 10px; border: 1px solid #2e3742; border-radius: 8px; background: #07090c; color: #f4f2ee; font: 12.5px/1.4 'Inter', system-ui, sans-serif; pointer-events: none; z-index: 2; box-shadow: 0 6px 20px #0008; }
 .km-tip span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* what is picked */
@@ -75,7 +75,7 @@
 .rm-studio .km-rule dt { color: var(--ui-muted); font-size: 12.5px; }
 .rm-studio .km-rule dd { margin: 2px 0 0; color: var(--ui-text); overflow-wrap: anywhere; }
 .rm-studio .km-rule ol { display: grid; gap: 6px; margin: 0; padding-left: 20px; list-style: decimal; }
-.rm-studio .km-why { display: grid; gap: 4px; padding: 12px 14px; border-radius: 14px; background: #0b0f1499; }
+.rm-studio .km-why { display: grid; gap: 4px; padding: 12px 14px; border-radius: 14px; background: #07090c99; }
 .rm-studio .km-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ui-text); }
 .rm-studio .km-evidence, .rm-studio .km-versions, .rm-studio .km-list ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .rm-studio .km-source { display: grid; gap: 4px; width: 100%; padding: 9px 12px; border: 0; border-radius: 12px; background: #cdd7dc0f; color: var(--ui-body); font: 14px/1.45 var(--ui-font); text-align: left; overflow-wrap: anywhere; }

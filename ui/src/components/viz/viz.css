@@ -46,7 +46,7 @@
 .is-red .vz-stop { stop-color: #fa2f4c; }
 .vz-cross { stroke: #f4f2ee80; }
 .vz-limit line { stroke: #fa2f4c; stroke-dasharray: 3 5; }
-.vz-limit text { fill: #ff8b9b; font: 12px 'Inter', sans-serif; paint-order: stroke; stroke: #0b0f14; stroke-width: 4px; }
+.vz-limit text { fill: #ff8b9b; font: 12px 'Inter', sans-serif; paint-order: stroke; stroke: #07090c; stroke-width: 4px; }
 .vz-axis { fill: #97a3ab; font: 12px 'Inter', sans-serif; }
 .vz-read { position: absolute; top: 0; padding: 0 2px; font-size: 13px; line-height: 1.3; color: #97a3ab; white-space: nowrap; pointer-events: none; }
 .vz-read strong { font-weight: 600; color: #f4f2ee; font-variant-numeric: tabular-nums; }
@@ -78,7 +78,7 @@
 .vz-colonies { position: relative; }
 .vz-colonies.is-over { cursor: pointer; }
 .vz-colonies canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.vz-colony { position: absolute; display: grid; justify-items: center; gap: 1px; padding: 5px 9px; border-radius: 9px; transform: translate(-50%, -50%); background: #0b0f14a6; white-space: nowrap; animation: vz-show .7s .5s both; }
+.vz-colony { position: absolute; display: grid; justify-items: center; gap: 1px; padding: 5px 9px; border-radius: 9px; transform: translate(-50%, -50%); background: #07090ca6; white-space: nowrap; animation: vz-show .7s .5s both; }
 .vz-colony.is-out { transform: translate(-50%, calc(-100% - 3px)); z-index: 2; background: #1d262f; box-shadow: 0 0 0 1px #cdd7dc33; animation: none; pointer-events: none; }
 .vz-colony.is-quiet { clip-path: inset(50%); }
 .vz-colony.is-quiet:focus-visible { clip-path: none; }

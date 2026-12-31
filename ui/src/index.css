@@ -11,7 +11,7 @@
 @layer base {
   :root {
     /* RealHax brand v1.1, tuned to the approved landing page. */
-    --night: #0b0f14;
+    --night: #07090c;
     --bg: #090b0e;
     --surface: #101318;
     --surface-2: #14181f;
@@ -31,7 +31,7 @@
     --topbar: 64px;
 
     /* kept for the shadcn primitives under components/ui */
-    --background: 213 29% 6%;
+    --background: 216 26% 4%;
     --foreground: 40 18% 95%;
     --card: 216 19% 8%;
     --card-foreground: 40 18% 95%;

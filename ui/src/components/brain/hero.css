@@ -1,11 +1,11 @@
 /* The living brain at the top of a page, and the open page under it. */
 .rm-studio { --ov-line: #cdd7dc24; --ov-dim: #97a3ab; --ov-steel: #cdd7dc; --ov-bone: #f4f2ee; --ov-red: #fa2f4c; }
-.bh { position: relative; isolation: isolate; color: #cdd7dc; background: #0b0f14; }
+.bh { position: relative; isolation: isolate; color: #cdd7dc; background: #07090c; }
 .bh-stage { --bh-head: 70px; --bh-gap: 20px; --bh-tall: clamp(240px, 38svh, 370px); --bh-right: 0px; --bh-bottom: 4px; --bh-left: 0px; position: relative; height: calc(var(--bh-head) + var(--bh-tall)); overflow: hidden; user-select: none; -webkit-user-select: none; }
 .bh.is-tall .bh-stage { --bh-tall: clamp(290px, 48svh, 470px); }
 .bh.is-low .bh-stage { --bh-tall: clamp(170px, 26svh, 240px); }
 .bh.is-bare .bh-stage { --bh-tall: clamp(220px, 34svh, 310px); --bh-head: 0px; }
-.bh-stage::after { content: ''; position: absolute; inset: auto 0 0; height: 40px; background: linear-gradient(#0b0f1400, #0b0f14); pointer-events: none; }
+.bh-stage::after { content: ''; position: absolute; inset: auto 0 0; height: 40px; background: linear-gradient(#07090c00, #07090c); pointer-events: none; }
 .bh-flat { position: absolute; inset: var(--bh-head) 0 0; width: 100%; height: var(--bh-tall); object-fit: contain; opacity: .85; mix-blend-mode: lighten; mask-image: radial-gradient(closest-side, #000 78%, transparent); }
 
 .bh-head { position: absolute; left: 20px; right: 20px; top: 14px; z-index: 2; pointer-events: none; }
@@ -14,9 +14,9 @@
 .bh-back:hover { color: #fff; }
 .rm-studio .bh-head h1 { display: flex; align-items: last baseline; gap: 9px; margin: 0; font-family: 'Bricolage Grotesque', sans-serif; line-height: 1; letter-spacing: 0; }
 .bh-head h1 strong { font-size: clamp(56px, 17vw, 78px); font-weight: 700; letter-spacing: -.035em; line-height: .86; margin-left: -.03em; font-variant-numeric: tabular-nums; color: #f4f2ee; white-space: nowrap; }
-.bh-head h1 > span:not(.sr-only) { max-width: 15em; font: 500 14px/1.3 'Inter', sans-serif; color: #a9b5bc; text-shadow: 0 0 10px #0b0f14, 0 0 4px #0b0f14; }
-.rm-studio .bh-head h1.is-words { display: block; max-width: 11em; font-size: clamp(32px, 9.4vw, 44px); font-weight: 700; line-height: 1.02; letter-spacing: -.035em; color: #f4f2ee; text-wrap: balance; overflow-wrap: anywhere; text-shadow: 0 0 18px #0b0f14; }
-.rm-studio .bh-head p { max-width: 34em; margin: 8px 0 0; font-size: 14px; line-height: 1.45; color: #97a3ab; text-shadow: 0 0 10px #0b0f14, 0 0 4px #0b0f14; }
+.bh-head h1 > span:not(.sr-only) { max-width: 15em; font: 500 14px/1.3 'Inter', sans-serif; color: #a9b5bc; text-shadow: 0 0 10px #07090c, 0 0 4px #07090c; }
+.rm-studio .bh-head h1.is-words { display: block; max-width: 11em; font-size: clamp(32px, 9.4vw, 44px); font-weight: 700; line-height: 1.02; letter-spacing: -.035em; color: #f4f2ee; text-wrap: balance; overflow-wrap: anywhere; text-shadow: 0 0 18px #07090c; }
+.rm-studio .bh-head p { max-width: 34em; margin: 8px 0 0; font-size: 14px; line-height: 1.45; color: #97a3ab; text-shadow: 0 0 10px #07090c, 0 0 4px #07090c; }
 .bh-head a { pointer-events: auto; }
 
 .bh-body { position: relative; z-index: 2; display: grid; gap: 18px; padding: 4px 20px 0; min-width: 0; }
@@ -25,7 +25,7 @@
 
 /* labels that point into the brain */
 .bh .ov-region, .bh-tag { opacity: 0; transition: opacity .6s ease; }
-.bh-tag { position: absolute; z-index: 2; display: grid; gap: 1px; align-content: center; max-width: 44%; min-height: 40px; padding: 4px 0; background: none; text-align: left; text-shadow: 0 0 10px #0b0f14, 0 0 4px #0b0f14; }
+.bh-tag { position: absolute; z-index: 2; display: grid; gap: 1px; align-content: center; max-width: 44%; min-height: 40px; padding: 4px 0; background: none; text-align: left; text-shadow: 0 0 10px #07090c, 0 0 4px #07090c; }
 .is-ready .bh-tag { opacity: 1; transition-delay: .5s; }
 .bh-tag span { font: 600 14px/1.25 'Inter', sans-serif; color: #f4f2ee; }
 .bh-tag small { font: 400 12px/1.3 'Inter', sans-serif; color: #a9b5bc; font-variant-numeric: tabular-nums; }
@@ -38,7 +38,7 @@ button.bh-tag:hover span { color: #fff; }
 .bh-tag.at-l { left: 20px; top: 96px; }
 
 /* ---- the open page ---- */
-.rm-studio, .rm-studio .ui-main-col { background: #0b0f14; }
+.rm-studio, .rm-studio .ui-main-col { background: #07090c; }
 .pg { display: grid; grid-template-columns: minmax(0, 1fr); gap: 44px; width: 100%; max-width: 1280px; margin: 0 auto; padding: 30px 20px calc(72px + env(safe-area-inset-bottom)); color: #cdd7dc; font: 15px/1.55 'Inter', sans-serif; }
 .pg-sec { min-width: 0; scroll-margin-top: 20px; }
 .pg-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 18px; }

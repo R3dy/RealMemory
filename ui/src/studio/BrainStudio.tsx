@@ -166,7 +166,7 @@ export default function BrainStudio() {
         at: REGION_POINT[key],
         pressed: region === key,
         onClick: () => open(region === key ? null : key),
-        label: key === 'working' && recall?.trace ? 'Your question' : SHORT[key],
+        label: <><i className={`kind-dot is-${key}`} aria-hidden="true" />{key === 'working' && recall?.trace ? 'Your question' : SHORT[key]}</>,
         note: key === 'working' ? (recall ? plural(recall.count, 'memory', 'memories') : 'None yet') : `${active.filter((m) => SYSTEM_TYPES[key].includes(m.type)).length.toLocaleString()} · ${SYSTEM_COPY[key].small}`,
       })),
     [active, recall, region, open],

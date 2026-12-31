@@ -5,10 +5,14 @@
 @media (max-width: 900px) { .rm-studio .is-stage > .ui-page { padding: 20px 20px calc(60px + env(safe-area-inset-bottom)); } }
 
 .ov { color: var(--ov-steel); }
-.ov-stage { --ov-room-top: 88px; --ov-room-right: 0px; --ov-room-left: 0px; --ov-room-bottom: 50px; position: relative; height: calc(100svh - 56px - env(safe-area-inset-top)); min-height: 580px; overflow: hidden; background: #0b0f14; isolation: isolate; user-select: none; -webkit-user-select: none; }
+.ov-stage { --ov-room-top: 88px; --ov-room-right: 0px; --ov-room-left: 0px; --ov-room-bottom: 50px; position: relative; height: calc(100svh - 56px - env(safe-area-inset-top)); min-height: 580px; overflow: hidden; background: #07090c; isolation: isolate; user-select: none; -webkit-user-select: none; }
 .ov-canvas { position: absolute; inset: 0; cursor: grab; }
 .ov-canvas canvas { outline: none; }
 .ov-flat { position: absolute; inset: 104px 0 auto; margin: auto; width: 100%; height: auto; opacity: .85; mask-image: radial-gradient(closest-side, #000 78%, transparent); }
+
+/* What each colour means, here and in every list and graph. */
+.kind-dot { display: inline-block; flex: none; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; vertical-align: 1px; background: var(--kind); box-shadow: 0 0 10px color-mix(in srgb, var(--kind) 70%, transparent); }
+.is-episodic { --kind: #5db6e6; } .is-semantic { --kind: #ffb23e; } .is-procedural { --kind: #f4f2ee; } .is-working { --kind: #fa2f4c; }
 
 /* ---- the count ---- */
 .ov-count { position: absolute; left: 20px; top: 14px; pointer-events: none; }
@@ -18,7 +22,7 @@
 .ov-count p { margin: 6px 0 0; font-size: 13px; color: var(--ov-dim); }
 
 /* Keeps the number readable when the brain comes close. */
-.ov-stage::after { content: ''; position: absolute; inset: 0 0 auto; height: 150px; background: linear-gradient(180deg, #0b0f14e6 20%, #0b0f1400); opacity: 0; transition: opacity .4s; pointer-events: none; }
+.ov-stage::after { content: ''; position: absolute; inset: 0 0 auto; height: 150px; background: linear-gradient(180deg, #07090ce6 20%, #07090c00); opacity: 0; transition: opacity .4s; pointer-events: none; }
 .ov-stage.has-region::after { opacity: 1; }
 .ov-count, .ov-region, .ov-dock, .ov-time, .ov-reset { z-index: 2; }
 
@@ -35,7 +39,7 @@
 .ov-region small { font: 400 12px/1.3 'Inter', sans-serif; color: var(--ov-dim); font-variant-numeric: tabular-nums; }
 .ov-region[aria-pressed='true'] span { color: #ff6b80; }
 .ov-region:hover span { color: #fff; }
-.ov-region, .ov-count span { text-shadow: 0 0 10px #0b0f14, 0 0 4px #0b0f14; }
+.ov-region, .ov-count span { text-shadow: 0 0 10px #07090c, 0 0 4px #07090c; }
 
 .ov-reticle { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
 .ov-reticle::before { content: ''; position: absolute; inset: -17px; border: 1.5px solid #f4f2ee; border-radius: 50%; clip-path: polygon(0 0, 34% 0, 34% 100%, 66% 100%, 66% 0, 100% 0, 100% 100%, 0 100%); animation: ov-lock .5s cubic-bezier(.2, .8, .2, 1); }
@@ -112,7 +116,7 @@
 .ov-ends { display: flex; justify-content: space-between; margin-top: 5px; font-size: 12px; line-height: 1; color: var(--ov-dim); }
 
 /* ---- the other numbers ---- */
-.ov-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; padding: 8px 20px calc(48px + env(safe-area-inset-bottom)); background: #0b0f14; }
+.ov-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; padding: 8px 20px calc(48px + env(safe-area-inset-bottom)); background: #07090c; }
 .ov-facts a { display: grid; grid-template-columns: auto 1fr; gap: 0 7px; align-items: baseline; padding: 18px 0; border-top: 1px solid var(--ov-line); }
 .ov-facts strong { font: 600 28px/1.1 'Bricolage Grotesque', sans-serif; letter-spacing: -.03em; color: var(--ov-bone); font-variant-numeric: tabular-nums; }
 .ov-facts span { font-size: 14px; line-height: 1.3; }
