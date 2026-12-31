@@ -4,7 +4,7 @@
  * right and ends in one bouton per linked memory. An illustration, except for
  * the number of boutons.
  */
-import { hash } from './firing';
+import { hash } from './hash';
 
 export type Point = [number, number];
 

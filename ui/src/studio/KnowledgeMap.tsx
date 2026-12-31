@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useCanvas } from '@/components/viz/motion';
 import type { Memory } from '@/lib/data';
-import { firingOf, hash } from '@/lib/firing';
 import { dotAt, layoutKnowledge, type Layer, type MapDot, type MapNode, type PlacedNode } from '@/lib/knowledge-layout';
+import { TONE_COLOR, toneOf } from '@/lib/tones';
 
 const LAYER_COPY: Record<Layer, { title: string; line: string; none?: string }> = {
   belief: { title: 'Believed', line: 'The evidence holds. Agents get it.', none: 'Nothing yet. It takes two separate sessions.' },
@@ -19,6 +19,9 @@ export interface Correction {
 
 export type Selection = { kind: 'node'; key: string } | { kind: 'memory'; id: string } | null;
 
+/** What runs through a rule in doubt. */
+const CRACK = 'M-2,-7L1.5,-2.5L-1.5,1.5L2,7';
+
 /** Room around the drawing for the glow of lights at its edge. */
 const PAD = 16;
 
@@ -26,7 +29,7 @@ const PAD = 16;
 export function Glyph({ layer, shape, size = 20 }: { layer: Layer | 'gone'; shape: 'rule' | 'lesson'; size?: number }) {
   return (
     <svg className="km-glyph" width={size} height={size} viewBox="-12 -12 24 24" aria-hidden="true">
-      <g className={`km-node km-${layer}`}>{shape === 'rule' ? <path className="km-shape" d="M0,-9L9,0L0,9L-9,0Z" /> : <circle className="km-shape" r="7" />}</g>
+      <g className={`km-node km-${layer} is-${shape}`}>{shape === 'rule' ? <path className="km-shape" d="M0,-9L9,0L0,9L-9,0Z" /> : <circle className="km-shape" r="7" />}{layer === 'doubt' && <path className="km-crack" d={CRACK} transform="scale(.8)" />}</g>
     </svg>
   );
 }
@@ -34,9 +37,8 @@ export function Glyph({ layer, shape, size = 20 }: { layer: Layer | 'gone'; shap
 /**
  * THE KNOWLEDGE MAP. One mark per rule and lesson, one dot per memory, one
  * thread for every "this rests on that". Hover or pick a mark and the threads
- * show where it comes from and what disputes it. Each dot is as bright as its
- * memory is strong and fires as often as it gets recalled; the impulses on the
- * threads run from the evidence to the rule.
+ * show where it comes from and what disputes it. Each dot has the colour of its
+ * kind and is as bright as its memory is strong.
  */
 export default function KnowledgeMap({
   nodes,
@@ -89,7 +91,7 @@ export default function KnowledgeMap({
     () =>
       memories.map((m) => {
         const at = byId.get(m.id);
-        return { id: m.id, strength: at?.weight ?? 0.3, fire: firingOf(m.id, at?.accessCount ?? 0) };
+        return { id: m.id, strength: at?.weight ?? 0.3, colour: TONE_COLOR[toneOf(at?.type ?? '')] };
       }),
     [memories, byId],
   );
@@ -110,20 +112,17 @@ export default function KnowledgeMap({
         if (!born) continue;
         const bad = corrected.has(l.id);
         const on = lit.has(l.id);
-        const beat = !still && l.fire.every ? (t + l.fire.offset) % l.fire.every : 99;
-        const fire = hover && !on ? 0 : Math.min(1, beat / 0.05) * Math.exp(-Math.max(0, beat - 0.05) * 4.5);
-        if (fire > 0.04 || on) {
-          const size = r * (on ? 4 + fire * 2 : 2 + fire * 3.4);
+        if (on) {
+          const size = r * 4;
           const glow = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, size);
-          const a = on ? 0.55 : fire * 0.8;
-          glow.addColorStop(0, bad ? `rgba(250,47,76,${a})` : `rgba(220,232,248,${a})`);
-          glow.addColorStop(1, 'rgba(220,232,248,0)');
+          glow.addColorStop(0, bad ? '#fa2f4c99' : `${l.colour}99`);
+          glow.addColorStop(1, `${l.colour}00`);
           g.fillStyle = glow;
           g.beginPath();
           g.arc(p.x, p.y, size, 0, 7);
           g.fill();
         }
-        g.globalAlpha = born * (on ? 1 : Math.min(1, (0.26 + l.strength * 0.7) * quiet + fire));
+        g.globalAlpha = born * (on ? 1 : (0.3 + l.strength * 0.7) * quiet);
         g.beginPath();
         g.arc(p.x, p.y, on ? r + 1 : r * (0.82 + 0.3 * l.strength), 0, 7);
         if (bad && !on) {
@@ -131,7 +130,7 @@ export default function KnowledgeMap({
           g.lineWidth = 1.3;
           g.stroke();
         } else {
-          g.fillStyle = bad ? '#fa2f4c' : on || fire > 0.3 ? '#ffffff' : '#cdd7dc';
+          g.fillStyle = bad ? '#fa2f4c' : on ? '#ffffff' : l.colour;
           g.fill();
         }
         g.globalAlpha = 1;
@@ -140,7 +139,7 @@ export default function KnowledgeMap({
     },
     [map, lights, lit, corrected, focus, hover],
   );
-  const canvas = useCanvas(draw);
+  const canvas = useCanvas(draw, 3);
 
   const spot = (id: string) => {
     const dot = map?.dots.get(id);
@@ -175,11 +174,9 @@ export default function KnowledgeMap({
                 const on = focusNode === n.key || focusMemory === id;
                 const mid = (p.y - n.y) / 2;
                 const d = `M${p.x},${p.y - 4}C${p.x},${p.y - mid} ${n.x},${n.y + mid} ${n.x},${n.y + 11}`;
-                const own = hash(n.key + id);
                 return (
                   <g key={`${n.key}-${id}-${on}`} className={`${on ? 'on' : ''}${n.layer === 'doubt' ? ' km-doubted' : ''}`}>
                     <path pathLength={1} className={`km-thread${on ? ' on' : ''}${n.layer === 'doubt' ? ' km-thread-doubt' : ''}`} d={d} />
-                    <path pathLength={1} className="km-impulse" d={d} style={{ animationDuration: `${3.4 + (own % 100) / 40}s`, animationDelay: `-${(own >>> 8) % 60 / 10}s` }} />
                   </g>
                 );
               }),
@@ -249,7 +246,7 @@ export default function KnowledgeMap({
               <g
                 key={n.key}
                 transform={`translate(${n.x} ${n.y})`}
-                className={`km-node km-${n.layer}${on ? ' on' : ''}${chosen ? ' chosen' : ''}`}
+                className={`km-node km-${n.layer} is-${n.shape}${on ? ' on' : ''}${chosen ? ' chosen' : ''}`}
                 role="button"
                 tabIndex={0}
                 aria-pressed={chosen}
@@ -273,6 +270,7 @@ export default function KnowledgeMap({
                     <circle className="km-shape" r={n.r} />
                   </>
                 )}
+                {n.layer === 'doubt' && <path className="km-crack" d={CRACK} />}
               </g>
             );
           })}

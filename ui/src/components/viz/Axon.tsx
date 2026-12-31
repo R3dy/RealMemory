@@ -3,12 +3,13 @@ import { along, type Point } from '@/lib/nerve-cell';
 import { useCanvas } from './motion';
 import './viz.css';
 
-/** How far the connection is: still being built, built but silent, heard, in use. */
-export type AxonState = 'growing' | 'waiting' | 'linked' | 'firing';
+/** How far the connection is: still being built, built but silent, heard. */
+export type AxonState = 'growing' | 'waiting' | 'linked';
 
 /** Seconds an impulse takes from one end to the other. */
-const RUN = 1.5;
-const EVERY: Record<AxonState, number> = { growing: 2.6, waiting: 2.2, linked: 1.5, firing: 0.55 };
+const RUN = 2.4;
+/** Seconds between two impulses. */
+const EVERY = 6;
 
 /**
  * A nerve fibre between two things, one sheath per step of the setup. Finished
@@ -25,7 +26,7 @@ export function Axon({ steps, done, state, from, to, fromLabel, toLabel }: { ste
     (g: CanvasRenderingContext2D, w: number, h: number, t: number) => {
       const dt = Math.min(0.05, Math.max(0, t - last.current));
       last.current = t;
-      const open = state === 'linked' || state === 'firing';
+      const open = state === 'linked';
       const ease = (now: number, goal: number, rate: number) => (t > 1e3 ? goal : now + (goal - now) * (1 - Math.exp(-rate * dt)));
       grown.current = ease(grown.current, done / steps, 2.6);
       joined.current = ease(joined.current, open ? 1 : 0, 3);
@@ -61,9 +62,9 @@ export function Axon({ steps, done, state, from, to, fromLabel, toLabel }: { ste
         part(a, b, 9, 'rgba(205,215,220,.13)');
         const to = Math.min(b, grown.current);
         if (to > a + 0.004) {
-          part(a, to, 18, 'rgba(220,232,248,.07)');
-          part(a, to, 9, 'rgba(214,226,238,.62)');
-          part(a, to, 3, 'rgba(255,255,255,.75)');
+          part(a, to, 18, 'rgba(250,47,76,.13)');
+          part(a, to, 9, 'rgba(196,38,62,.85)');
+          part(a, to, 3, 'rgba(255,150,120,.75)');
         }
       }
 
@@ -84,15 +85,14 @@ export function Axon({ steps, done, state, from, to, fromLabel, toLabel }: { ste
         g.fill();
       };
 
-      const every = EVERY[state];
       let arrived = 0;
       let crossed = 0;
       if (t < 1e3) {
         g.globalCompositeOperation = 'lighter';
-        for (let k = Math.max(0, Math.floor((t - 4) / every)); k * every <= t; k++) {
-          const s = t - k * every;
+        for (let k = Math.max(0, Math.floor((t - 5) / EVERY)); k * EVERY <= t; k++) {
+          const s = t - k * EVERY;
           const at = s / RUN;
-          if (at < reach) comet(g, line, at, state === 'firing' ? '255,120,140' : '235,242,250');
+          if (at < reach) comet(g, line, at, '255,214,160');
           else if (!full && at < reach + 0.2) spark(g, along(line, reach), 1 - (at - reach) / 0.2);
           else if (full) {
             const after = (at - 1) * RUN;

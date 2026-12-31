@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router';
-import BrainHero from '@/components/brain/BrainHero';
-import type { Pose } from '@/components/brain/brain-scene';
-import Section from '@/components/brain/Section';
+import { Link, useNavigate, useSearchParams } from 'react-router';
+import PageHero from '@/components/stage/PageHero';
+import type { BeamData } from '@/components/stage/types';
+import Section from '@/components/stage/Section';
 import { Count, Gauge } from '@/components/viz/Gauge';
 import { Spikes, type SpikeRow } from '@/components/viz/Spikes';
 import { clientName, describeActivity, whoDid, type ActivityItem } from '@/lib/activity';
@@ -11,6 +11,7 @@ import { getDataSourceInfo, getMemory, getProjectName, type Memory } from '@/lib
 import { describeEvent, useLiveFeed } from '@/lib/live-events';
 import { TYPE_LABEL, headlineOf } from '@/lib/memory-model';
 import { NO_PROJECT, projectLabel } from '@/lib/projects';
+import { toneOf } from '@/lib/tones';
 import { useUiStore } from '@/lib/ui-store';
 import { useBrainStream, type BrainEvent, type LivenessBadge } from '@/lib/use-brain-stream';
 import { useStudio } from '@/studio/api';
@@ -20,12 +21,10 @@ import { ago } from '@/studio/service-api';
 import './activity.css';
 import { useNow } from '@/lib/use-now';
 
-const POSE: Pose = { yaw: -0.5, pitch: 0.2, zoom: 1 };
-
 /**
  * ACTIVITY: what agents did with this memory. Any agent that connects shows
- * up here, from the records it leaves behind. The brain replays the latest
- * recalls one after the other, each with who asked and when. The OpenCode
+ * up here, from the records it leaves behind. It walks
+ * through the latest recalls one after the other, each with who asked and when. The OpenCode
  * plugin also reports its inner steps; that view opens only when it has
  * reported some, and plays a labelled scripted replay on demo data.
  */
@@ -36,7 +35,7 @@ export default function Activity() {
   const steps = useStudio<{ eventCount: number }>('/api/brain/state');
   if (mode === 'demo') return <AgentLoop />;
   if (mode === 'import') {
-    return <BrainHero title="No activity in an export" pose={POSE} note="It holds memories, not what agents did with them." />;
+    return <PageHero title="No activity in an export" note="It holds memories, not what agents did with them." />;
   }
   const hasSteps = (steps.data?.eventCount ?? 0) > 0;
   const showSteps = hasSteps && params.get('view') === 'steps';
@@ -58,14 +57,21 @@ const DAY = 86_400_000;
 type By = 'kind' | 'agent' | 'project';
 
 /** The rows by kind, in the order of what it means for the memory. */
-const KINDS: { label: string; of: string[]; red?: boolean }[] = [
-  { label: 'Recalled', of: ['recall'], red: true },
-  { label: 'Saved', of: ['store'] },
-  { label: 'Confirmed', of: ['reinforce'] },
-  { label: 'Weakened', of: ['deweight'] },
-  { label: 'Archived', of: ['archive', 'purge'] },
-  { label: 'Changed', of: ['update', 'relate', 'restore', 'knowledge'] },
+/** In the colours of the lanes in the picture above. */
+const KINDS: { label: string; of: string[]; color: string }[] = [
+  { label: 'Recalled', of: ['recall'], color: '#fa2f4c' },
+  { label: 'Saved', of: ['store'], color: '#ffb23e' },
+  { label: 'Confirmed', of: ['reinforce'], color: '#f4f2ee' },
+  { label: 'Weakened', of: ['deweight'], color: '#c4384f' },
+  { label: 'Archived', of: ['archive', 'purge'], color: '#97a3ab' },
+  { label: 'Changed', of: ['update', 'relate', 'restore', 'knowledge'], color: '#5db6e6' },
 ];
+
+const NOTHING: string[] = [];
+/** Lights in the field that stand for a memory have `m:` before its id. */
+const memoryOf = (id: string) => (id.startsWith('m:') ? getMemory(id.slice(2)) : undefined);
+const gotOf = (ids: string[]) => ids.flatMap((id) => { const m = getMemory(id); return m ? [{ id, tone: toneOf(m.type) }] : []; });
+const clip = (text: string) => (text.length > 90 ? `${text.slice(0, 90)}…` : text);
 
 function AgentActivity({ action }: { action: ReactNode }) {
   const { data, error } = useActivity();
@@ -88,15 +94,37 @@ function AgentActivity({ action }: { action: ReactNode }) {
   const end = Math.max(clock, Date.parse(all?.[0]?.at ?? '') || 0);
   const from = all?.length ? Math.max(end - 7 * DAY, Math.min(end - 3_600_000, Date.parse(all[all.length - 1].at))) : 0;
 
+  const field = useMemo<BeamData>(
+    () => ({
+      beams: (all ?? []).map((i) => ({ id: i.id, lane: Math.max(0, KINDS.findIndex((k) => k.of.includes(i.kind))), size: i.count })),
+      at: now?.id ?? null,
+      got: gotOf(now?.memoryIds ?? NOTHING),
+    }),
+    [all, now],
+  );
+  const navigate = useNavigate();
+
   return (
     <>
-      <BrainHero
+      <PageHero
         title="Activity"
         size="tall"
-        pose={POSE}
+        piece="beams"
+        data={field}
+        label={`${field.beams.length} beams of light, one for each thing agents did, the newest in front.`}
+        nameOf={(id) => {
+          const m = memoryOf(id);
+          if (m) return clip(m.content);
+          const i = all?.find((x) => x.id === id);
+          return i && <>{describeActivity(i, getMemory).verb}<small>{whoDid(i.actor)}, {ago(i.at)}</small></>;
+        }}
+        onPick={(id) => {
+          const m = id && memoryOf(id);
+          if (m) navigate(`/memories/${m.id}`);
+          else if (id && reel.some((r) => r.id === id)) go(id);
+        }}
         figure={data ? <Count value={data.week.recalls} /> : '–'}
         unit={<>recalls by agents<br />in 7 days</>}
-        replay={now ? { key: now.id, ids: now.memoryIds } : null}
       >
         {now && (
           <div className="ac-reel" key={now.id}>
@@ -124,7 +152,7 @@ function AgentActivity({ action }: { action: ReactNode }) {
         <p className={`ac-now${active.length ? ' is-on' : ''}`}>
           {active.length ? `${names.join(', ')} used it in the last 15 minutes` : last ? `Quiet. The last agent was here ${ago(last.at)}` : data ? 'No agent has used this memory yet' : 'Loading…'}
         </p>
-      </BrainHero>
+      </PageHero>
 
       <div className="pg">
         {error && (
@@ -233,7 +261,7 @@ function useReel(reel: ActivityItem[]) {
 
 function spikeRows(items: ActivityItem[], by: By): SpikeRow[] {
   const t = (i: ActivityItem) => Date.parse(i.at);
-  if (by === 'kind') return KINDS.map((k) => ({ key: k.label, label: k.label, red: k.red, times: items.filter((i) => k.of.includes(i.kind)).map(t) })).filter((r) => r.times.length);
+  if (by === 'kind') return KINDS.map((k) => ({ key: k.label, label: k.label, color: k.color, times: items.filter((i) => k.of.includes(i.kind)).map(t) })).filter((r) => r.times.length);
   const rows = new Map<string, number[]>();
   for (const i of items) {
     const key = by === 'agent' ? whoDid(i.actor) : projectOfItem(i) || NO_PROJECT;
@@ -292,7 +320,7 @@ function ActivityRow({ item, fresh, onReplay }: { item: ActivityItem; fresh: boo
           {item.count > item.memoryIds.length && <p className="ac-meta">The first {item.memoryIds.length} of {item.count}.</p>}
           {onReplay && (
             <button type="button" className="pg-link" onClick={onReplay}>
-              <Icon name="play" /> Show it in the brain
+              <Icon name="play" /> Show it above
             </button>
           )}
         </details>
@@ -334,18 +362,31 @@ function AgentLoop({ action }: { action?: ReactNode }) {
   }, [described]);
   const wm = useMemo(() => [...events].reverse().find((e) => e.kind === 'wm.assembled'), [events]);
   const count = (is: (kind: string) => boolean) => events.filter((e) => is(e.kind)).length;
-  const loaded = (wm?.payload.delivered as string[] | undefined) ?? [];
   const recalled = events.filter((e) => e.kind === 'wm.assembled').reduce((n, e) => n + (Array.isArray(e.payload.delivered) ? e.payload.delivered.length : 0), 0);
+
+  const field = useMemo<BeamData>(
+    () => ({
+      beams: [...described].reverse().map(({ e, stage }) => ({ id: String(e.seq), lane: Math.max(0, STAGES.findIndex((s) => s.key === stage)), size: Array.isArray(e.payload.delivered) ? e.payload.delivered.length : 1 })),
+      at: wm ? String(wm.seq) : null,
+      got: gotOf((wm?.payload.delivered as string[] | undefined) ?? NOTHING),
+    }),
+    [described, wm],
+  );
 
   return (
     <>
-      <BrainHero
+      <PageHero
         title="Inside the brain"
         size="tall"
-        pose={POSE}
+        piece="beams"
+        data={field}
+        label={`${field.beams.length} beams of light, one for each step, the newest in front.`}
+        nameOf={(id) => {
+          const m = memoryOf(id);
+          return m ? clip(m.content) : described.find((d) => String(d.e.seq) === id)?.stage;
+        }}
         figure={<Count value={recalled} />}
         unit={<>memories recalled in<br />{isReplay ? 'the demo replay' : `the last ${events.length} steps`}</>}
-        replay={wm && loaded.length ? { key: String(wm.seq), ids: loaded } : null}
       >
         {latest && (
           <div className="ac-reel" key={latest.e.seq}>
@@ -359,7 +400,7 @@ function AgentLoop({ action }: { action?: ReactNode }) {
         <p className={`ac-now${cfg.on ? ' is-on' : ''}`} title={cfg.hint}>
           <b>{cfg.label}</b> {cfg.hint}
         </p>
-      </BrainHero>
+      </PageHero>
 
       <div className="pg">
         <Section title="The loop" action={action}>

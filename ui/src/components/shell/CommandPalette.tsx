@@ -97,7 +97,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
             <li key={`${it.kind}:${it.id}`}>
               <button type="button" onMouseEnter={() => setActive(i)} onClick={() => run(it)} className={i === active ? 'is-on' : ''}>
                 {it.kind === 'memory' ? (
-                  <Cell id={it.m.id} uses={it.m.accessCount} strength={it.m.weight} off={it.m.status === 'archived'} size={32} />
+                  <Cell type={it.m.type} strength={it.m.weight} off={it.m.status === 'archived'} size={32} />
                 ) : (
                   <span className="cp-mark">
                     <Icon name={it.kind === 'project' ? 'folder' : 'chevron'} />

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { ArrowUpRight, CircleHelp, Maximize2, Minus, Play, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
-import BrainHero from '@/components/brain/BrainHero';
+import PageHero from '@/components/stage/PageHero';
+import type { WorldData } from '@/components/stage/types';
 import { ActionSheet, SheetOption, SheetSection } from '@/components/mobile/ActionSheet';
 import MemoryReader, { readerPeekHeight } from '@/components/mobile/MemoryReader';
 import MemoryDossier from '@/components/memory/MemoryDossier';
@@ -16,6 +17,8 @@ import { describeActivity, whoDid } from '@/lib/activity';
 import { getMemory, type Memory, type MemoryType } from '@/lib/data';
 import { describeEvent, useLiveFeed, useLivePings } from '@/lib/live-events';
 import { mapScope } from '@/lib/map-groups';
+import { SYSTEM_COPY, SYSTEM_ORDER } from '@/studio/systems';
+import { TONE_COLOR } from '@/lib/tones';
 import { RECENT_HOURS, RECENT_LABEL, STRENGTH_LABEL, TYPE_COLOR, TYPE_LABEL, TYPE_ORDER, daysUntilArchive, headlineOf, isRecent, relativeTime, strengthOf } from '@/lib/memory-model';
 import { NO_PROJECT, projectLabel } from '@/lib/projects';
 import { useUiStore } from '@/lib/ui-store';
@@ -26,15 +29,15 @@ import { ButtonLink, Button, Segmented } from '@/studio/kit';
 import './map.css';
 
 const LENSES: { value: TissueLens; label: string }[] = [
-  { value: 'state', label: 'Strength' },
+  { value: 'state', label: 'Recent' },
   { value: 'type', label: 'Kind' },
 ];
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 /**
- * MAP: every memory is a cell in living tissue, one colony per project. Cells
- * fire in their memory's rhythm, links carry the impulses, and a recall lights
- * up what the agent just got. Picking a project opens it up into its kinds of
+ * MAP: every memory is a cell in living tissue, one colony per project. Its
+ * colour is its kind, its light its strength, and a recall lights up what the
+ * agent just got. Picking a project opens it up into its kinds of
  * memory. `?project=` holds the choice (empty for "No project"), `?m=` the
  * memory that is open.
  */
@@ -47,6 +50,7 @@ export default function Home() {
   const project = params.get('project');
   const selectedId = params.get('m');
   const { memories, edges, projects, groupOf, groupedBy } = useMemo(() => mapScope(all, project), [all, project]);
+  const against = useMemo(() => edges.some((e) => e.type === 'contradicts'), [edges]);
   const selected = selectedId ? getMemory(selectedId) : undefined;
 
   const phone = useMedia('(max-width: 900px)');
@@ -196,9 +200,9 @@ export default function Home() {
 
   if (memories.length === 0)
     return project === null || all.memories.length === 0 ? (
-      <BrainHero size="tall" title="No memories yet" note="Once an agent works here, everything it learns shows up as a cell on this map." actions={<ButtonLink to="/connect" variant="primary">Connect an agent</ButtonLink>} />
+      <PageHero size="tall" piece="world" data={DUST} title="No memories yet" note="Once an agent works here, everything it learns shows up as a cell on this map." actions={<ButtonLink to="/connect" variant="primary">Connect an agent</ButtonLink>} />
     ) : (
-      <BrainHero size="tall" title={`Nothing saved ${project ? `in ${project}` : 'outside a project'}`} life={0.6} shown={new Set()} actions={<Button onClick={() => showProject(null)}>Show all projects</Button>} />
+      <PageHero size="tall" title={`Nothing saved ${project ? `in ${project}` : 'outside a project'}`} piece="world" data={DUST} actions={<Button onClick={() => showProject(null)}>Show all projects</Button>} />
     );
 
   const map = (
@@ -334,7 +338,7 @@ export default function Home() {
           }
         >
           <SheetSection title="Colour by">
-            <SheetOption selected={lens === 'state'} onSelect={() => setLens('state')} title="Strength" hint={`Brighter is stronger. Red was recalled, added or changed in the last ${RECENT_HOURS} hours.`} />
+            <SheetOption selected={lens === 'state'} onSelect={() => setLens('state')} title="Recent" hint={`Red was recalled, added or changed in the last ${RECENT_HOURS} hours. The rest show what sort of memory they are.`} />
             <SheetOption selected={lens === 'type'} onSelect={() => setLens('type')} title="Kind" hint="One colour each for lessons, preferences, facts and so on." />
           </SheetSection>
           {(projects.length > 1 || project !== null) && (
@@ -355,7 +359,7 @@ export default function Home() {
           )}
         </ActionSheet>
         <ActionSheet open={sheet === 'help'} onClose={() => setSheet(null)} title="How the map works">
-          <Help lens={lens} groupedBy={groupedBy} archived={stats.archived} kinds={kinds} />
+          <Help lens={lens} groupedBy={groupedBy} archived={stats.archived} kinds={kinds} against={against} />
         </ActionSheet>
       </div>
     );
@@ -395,7 +399,7 @@ export default function Home() {
 
       {pointed && hover && (
         <div className="mp-hover" style={{ left: Math.min(hover.x + 20, window.innerWidth - 560), top: Math.max(8, hover.y - 34) }}>
-          <Cell id={pointed.id} uses={pointed.accessCount} strength={pointed.weight} red={isRecent(pointed, now)} off={pointed.status === 'archived'} size={34} />
+          <Cell type={pointed.type} strength={pointed.weight} red={isRecent(pointed, now)} off={pointed.status === 'archived'} size={34} />
           <div>
             <strong>{headlineOf(pointed)}</strong>
             <small>
@@ -407,7 +411,7 @@ export default function Home() {
 
       {zoom}
       <div className="mp-foot" ref={foot} data-map-chrome="children">
-        <Legend lens={lens} archived={stats.archived} kinds={kinds} />
+        <Legend lens={lens} archived={stats.archived} kinds={kinds} against={against} />
         <Growth memories={memories} playhead={playhead} onPlayhead={setPlayhead} />
       </div>
 
@@ -470,7 +474,7 @@ function Summary({ all, memories, project, onProject, onPick }: { all: Memory[];
   const row = (m: Memory, end: string) => (
     <li key={m.id}>
       <button type="button" className="pg-row" onClick={() => onPick(m.id)}>
-        <Cell id={m.id} uses={m.accessCount} strength={m.weight} red={isRecent(m, now)} />
+        <Cell type={m.type} strength={m.weight} red={isRecent(m, now)} />
         <span className="pg-clamp">{headlineOf(m)}</span>
         <span className="pg-end">{end}</span>
       </button>
@@ -519,7 +523,7 @@ function Summary({ all, memories, project, onProject, onPick }: { all: Memory[];
               <i style={{ background: TYPE_COLOR[t] }} />
               <span>{TYPE_LABEL[t]}</span>
               <b>{n.toLocaleString()}</b>
-              <Fill share={n / active.length} />
+              <Fill share={n / active.length} color={TYPE_COLOR[t]} />
             </li>
           ))}
         </ul>
@@ -528,14 +532,12 @@ function Summary({ all, memories, project, onProject, onPick }: { all: Memory[];
   );
 }
 
-function Legend({ lens, archived = 0, kinds, tall }: { lens: TissueLens; archived?: number; kinds: Set<MemoryType>; tall?: boolean }) {
+function Legend({ lens, archived = 0, kinds, against, tall }: { lens: TissueLens; archived?: number; kinds: Set<MemoryType>; /** Some links say that one memory corrects another. */ against?: boolean; tall?: boolean }) {
   const marks: [string, string][] =
     lens === 'state'
       ? [
-          ['#dce8f8', 'Strong'],
-          ['#a4b8ca', 'Medium'],
-          ['#74879a', 'Weak'],
           ['#fa2f4c', RECENT_LABEL],
+          ...TONE_COLOR.map((c, i): [string, string] => [c, SYSTEM_COPY[SYSTEM_ORDER[i]].small]),
         ]
       : TYPE_ORDER.filter((t) => kinds.has(t)).map((t) => [TYPE_COLOR[t], TYPE_LABEL[t]]);
   return (
@@ -546,12 +548,14 @@ function Legend({ lens, archived = 0, kinds, tall }: { lens: TissueLens; archive
           {label}
         </li>
       ))}
-      <li>
-        <svg width="20" height="8" viewBox="0 0 20 8" aria-hidden="true">
-          <path d="M1 7Q10-3 19 7" fill="none" stroke="#dce8f8" strokeWidth="1.4" />
-        </svg>
-        Link
-      </li>
+      {([['#e6dfd6', 'Link'], ...(against ? [['#fa2f4c', 'Correction']] : [])] as const).map(([c, label]) => (
+        <li key={label}>
+          <svg width="20" height="8" viewBox="0 0 20 8" aria-hidden="true">
+            <path d="M1 7Q10-3 19 7" fill="none" stroke={c} strokeWidth="1.4" />
+          </svg>
+          {label}
+        </li>
+      ))}
       {archived > 0 && (
         <li>
           <i style={{ background: '#46525e' }} />
@@ -562,15 +566,15 @@ function Legend({ lens, archived = 0, kinds, tall }: { lens: TissueLens; archive
   );
 }
 
-function Help({ lens, groupedBy, archived, kinds }: { lens: TissueLens; groupedBy: 'project' | 'kind'; archived: number; kinds: Set<MemoryType> }) {
+function Help({ lens, groupedBy, archived, kinds, against }: { lens: TissueLens; groupedBy: 'project' | 'kind'; archived: number; kinds: Set<MemoryType>; against: boolean }) {
   return (
     <div className="mp-help">
       <p>
         Every cell is one memory. {groupedBy === 'project' ? 'Memories of one project live together. Tap its name to open it up into kinds of memory.' : 'Memories of one kind live together. Tap the name to fly there.'} The strongest sit in the middle.
       </p>
-      <p>A cell fires more often the more often agents recalled it. One that was never recalled stays silent. When an agent recalls something while you watch, a red wave leaves those cells.</p>
+      <p>The brighter a cell, the stronger the memory. When an agent recalls something while you watch, a red wave leaves those cells.</p>
       <h3>Colours</h3>
-      <Legend lens={lens} archived={archived} kinds={kinds} tall />
+      <Legend lens={lens} archived={archived} kinds={kinds} against={against} tall />
       <h3>Moving around</h3>
       <ul>
         <li>
@@ -586,6 +590,9 @@ function Help({ lens, groupedBy, archived, kinds }: { lens: TissueLens; groupedB
     </div>
   );
 }
+
+/** A place with nothing in it yet. */
+const DUST: WorldData = { id: '', lights: [], ringed: false, formed: 0, moons: 0 };
 
 function useMedia(query: string): boolean {
   const [on, setOn] = useState(() => window.matchMedia(query).matches);

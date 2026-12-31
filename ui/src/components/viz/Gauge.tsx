@@ -6,6 +6,13 @@ const TICKS = 48;
 /** Open at the bottom. */
 const SWEEP = 270;
 
+/** The ticks get hotter as the dial fills: [start, end] in RGB. */
+const RAMP = { gold: [[168, 96, 22], [255, 200, 92]], red: [[150, 28, 52], [255, 62, 88]] } as const;
+const heat = (red: boolean | undefined, k: number) => {
+  const [a, b] = RAMP[red ? 'red' : 'gold'];
+  return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * k)).join()})`;
+};
+
 /** A number that counts to its value when it comes into view and glides when it changes. */
 export function Count({ value, digits = 0, suffix = '' }: { value: number; digits?: number; suffix?: string }) {
   const [ref, seen] = useSeen<HTMLSpanElement>();
@@ -38,7 +45,7 @@ export function Gauge({ value, max = 1, label, note, children, red, size }: { va
             const on = Math.min(1, Math.max(0, lit - i));
             const tip = share > 0 && i === head;
             const r0 = tip ? 43 : 46;
-            return <line key={i} x1={60 + Math.cos(a) * r0} y1={60 + Math.sin(a) * r0} x2={60 + Math.cos(a) * 56} y2={60 + Math.sin(a) * 56} className={tip ? 'tip' : undefined} style={{ opacity: 0.14 + on * (0.34 + 0.52 * (i / TICKS)) }} />;
+            return <line key={i} x1={60 + Math.cos(a) * r0} y1={60 + Math.sin(a) * r0} x2={60 + Math.cos(a) * 56} y2={60 + Math.sin(a) * 56} className={tip ? 'tip' : undefined} style={on ? { stroke: heat(red, i / TICKS), opacity: tip ? 1 : 0.2 + 0.8 * on } : undefined} />;
           })}
         </svg>
         <div className="vz-dial-in">{children}</div>
@@ -52,12 +59,12 @@ export function Gauge({ value, max = 1, label, note, children, red, size }: { va
 }
 
 /** A small ring for a row: how full, at a glance. The number belongs next to it. */
-export function Ring({ share, red, size = 26 }: { share: number; red?: boolean; size?: number }) {
+export function Ring({ share, red, color, size = 26 }: { share: number; red?: boolean; color?: string; size?: number }) {
   const [ref, seen] = useSeen<SVGSVGElement>();
   const at = useGlide(Math.min(1, Math.max(0, share)), seen, 900);
   const c = 2 * Math.PI * 10;
   return (
-    <svg ref={ref} className={`vz-ring${red ? ' is-red' : ''}`} viewBox="0 0 26 26" width={size} height={size} aria-hidden="true">
+    <svg ref={ref} className={`vz-ring${red ? ' is-red' : ''}`} viewBox="0 0 26 26" width={size} height={size} style={color && !red ? { color } : undefined} aria-hidden="true">
       <circle cx="13" cy="13" r="10" />
       <circle cx="13" cy="13" r="10" className="on" strokeDasharray={`${at * c} ${c}`} transform="rotate(-90 13 13)" />
       <circle cx="13" cy="13" r={1.6 + 3 * at} className="heart" />
@@ -66,11 +73,11 @@ export function Ring({ share, red, size = 26 }: { share: number; red?: boolean; 
 }
 
 /** A bar that fills. For a share of a known whole. */
-export function Fill({ share, red }: { share: number; red?: boolean }) {
+export function Fill({ share, red, color }: { share: number; red?: boolean; color?: string }) {
   const [ref, seen] = useSeen<HTMLSpanElement>();
   return (
     <span ref={ref} className={`vz-fill${red ? ' is-red' : ''}`} aria-hidden="true">
-      <i style={{ transform: `scaleX(${seen ? Math.min(1, Math.max(0, share)) : 0})` }} />
+      <i style={{ transform: `scaleX(${seen ? Math.min(1, Math.max(0, share)) : 0})`, background: red ? undefined : color }} />
     </span>
   );
 }

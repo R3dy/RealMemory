@@ -3,10 +3,10 @@ import { loadAnatomy, type BrainAnatomy } from '@/lib/brain-anatomy';
 import { placeMemories } from '@/lib/brain-places';
 import type { Memory } from '@/lib/data';
 import { systemOf, type SystemKey } from '@/studio/systems';
-import { BrainScene, REST, type Arc, type Insets, type Light, type Pose } from './brain-scene';
+import { BrainScene, type Insets, type Light } from './brain-scene';
 
 export interface BrainHandle {
-  /** Back to how the brain rests on this page. */
+  /** Back to how the brain rests. */
   rest: () => void;
   /** Light up a recall. Returns how long that takes, in ms. */
   showRecall: (ids: string[], quiet?: boolean) => number;
@@ -29,23 +29,14 @@ export interface BrainLabel {
 export interface BrainViewProps {
   memories: Memory[];
   labels?: BrainLabel[];
-  /** How the brain rests on this page. Keep the object stable. */
-  pose?: Pose;
   /** Light up only these. `null` is all. */
   shown?: ReadonlySet<string> | null;
-  /** Make these stand out. */
-  marked?: ReadonlySet<string> | null;
-  /** Other strengths than today's. */
-  strengths?: ((id: string) => number) | null;
-  arcs?: Arc[] | null;
   /** Turn here, unless a memory is focused. */
   lookAt?: [number, number, number] | null;
   /** The memory to turn to and mark. */
   focusId?: string | null;
   /** Only show what was saved by then (ms). */
   until?: number | null;
-  /** 0 when the service is stopped. */
-  life?: number;
   insets: Insets;
   still: boolean;
   onPick?: (id: string | null) => void;
@@ -57,7 +48,7 @@ export interface BrainViewProps {
 
 const TONE: Record<SystemKey, number> = { episodic: 0, semantic: 1, procedural: 2, working: 0 };
 
-/** One scene for the whole app: a page borrows it. */
+/** One scene, kept while you visit other pages, so coming back is instant. */
 let engine: BrainScene | null = null;
 let loadedAnatomy: BrainAnatomy | null = null;
 
@@ -72,7 +63,7 @@ function borrow(): BrainScene {
 
 /** React around the brain scene: its place on the page, its data and the labels that point into it. */
 const BrainView = forwardRef<BrainHandle, BrainViewProps>(function BrainView(
-  { memories, labels = NONE, pose = REST, shown = null, marked = null, strengths = null, arcs = null, lookAt = null, focusId = null, until = null, life = 1, insets, still, onPick, onTurned, onReady, onFailed },
+  { memories, labels = NONE, shown = null, lookAt = null, focusId = null, until = null, insets, still, onPick, onTurned, onReady, onFailed },
   ref,
 ) {
   const host = useRef<HTMLDivElement>(null);
@@ -130,15 +121,8 @@ const BrainView = forwardRef<BrainHandle, BrainViewProps>(function BrainView(
     if (anatomy) scene.current?.setLights(lights, placeMemories(memories, anatomy.anchors));
   }, [anatomy, lights, memories]);
   useEffect(() => scene.current?.setShown(shown), [shown, anatomy, lights]);
-  useEffect(() => scene.current?.setMarked(marked), [marked, anatomy, lights]);
-  useEffect(() => scene.current?.setStrengths(strengths), [strengths, anatomy, lights]);
   useEffect(() => scene.current?.setUntil(until), [until, anatomy, lights]);
-  useEffect(() => scene.current?.setLife(life), [life]);
   useEffect(() => scene.current?.setInsets(insets), [insets]);
-  useEffect(() => {
-    if (arcs && anatomy) scene.current?.showArcs(arcs);
-  }, [arcs, anatomy, lights]);
-  useEffect(() => scene.current?.setRest(pose), [pose]);
   useEffect(() => {
     if (lookAt) scene.current?.lookAt(lookAt);
     else scene.current?.rest();

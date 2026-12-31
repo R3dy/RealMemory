@@ -1,32 +1,31 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import BrainHero from '@/components/brain/BrainHero';
-import type { Pose } from '@/components/brain/brain-scene';
-import Section from '@/components/brain/Section';
+import PageHero from '@/components/stage/PageHero';
+import Section from '@/components/stage/Section';
 import { Columns } from '@/components/viz/Columns';
 import { Curve } from '@/components/viz/Curve';
 import { Count, Fill, Gauge, Ring } from '@/components/viz/Gauge';
-import { getDataSourceInfo, getMetrics, type Metric } from '@/lib/data';
-import { archiveLine, daysUntilArchive, halfLifeDays, headlineOf, neverFades, projectedWeight, strengthOf } from '@/lib/memory-model';
+import { getDataSourceInfo, getMetrics, isBooting, type Metric } from '@/lib/data';
+import { archiveLine, daysUntilArchive, halfLifeDays, headlineOf, strengthOf } from '@/lib/memory-model';
 import { useUiStore } from '@/lib/ui-store';
 import { useMemories } from '@/lib/use-memories';
 import { useStudio } from '@/studio/api';
 import Icon from '@/studio/Icon';
+import MemoryDialog from '@/studio/MemoryDialog';
 import { ago, type ServiceStatus } from '@/studio/service-api';
 import { useNow } from '@/lib/use-now';
 
 /**
  * MEMORY HEALTH: what gets used, what is weak, what gets archived next and
  * what waits for a person. Everything is counted from the stored memories.
- * The forecast follows the store's own rule for forgetting, and the brain
- * shows the day you point at. What an agent measured about itself only shows
+ * The forecast follows the store's own rule for forgetting, and the
+ * hourglass lets fall what is gone by the day you point at. What an agent measured about itself only shows
  * when an agent reported it; there is no overall score, because nothing here
  * measures one.
  */
 
 const EMPTY: Metric = { metric_name: '', count: 0, sum: 0, avg: 0, latest: 0, latest_at: '', series: [] };
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
-const POSE: Pose = { yaw: 0.75, pitch: 0.2, zoom: 1.02 };
 const BINS = 20;
 const PLAY_MS = 7000;
 
@@ -36,6 +35,7 @@ export default function Health() {
   const [day, setDay] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [bin, setBin] = useState<string | null>(null);
+  const [opened, setOpened] = useState<string | null>(null);
 
   const h = useMemo(() => {
     const active = memories.filter((m) => m.status === 'active');
@@ -83,35 +83,28 @@ export default function Health() {
     return () => cancelAnimationFrame(raf);
   }, [playing, h.span]);
 
-  // Whole days, so the brain is not asked for a new picture on every frame.
+  // Whole days, so the picture is not asked for something new on every frame.
   const at = day === null ? null : Math.round(day);
-  const strengths = useMemo(() => {
-    if (at === null) return null;
-    return (id: string) => {
-      const m = h.byId.get(id);
-      return !m ? 0 : neverFades(m) ? m.weight : projectedWeight(m.weight, at);
-    };
-  }, [at, h]);
-  const shown = useMemo(() => {
-    if (at !== null) return new Set(h.active.filter((m) => h.left.get(m.id)! > at).map((m) => m.id));
-    if (bin === null) return null;
-    return new Set(h.active.filter((m) => Math.min(BINS - 1, Math.floor(m.weight * BINS)) === Number(bin)).map((m) => m.id));
-  }, [at, bin, h]);
+  const lit = useMemo(() => (bin === null || at !== null ? null : new Set(h.active.filter((m) => Math.min(BINS - 1, Math.floor(m.weight * BINS)) === Number(bin)).map((m) => m.id))), [at, bin, h]);
+  const grains = useMemo(() => memories.map((m) => ({ id: m.id, strength: m.weight, archived: m.status === 'archived', until: h.left.get(m.id) ?? 0 })), [memories, h]);
+  const glass = useMemo(() => ({ grains, day: at ?? 0, lit }), [grains, at, lit]);
   const remaining = at === null ? 0 : h.active.filter((m) => h.left.get(m.id)! > at).length;
   const share = h.active.length ? h.recalled / h.active.length : 0;
   const ticks = [0, h.span / 2, h.span];
+  const empty = !memories.length && !isBooting();
 
   return (
     <>
-      <BrainHero
-        title="Memory health"
-        pose={POSE}
+      <PageHero
+        title={empty ? 'No memories yet' : 'Memory health'}
         size="tall"
-        shown={shown}
-        strengths={strengths}
-        figure={at !== null ? remaining.toLocaleString() : bin !== null ? h.bins[Number(bin)].toLocaleString() : <Count value={share * 100} suffix="%" />}
+        piece="hourglass"
+        data={glass}
+        label={`An hourglass with one grain for each memory. ${h.active.length.toLocaleString()} above that agents get, ${h.archived.toLocaleString()} below that are archived.`}
+        onPick={(id) => id && setOpened(id)}
+        figure={at !== null ? remaining.toLocaleString() : bin !== null ? h.bins[Number(bin)].toLocaleString() : h.active.length ? <Count value={share * 100} suffix="%" /> : undefined}
         unit={at !== null ? <>left in {plural(at, 'day', 'days')} if none is used</> : bin !== null ? <>with a strength of {strengthRange(Number(bin))}</> : 'of memories have been recalled'}
-        note={at === null && bin === null && h.active.length > 0 ? `${h.recalled.toLocaleString()} of ${h.active.length.toLocaleString()}. The other ${(h.active.length - h.recalled).toLocaleString()} have never come up.` : undefined}
+        note={at === null && bin === null && h.active.length > 0 ? `${h.recalled.toLocaleString()} of ${h.active.length.toLocaleString()}. The other ${(h.active.length - h.recalled).toLocaleString()} have never come up.` : !empty ? undefined : 'Each one becomes a grain in this glass: above while agents get it, below once it is archived.'}
       >
         {h.active.length > 0 && (
           <div className="hl-forecast">
@@ -134,7 +127,7 @@ export default function Health() {
             />
           </div>
         )}
-      </BrainHero>
+      </PageHero>
 
       <div className="pg">
         <Section
@@ -197,6 +190,7 @@ export default function Health() {
 
         <Measured />
       </div>
+      <MemoryDialog id={opened} onClose={() => setOpened(null)} />
     </>
   );
 }

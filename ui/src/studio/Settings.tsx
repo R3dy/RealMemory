@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router';
-import BrainHero from '@/components/brain/BrainHero';
+import PageHero from '@/components/stage/PageHero';
 import { Axon } from '@/components/viz/Axon';
 import { Count, Gauge } from '@/components/viz/Gauge';
 import { Heartbeat, type Beat } from '@/components/viz/Heartbeat';
@@ -59,7 +59,7 @@ const SECTIONS = [
 /** SETTINGS: service health and control, automatic start, brain identity, models, remote access, maintenance, diagnostics. */
 export default function Settings() {
   return (
-    <NeedsService title="Settings">
+    <NeedsService title="Settings" piece="gyro">
       <SettingsPage />
     </NeedsService>
   );
@@ -168,8 +168,11 @@ function SettingsPage() {
   };
 
   const { beats, ms } = usePulse();
+  const lastBeat = beats[beats.length - 1]?.at ?? 0;
   const down = life.kind === 'restarting' || life.kind === 'stopped' || life.kind === 'restart-slow';
   const away = life.kind === 'running' && !!svc.error;
+  const stands = down || away;
+  const machine = useMemo(() => ({ running: !stands, beat: lastBeat }), [stands, lastBeat]);
   const title = life.kind === 'running' ? (away ? 'The service is not responding' : st ? 'RealMemory is running' : 'Checking the service…') : LIFE_TITLE[life.kind];
   const note =
     life.kind === 'running'
@@ -180,7 +183,7 @@ function SettingsPage() {
           : undefined
       : lifeNote(life, svc.host);
   const hero = (
-    <BrainHero title={title} note={note} life={down || away ? 0 : 1} size="low" className="is-settings">
+    <PageHero title={title} note={note} className="is-settings" piece="gyro" data={machine} label={down || away ? 'The machine that keeps the brain running stands still.' : 'The machine that keeps the brain running. Its core pulses with every answer.'}>
       <div className="set-pulse">
         <Heartbeat beats={beats} />
         <span>{ms === null ? 'No answer' : ms === undefined ? 'Listening…' : `Last answer took ${ms < 1 ? 'under 1' : Math.round(ms)} ms`}</span>
@@ -197,7 +200,7 @@ function SettingsPage() {
           )}
         </div>
       )}
-    </BrainHero>
+    </PageHero>
   );
 
   if (life.kind !== 'running') {

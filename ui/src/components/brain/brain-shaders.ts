@@ -79,7 +79,6 @@ export const SHELL_FRAG = /* glsl */ `
   ${COMMON}
   ${HEAT}
   uniform float uGrow;
-  uniform float uLife;
   varying float vDepth;
   varying vec3 vNormal;
   varying vec3 vView;
@@ -93,7 +92,7 @@ export const SHELL_FRAG = /* glsl */ `
     float level = (vPos.y + 80.0) / 160.0;
     float front = uGrow * 1.35 - 0.1;
     float made = smoothstep(front, front - 0.10, level);
-    float edge = exp(-pow((level - front) * 26.0, 2.0)) * step(uGrow, 0.999);
+    float edge = exp(-(level - front) * (level - front) * 676.0) * step(uGrow, 0.999);
 
     float open = smoothstep(0.85, 0.12, vDepth);
     vec3 key = normalize(vec3(-0.55, 0.70, 0.48));
@@ -116,7 +115,6 @@ export const SHELL_FRAG = /* glsl */ `
     c += RED * heat * (0.045 + 0.20 * lit * open + 0.62 * rim * open);
     float body = 0.70 + 0.24 * rim;
     c = c * made + (STEEL * 0.5 + BONE * 0.5) * edge * (0.3 + rim) * 0.8;
-    c *= 0.34 + 0.66 * uLife;
     gl_FragColor = vec4(c, body * made);
   }
 `;
@@ -140,7 +138,7 @@ export const FIBRE_VERT = /* glsl */ `
     vec3 d = normalize(normalMatrix * aDir);
     // Threads shine where they run across the light, like silk.
     float along = dot(d, normalize(vec3(-0.45, 0.75, 0.55)));
-    vSheen = pow(1.0 - along * along, 3.0);
+    vSheen = pow(max(1.0 - along * along, 0.0), 3.0);
     vNear = clamp((modelViewMatrix * vec4(position, 1.0)).z - (modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).z, -80.0, 80.0) / 160.0 + 0.5;
     gl_Position = projectionMatrix * mv;
   }
@@ -152,7 +150,6 @@ export const FIBRE_FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uMotion;
   uniform float uGrow;
-  uniform float uLife;
   varying float vAlong;
   varying float vSeed;
   varying float vSheen;
@@ -163,7 +160,7 @@ export const FIBRE_FRAG = /* glsl */ `
     float reach = uGrow * 1.7 - vSeed * 0.5;
     float back = 1.0 - vAlong;
     float grown = smoothstep(reach, reach - 0.08, back);
-    float tip = exp(-pow((back - reach) * 18.0, 2.0)) * step(uGrow, 0.999);
+    float tip = exp(-(back - reach) * (back - reach) * 324.0) * step(uGrow, 0.999);
     float drift = uMotion * pow(0.5 + 0.5 * sin((vAlong * 1.6 + vSeed * 7.0) * 6.2831 - uTime * 0.7), 10.0);
     // Where they bundle up on the way to the stem they would burn out: thin them.
     float bundle = 1.0 - 0.82 * smoothstep(0.35, 0.95, vAlong);
@@ -171,7 +168,7 @@ export const FIBRE_FRAG = /* glsl */ `
     float heat = heatAt(vPos, 13.0);
     vec3 c = mix(GLASS, RED * 1.25, smoothstep(-20.0, 85.0, vPos.x) * 0.55) * base * (1.05 + drift * 1.0);
     c = mix(c, RED * (base * 4.5 + 0.02), clamp(heat, 0.0, 1.0) * 0.9);
-    c = c * grown * (0.25 + 0.75 * uLife) + BONE * tip * 0.5;
+    c = c * grown + BONE * tip * 0.5;
     gl_FragColor = vec4(c, 1.0);
   }
 `;
@@ -196,10 +193,7 @@ export const LIGHT_VERT = /* glsl */ `
   attribute float aPicked;
   attribute float aFlash;
   attribute float aTone;
-  attribute float aMark;
-  uniform float uLife;
   varying float vBright;
-  varying float vMark;
   varying float vRed;
   varying vec3 vTone;
   varying float vRing;
@@ -219,7 +213,8 @@ export const LIGHT_VERT = /* glsl */ `
     float swept = 0.0;
     if (uWave > 0.0) {
       float age = uTime - uWave;
-      swept = exp(-pow((distance(position, uWaveFrom) - age * 150.0) / 13.0, 2.0)) * smoothstep(1.6, 1.0, age);
+      float off = (distance(position, uWaveFrom) - age * 150.0) / 13.0;
+      swept = exp(-off * off) * smoothstep(1.6, 1.0, age);
     }
     float since = uTime - aPicked;
     float picked = aPicked > 0.0 && since > 0.0 && uUntil > 1.0e12 ? 1.0 : 0.0;
@@ -227,15 +222,13 @@ export const LIGHT_VERT = /* glsl */ `
     float flashAge = uTime - aFlash;
     float flash = flashAge > 0.0 ? exp(-flashAge * 1.1) : 0.0;
 
-    vMark = aMark;
-
     float breathe = 1.0 + uMotion * 0.10 * sin(uTime * 0.9 + aTurn * 90.0);
     float quiet = (1.0 - 0.86 * aDim) * (1.0 - 0.30 * uPicking * (1.0 - picked) * step(1.0e12, uUntil)) * mix(1.0, 0.25, aArchived);
     vRed = clamp(picked + flash, 0.0, 1.0);
-    vBright = on * saved * (quiet * (0.55 + 1.25 * aStrength) * (0.45 + 0.75 * near) * breathe + spark * 1.4 + fresh * 1.1 + swept * 0.9 + aMark * 0.8 + picked * 0.9 + pop * 2.0 + flash * 2.0) * (0.12 + 0.88 * uLife);
+    vBright = on * saved * (quiet * (0.55 + 1.25 * aStrength) * (0.45 + 0.75 * near) * breathe + spark * 1.4 + fresh * 1.1 + swept * 0.9 + picked * 0.9 + pop * 2.0 + flash * 2.0);
     vTone = aTone < 0.5 ? ICE : (aTone < 1.5 ? GOLD : BONE);
     vRing = picked > 0.5 ? since : (flash > 0.02 ? flashAge : -1.0);
-    float size = (4.3 + 5.8 * aStrength) * uSize * (1.0 + 0.7 * spark + 0.5 * swept + 0.9 * aMark + 1.1 * picked + 1.5 * pop + 1.4 * flash);
+    float size = (4.3 + 5.8 * aStrength) * uSize * (1.0 + 0.7 * spark + 0.5 * swept + 1.1 * picked + 1.5 * pop + 1.4 * flash);
     // Room for the glow around the core.
     gl_PointSize = clamp(size * 3.6 * uPx * (uView / -mv.z), 2.0, 160.0);
     gl_Position = projectionMatrix * mv;
@@ -248,7 +241,6 @@ export const LIGHT_FRAG = /* glsl */ `
   varying float vRed;
   varying vec3 vTone;
   varying float vRing;
-  varying float vMark;
   void main() {
     if (vBright < 0.004) discard;
     float d = length(gl_PointCoord * 2.0 - 1.0);
@@ -260,7 +252,6 @@ export const LIGHT_FRAG = /* glsl */ `
       float r = 0.25 + vRing * 0.85;
       ring = smoothstep(0.05, 0.0, abs(d - r)) * exp(-vRing * 2.2) * 0.8;
     }
-    ring += vMark * smoothstep(0.045, 0.0, abs(d - 0.46)) * 0.55;
     vec3 c = mix(vTone, RED, vRed);
     vec3 heart = mix(mix(vTone, BONE, 0.42) * 1.25, vec3(1.0, 0.52, 0.50), vRed);
     gl_FragColor = vec4((heart * core + c * glow + c * ring) * vBright, 1.0);
@@ -273,8 +264,6 @@ export const PATH_VERT = /* glsl */ `
   attribute float aSide;
   attribute float aAlong;
   attribute float aLane;
-  attribute float aRed;
-  varying float vRed;
   varying float vAlong;
   varying float vSide;
   varying float vLane;
@@ -282,7 +271,6 @@ export const PATH_VERT = /* glsl */ `
     vAlong = aAlong;
     vSide = aSide;
     vLane = aLane;
-    vRed = aRed;
     vec4 a = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
     vec4 b = projectionMatrix * modelViewMatrix * vec4(aNext, 1.0);
     vec2 d = (b.xy / b.w - a.xy / a.w) * uScreen;
@@ -300,7 +288,6 @@ export const PATH_FRAG = /* glsl */ `
   varying float vAlong;
   varying float vSide;
   varying float vLane;
-  varying float vRed;
   void main() {
     float t = uTime - uStart - vLane * 0.16;
     if (t < 0.0) discard;
@@ -313,9 +300,8 @@ export const PATH_FRAG = /* glsl */ `
     float beam = exp(-vSide * vSide * 26.0);
     float halo = exp(-vSide * vSide * 4.0) * 0.22;
     float ends = smoothstep(0.0, 0.05, vAlong);
-    vec3 ink = mix(STEEL * 0.8, RED, vRed);
-    vec3 c = ink * (beam * 0.34 + halo * 0.25) * drawn;
-    c += (ink + mix(vec3(0.25), vec3(0.35, 0.22, 0.20), vRed) * beam) * (beam + halo) * tail * 1.5 * drawn;
+    vec3 c = RED * (beam * 0.34 + halo * 0.25) * drawn;
+    c += (RED + vec3(0.35, 0.22, 0.20) * beam) * (beam + halo) * tail * 1.5 * drawn;
     gl_FragColor = vec4(c * ends, 1.0);
   }
 `;

@@ -4,7 +4,7 @@
  * always give the same picture.
  */
 import type { Memory } from './data';
-import { hash } from './firing';
+import { hash } from './hash';
 import type { GroupOf } from './map-groups';
 import { packCircles } from './pack';
 

@@ -127,7 +127,7 @@ export function backdrop(): HTMLCanvasElement {
       const x = r + next() * (s - r * 2);
       const y = r + next() * (s - r * 2);
       g.globalAlpha = 0.1 + next() * 0.16;
-      g.drawImage(haze(i % 6 === 0 ? '#8a1c33' : '#36536b'), x - r, y - r, r * 2, r * 2);
+      g.drawImage(haze(i % 3 === 0 ? '#9c1c36' : i % 3 === 1 ? '#5a3416' : '#1f4a66'), x - r, y - r, r * 2, r * 2);
     }
   });
 }

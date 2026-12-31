@@ -31,23 +31,6 @@ export interface Light {
   tone: number;
 }
 
-/** Where the brain is looked at from. */
-export interface Pose {
-  yaw: number;
-  pitch: number;
-  zoom: number;
-  /** Scene coordinates to look at; the middle when left out. */
-  at?: [number, number, number];
-}
-
-/** A glowing line inside the brain. */
-export interface Arc {
-  from: string | [number, number, number];
-  to: string | [number, number, number];
-  /** 0 steel, 1 red. */
-  red: number;
-}
-
 export interface Insets {
   top: number;
   right: number;
@@ -71,7 +54,7 @@ export interface SceneEvents {
 }
 
 /** Side view, turned a little towards the viewer. */
-export const REST: Pose = { yaw: 0.42, pitch: 0.16, zoom: 1 };
+const REST = { yaw: 0.42, pitch: 0.16 };
 const FOV = 26;
 /** Half the size of the brain, for fitting: length and height. */
 const HALF = { w: 90, h: 70 };
@@ -79,7 +62,7 @@ const PATH_STEPS = 44;
 /** As many as the server lists for one recall. */
 const MAX_PATHS = 20;
 const INTRO_S = 2.6;
-/** How fast lights change when a page shows other memories. */
+/** How fast lights dim when only some memories are shown. */
 const FADE = 5;
 
 const smooth = (now: number, to: number, rate: number, dt: number) => now + (to - now) * (1 - Math.exp(-rate * dt));
@@ -100,8 +83,6 @@ export class BrainScene {
     uPx: { value: 1 },
     /** Keeps a light the same size compared with the brain, in a low header as on a full page. */
     uView: { value: 430 },
-    /** 1 awake, 0 out: the service stopped. */
-    uLife: { value: 1 },
   };
   private readonly lightMat: THREE.ShaderMaterial;
   private readonly pathMat: THREE.ShaderMaterial;
@@ -116,8 +97,6 @@ export class BrainScene {
   private paths: THREE.Mesh | null = null;
   /** Light attributes on their way to a new value. */
   private readonly fading = new Map<string, Float32Array>();
-  private restPose: Pose = REST;
-  private life = 1;
   private callouts: Callout[] = [];
   private labelBoxes: { x: number; y: number; w: number; h: number }[] = [];
   private reticle: HTMLElement | null = null;
@@ -152,6 +131,7 @@ export class BrainScene {
   /** The recall on screen and when its first memory lights up. */
   private recall: { ids: string[]; at: number } = { ids: [], at: 0 };
   private drag: { x: number; y: number; id: number; moved: boolean; t: number } | null = null;
+  private dragged = false;
 
   private host: HTMLElement | null = null;
   private events: SceneEvents | null = null;
@@ -163,6 +143,7 @@ export class BrainScene {
     el.style.display = 'block';
     // Sideways turns the brain, up and down still scrolls the page.
     el.style.touchAction = 'pan-y';
+    el.style.setProperty('-webkit-tap-highlight-color', 'transparent');
 
     this.backdrop = new THREE.ShaderMaterial({ vertexShader: BACKDROP_VERT, fragmentShader: BACKDROP_FRAG, depthTest: false, depthWrite: false, uniforms: { uCentre: { value: new THREE.Vector2(0.5, 0.5) }, uAspect: { value: 1 }, uRadius: { value: 0.6 }, uGrow: this.shared.uGrow } });
     const sky = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.backdrop);
@@ -183,15 +164,15 @@ export class BrainScene {
     el.addEventListener('pointerdown', this.onDown);
     el.addEventListener('pointermove', this.onMove);
     el.addEventListener('pointerup', this.onUp);
+    el.addEventListener('click', this.onClick);
     el.addEventListener('pointercancel', this.onCancel);
     el.addEventListener('wheel', this.onWheel, { passive: false });
     document.addEventListener('visibilitychange', this.wake);
 
   }
 
-  /** Move into this place in the page. The brain glides there from where it was on screen. */
+  /** Move into this place in the page. */
   attach(host: HTMLElement, events: SceneEvents): void {
-    const was = this.host ? { box: this.host.getBoundingClientRect(), fit: this.fit, shift: { ...this.shift }, height: this.height } : this.left;
     this.detach();
     this.host = host;
     this.events = events;
@@ -208,24 +189,12 @@ export class BrainScene {
     // Always measure and draw anew here, also when this place has the size of the last one.
     this.width = 0;
     this.resize();
-    if (was && this.born) {
-      const box = host.getBoundingClientRect();
-      const middle = (b: { left: number; top: number; width: number; height: number }) => ({ x: b.left + b.width / 2, y: b.top + b.height / 2 });
-      const a = middle(was.box);
-      const b = middle(box);
-      this.shift = { x: was.shift.x + b.x - a.x, y: was.shift.y + b.y - a.y };
-      this.fit = (was.fit * this.height) / was.height;
-    }
     this.wake();
   }
-
-  /** Where the brain was when the last page let go of it. */
-  private left: { box: DOMRect; fit: number; shift: { x: number; y: number }; height: number } | null = null;
 
   /** Leave the page. Everything it showed is forgotten, the brain itself stays loaded. */
   detach(host = this.host): void {
     if (!host || host !== this.host) return;
-    if (host.isConnected) this.left = { box: host.getBoundingClientRect(), fit: this.fit, shift: { ...this.shift }, height: this.height };
     this.observers.forEach((o) => o.disconnect());
     this.observers = [];
     this.renderer.domElement.remove();
@@ -236,12 +205,8 @@ export class BrainScene {
     this.reticle = null;
     this.focused = null;
     this.setShown(null);
-    this.setMarked(null);
-    this.setStrengths(null);
     this.setUntil(null);
     this.clearRecall();
-    this.setLife(1);
-    this.restPose = REST;
     this.wake();
   }
 
@@ -323,7 +288,6 @@ export class BrainScene {
     // Minutes since the first save: seconds since 1970 do not fit a 32-bit float.
     attr('aSaved', 1, (i) => (lights[i].savedAt - base) / 60_000);
     attr('aDim', 1, () => 0);
-    attr('aMark', 1, () => 0);
     attr('aTone', 1, (i) => lights[i].tone);
     attr('aPicked', 1, () => 0);
     attr('aFlash', 1, () => -100);
@@ -342,27 +306,6 @@ export class BrainScene {
   /** Dim every memory that is not in the set. `null` shows them all. */
   setShown(ids: ReadonlySet<string> | null): void {
     this.fade('aDim', (l) => (ids && !ids.has(l.id) ? 1 : 0));
-  }
-
-  /** Make these stand out, without moving the brain. */
-  setMarked(ids: ReadonlySet<string> | null): void {
-    this.fade('aMark', (l) => (ids?.has(l.id) ? 1 : 0));
-  }
-
-  /** Show other strengths than today's, such as those in a month. `null` is today. */
-  setStrengths(of: ((id: string) => number) | null): void {
-    this.fade('aStrength', (l) => (of ? of(l.id) : l.strength));
-  }
-
-  /** 1 awake, 0 out. */
-  setLife(life: number): void {
-    this.life = life;
-  }
-
-  /** Where the brain rests on this page. */
-  setRest(p: Pose): void {
-    this.restPose = p;
-    if (!this.focused) this.rest();
   }
 
   private fade(name: string, value: (l: Light) => number): void {
@@ -427,11 +370,13 @@ export class BrainScene {
     const { at } = this.recall;
     const known = this.recall.ids.filter((id) => this.index.has(id)).slice(0, MAX_PATHS);
     const rank = new Map(known.map((id, i) => [id, i]));
-    this.fill('aPicked', (l) => (rank.has(l.id) ? at + rank.get(l.id)! * 0.16 : 0));
+    // Without motion they are simply there.
+    const gap = this.still ? 0 : 0.16;
+    this.fill('aPicked', (l) => (rank.has(l.id) ? at + rank.get(l.id)! * gap : 0));
     this.lightMat.uniforms.uPicking.value = known.length ? 1 : 0;
     this.hot = [];
     this.heat(known, at, Infinity);
-    this.drawPaths(known.map((id, i) => ({ from: this.placeOf(id)!, to: this.front(i + 1), red: 1 })), at + 0.35);
+    this.drawPaths(known.map((id, i) => ({ from: this.placeOf(id), to: this.front(i + 1) })), this.still ? at - 60 : at + 0.35);
     return known.length;
   }
 
@@ -441,23 +386,10 @@ export class BrainScene {
     this.lightRecall();
   }
 
-  /** Lines between memories, or from a memory to a point. They draw themselves in order. */
-  showArcs(arcs: Arc[]): void {
-    const end = (e: Arc['from']) => (typeof e === 'string' ? this.placeOf(e) : e);
-    this.drawPaths(
-      arcs.flatMap((a) => {
-        const from = end(a.from);
-        const to = end(a.to);
-        return from && to ? [{ from, to, red: a.red }] : [];
-      }),
-      this.shared.uTime.value + 0.1,
-    );
-  }
-
   /** Where a memory sits. */
-  placeOf(id: string): [number, number, number] | null {
-    const i = this.index.get(id);
-    return i === undefined ? null : [this.places[i * 3], this.places[i * 3 + 1], this.places[i * 3 + 2]];
+  private placeOf(id: string): [number, number, number] {
+    const i = this.index.get(id)! * 3;
+    return [this.places[i], this.places[i + 1], this.places[i + 2]];
   }
 
   private heat(ids: string[], from: number, until: number): void {
@@ -472,7 +404,7 @@ export class BrainScene {
     return [a[k], a[k + 1], a[k + 2]];
   }
 
-  private drawPaths(lines: { from: [number, number, number]; to: [number, number, number]; red: number }[], start: number): void {
+  private drawPaths(lines: { from: [number, number, number]; to: [number, number, number] }[], start: number): void {
     if (this.paths) {
       this.brain.remove(this.paths);
       this.paths.geometry.dispose();
@@ -486,7 +418,6 @@ export class BrainScene {
     const side = new Float32Array(verts);
     const along = new Float32Array(verts);
     const lane = new Float32Array(verts);
-    const red = new Float32Array(verts);
     const idx: number[] = [];
     lines.forEach((l, p) => {
       const from = new THREE.Vector3(...l.from);
@@ -505,7 +436,6 @@ export class BrainScene {
           side[v] = s * 2 - 1;
           along[v] = k / (n - 1);
           lane[v] = p;
-          red[v] = l.red;
         }
         if (k < n - 1) {
           const v = (p * n + k) * 2;
@@ -519,7 +449,6 @@ export class BrainScene {
     g.setAttribute('aSide', new THREE.BufferAttribute(side, 1));
     g.setAttribute('aAlong', new THREE.BufferAttribute(along, 1));
     g.setAttribute('aLane', new THREE.BufferAttribute(lane, 1));
-    g.setAttribute('aRed', new THREE.BufferAttribute(red, 1));
     g.setIndex(idx);
     this.pathMat.uniforms.uStart.value = start;
     this.paths = new THREE.Mesh(g, this.pathMat);
@@ -549,7 +478,7 @@ export class BrainScene {
       // Towards it, but never past the side view: from behind, a brain is a round blob that no longer fits.
       // A memory on the far half shows through the glass.
       const want = -Math.atan2(at[0], Math.abs(at[2]));
-      this.toYaw = this.nearest(this.restPose.yaw + THREE.MathUtils.clamp((want - this.restPose.yaw) * 0.62, -0.55, 0.5));
+      this.toYaw = this.nearest(REST.yaw + THREE.MathUtils.clamp((want - REST.yaw) * 0.62, -0.55, 0.5));
     }
     this.toPitch = THREE.MathUtils.clamp(0.1 + at[1] * 0.004, -0.3, 0.5);
     // A wide stage is already filled from top to bottom: coming closer would run into the timeline.
@@ -586,10 +515,10 @@ export class BrainScene {
 
   rest(): void {
     this.focused = null;
-    this.toYaw = this.nearest(this.restPose.yaw);
-    this.toPitch = this.restPose.pitch;
-    this.toZoom = this.restPose.zoom;
-    this.toTarget.fromArray(this.restPose.at ?? [0, 0, 0]);
+    this.toYaw = this.nearest(REST.yaw);
+    this.toPitch = REST.pitch;
+    this.toZoom = 1;
+    this.toTarget.set(0, 0, 0);
     this.spin = 0;
   }
 
@@ -723,7 +652,6 @@ export class BrainScene {
     this.shift.x = smooth(this.shift.x, this.toShift.x, 4, dt);
     this.shift.y = smooth(this.shift.y, this.toShift.y, 4, dt);
     this.fit = smooth(this.fit, this.toFit, 4, dt);
-    this.shared.uLife.value = smooth(this.shared.uLife.value, this.life, 1.6, dt);
     this.stepFades(dt);
     this.target.lerp(this.toTarget, 1 - Math.exp(-3.1 * dt));
 
@@ -740,7 +668,7 @@ export class BrainScene {
 
   private draw(): void {
     const t = this.shared.uTime.value;
-    const sway = this.still ? 0 : this.shared.uLife.value;
+    const sway = this.still ? 0 : 1;
     const settle = this.still ? 0 : (1 - this.shared.uGrow.value) ** 3;
     this.brain.rotation.set(this.pitch + sway * Math.sin(t * 0.21) * 0.035, this.yaw + sway * Math.sin(t * 0.16) * 0.17 - settle * 1.1, 0);
     this.brain.updateMatrixWorld();
@@ -832,12 +760,15 @@ export class BrainScene {
   private onUp = (e: PointerEvent) => {
     const d = this.drag;
     this.drag = null;
+    this.dragged = !!d?.moved;
     this.renderer.domElement.style.cursor = 'grab';
-    if (!d || d.moved) {
-      if (d && e.timeStamp - d.t > 80) this.spin = 0;
-      return;
-    }
-    this.events?.onPick(this.pick(e));
+    if (d?.moved && e.timeStamp - d.t > 80) this.spin = 0;
+  };
+
+  // On the click, not on the finger going up: a phone sends the click after that, and
+  // it would land on, and close, whatever the pick has just opened under the finger.
+  private onClick = (e: MouseEvent) => {
+    if (!this.dragged) this.events?.onPick(this.pick(e as PointerEvent));
   };
 
   private onCancel = () => {

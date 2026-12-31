@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import BrainHero from '@/components/brain/BrainHero';
-import type { Pose } from '@/components/brain/brain-scene';
-import Section from '@/components/brain/Section';
+import PageHero from '@/components/stage/PageHero';
+import type { TreeData } from '@/components/stage/types';
+import Section from '@/components/stage/Section';
 import { Count, Gauge } from '@/components/viz/Gauge';
-import { REGION_POINT } from '@/lib/brain-regions';
+import { useUiStore } from '@/lib/ui-store';
 import Icon from './Icon';
 import { command, useStudio } from './api';
 import { Badge, Button, ConfirmDialog, EmptyState, InlineStatus, inCode, Notice, Switch } from './kit';
@@ -16,13 +16,10 @@ import { useAction } from './use-action';
 
 const PAGE = 20;
 
-/** Turned so the back of the brain faces you: that is where what it learned by doing sits. */
-const POSE: Pose = { yaw: 1.02, pitch: 0.2, zoom: 1.02 };
-
 /** LEARNING: what the brain noticed by itself in agents' sessions, how well it does, and the switch for it. */
 export default function Learning() {
   return (
-    <NeedsService title="Learning">
+    <NeedsService title="Learning" piece="tree">
       <LearningPage />
     </NeedsService>
   );
@@ -32,31 +29,48 @@ function LearningPage() {
   const r = useStudio<LearningStatus>('/api/service/learning', { pollMs: 5000 });
   const d = r.data;
   const lessons = useMemo(() => (d?.lessons ?? []).filter((l) => l.stage === 'confirmed').sort((a, b) => (b.lastSeen ?? '').localeCompare(a.lastSeen ?? '')), [d]);
-  const saved = lessons.flatMap((l) => l.memoryId ?? []).join(' ');
   const [over, setOver] = useState<string | null>(null);
-  const marked = useMemo(() => (saved ? new Set(saved.split(' ')) : null), [saved]);
-  const nSaved = saved ? saved.split(' ').length : 0;
+  // A fruit you tap opens its lesson below.
+  const [picked, setPicked] = useState<string | null>(null);
+  const data = useMemo<TreeData | undefined>(
+    () =>
+      d
+        ? {
+            leaves: d.sessions,
+            fruits: lessons.map((l) => ({ id: l.id, size: l.times })),
+            fallen: d.lessons.filter((l) => l.stage === 'quiet').map((l) => ({ id: l.id, size: l.times })),
+            awake: d.enabled,
+            at: over ?? picked,
+          }
+        : undefined,
+    [d, lessons, over, picked],
+  );
+  const nameOf = (id: string) => {
+    const text = d?.lessons.find((l) => l.id === id)?.text ?? '';
+    return text.length > 90 ? `${text.slice(0, 90)}…` : text;
+  };
   return (
     <>
-      <BrainHero
+      <PageHero
         title="Learning"
         figure={d ? <Count value={lessons.length} /> : ''}
         unit={d ? (lessons.length === 1 ? 'mistake it learned from' : 'mistakes it learned from') : ''}
         note={d ? (d.actionsKept ? `Noticed by itself in ${d.actionsKept.toLocaleString()} actions from ${d.sessions.toLocaleString()} ${d.sessions === 1 ? 'session' : 'sessions'}.` : 'It learns by itself from what goes wrong in your agents\' sessions.') : undefined}
-        pose={POSE}
-        marked={marked}
-        focusId={over}
-        life={d && !d.enabled ? 0.55 : 1}
-        labels={nSaved ? [{ key: 'saved', label: `${nSaved} saved`, note: nSaved === 1 ? 'as a memory' : 'as memories', at: REGION_POINT.procedural, className: 'bh-tag at-br' }] : undefined}
+        size="tall"
+        piece="tree"
+        data={data}
+        label={d ? `A tree with ${d.sessions.toLocaleString()} leaves, one for each session it read, and ${lessons.length.toLocaleString()} fruits, one for each mistake it learned from.` : ''}
+        nameOf={nameOf}
+        onPick={setPicked}
       >
         {d && <SwitchRow d={d} refresh={r.refresh} />}
-      </BrainHero>
+      </PageHero>
       <div className="pg">
         {r.error && <Notice tone="error" title="Couldn't load this">{r.error}</Notice>}
         {d?.error && <Notice tone="error" title="It could not read the sessions">{d.error}</Notice>}
         {d?.state === 'starting' && <Starting d={d} />}
         {d?.enabled && d.state === 'watching' && <Score d={d} />}
-        {d?.enabled && <Lessons d={d} active={lessons} refresh={r.refresh} onPoint={setOver} />}
+        {d?.enabled && <Lessons d={d} active={lessons} refresh={r.refresh} onPoint={setOver} picked={picked} />}
         {d && <Kept d={d} refresh={r.refresh} />}
       </div>
     </>
@@ -114,8 +128,9 @@ function Score({ d }: { d: LearningStatus }) {
   );
 }
 
-function Lessons({ d, active, refresh, onPoint }: { d: LearningStatus; active: LearnedLesson[]; refresh: () => void; onPoint: (id: string | null) => void }) {
-  const [shown, setShown] = useState(PAGE);
+function Lessons({ d, active, refresh, onPoint, picked }: { d: LearningStatus; active: LearnedLesson[]; refresh: () => void; onPoint: (id: string | null) => void; picked: string | null }) {
+  const [more, setShown] = useState(PAGE);
+  const shown = Math.max(more, active.findIndex((l) => l.id === picked) + 1);
   const quiet = d.lessons.filter((l) => l.stage === 'quiet');
   if (!d.lessons.length) {
     if (d.state === 'starting') return null;
@@ -130,11 +145,11 @@ function Lessons({ d, active, refresh, onPoint }: { d: LearningStatus; active: L
       <Section title="Lessons" count={active.length} note="Each mistake was made by at least two sessions. Agents see these when they call get_context or check_action.">
         <ul className="lr-list pg-enter">
           {active.slice(0, shown).map((l) => (
-            <LessonRow key={l.id} l={l} refresh={refresh} onPoint={onPoint} />
+            <LessonRow key={l.id} l={l} refresh={refresh} onPoint={onPoint} picked={picked === l.id} />
           ))}
         </ul>
         {active.length > shown && (
-          <button type="button" className="pg-link" onClick={() => setShown((n) => n + PAGE)}>
+          <button type="button" className="pg-link" onClick={() => setShown(shown + PAGE)}>
             Show {Math.min(PAGE, active.length - shown)} more
           </button>
         )}
@@ -143,7 +158,7 @@ function Lessons({ d, active, refresh, onPoint }: { d: LearningStatus; active: L
         <Section title="Gone quiet" count={quiet.length} note="Their warnings were wrong too often. They come back only when they prove right again.">
           <ul className="lr-list is-quiet">
             {quiet.map((l) => (
-              <LessonRow key={l.id} l={l} refresh={refresh} onPoint={onPoint} />
+              <LessonRow key={l.id} l={l} refresh={refresh} onPoint={onPoint} picked={picked === l.id} />
             ))}
           </ul>
         </Section>
@@ -206,13 +221,23 @@ function Verdicts({ right, wrong }: { right: number; wrong: number }) {
   );
 }
 
-function LessonRow({ l, refresh, onPoint }: { l: LearnedLesson; refresh: () => void; onPoint: (id: string | null) => void }) {
+function LessonRow({ l, refresh, onPoint, picked }: { l: LearnedLesson; refresh: () => void; onPoint: (id: string | null) => void; picked: boolean }) {
   const act = useAction();
   const [asking, setAsking] = useState(false);
   const [open, setOpen] = useState(false);
+  const [was, setWas] = useState(false);
+  if (picked !== was) {
+    setWas(picked);
+    if (picked) setOpen(true);
+  }
+  const row = useRef<HTMLLIElement>(null);
+  const { reducedMotion } = useUiStore();
+  useEffect(() => {
+    if (picked) row.current?.scrollIntoView({ block: 'start', behavior: reducedMotion ? 'auto' : 'smooth' });
+  }, [picked, reducedMotion]);
   const judged = l.right + l.wrong;
   return (
-    <li className={open ? 'is-open' : undefined} onPointerEnter={(e) => e.pointerType === 'mouse' && l.memoryId && onPoint(l.memoryId)} onPointerLeave={() => onPoint(null)}>
+    <li ref={row} className={open ? 'is-open' : undefined} onPointerEnter={(e) => e.pointerType === 'mouse' && onPoint(l.id)} onPointerLeave={() => onPoint(null)}>
       <button type="button" className="lr-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <span className="lr-times">
           <Count value={l.times} />

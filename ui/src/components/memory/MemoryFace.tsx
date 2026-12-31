@@ -14,9 +14,9 @@ const times = (n: number) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n.toLoca
 export function MemoryNeuron({ m, links, height }: { m: Facts; links: { key: string; red: boolean }[]; height?: number }) {
   return (
     <figure className="mm-neuron">
-      <Neuron id={m.id} uses={m.accessCount} strength={m.weight} links={links} off={m.status === 'archived'} height={height} />
+      <Neuron key={m.id} id={m.id} type={m.type} used={m.accessCount > 0} strength={m.weight} links={links} off={m.status === 'archived'} height={height} />
       <figcaption>
-        <span>{m.accessCount ? `Recalled ${times(m.accessCount)}` : 'Never recalled, so it never fires'}</span>
+        <span>{m.accessCount ? `Recalled ${times(m.accessCount)}` : 'Never recalled'}</span>
         <span>{links.length ? `${links.length} ${links.length === 1 ? 'link' : 'links'}` : 'No links'}</span>
       </figcaption>
     </figure>

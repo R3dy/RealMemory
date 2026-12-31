@@ -36,7 +36,7 @@ function StrengthText({ row }: { row: LibraryRow }) {
   );
 }
 
-const cellOf = (r: LibraryRow, size?: number) => <Cell id={r.m.id} uses={r.m.accessCount} strength={r.m.weight} red={r.strength === 'weak'} off={r.strength === 'archived'} size={size} />;
+const cellOf = (r: LibraryRow, size?: number) => <Cell type={r.m.type} strength={r.m.weight} red={r.strength === 'weak'} off={r.strength === 'archived'} size={size} />;
 
 const fullDate = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 

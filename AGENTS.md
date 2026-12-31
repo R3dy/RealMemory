@@ -73,8 +73,9 @@ Commit the rebuilt output with the source change.
 | `src/browser/server.ts` | localhost HTTP server, static files, read API |
 | `src/browser/local-api.ts` | studio read endpoints and the guarded command path |
 | `ui/` | Vite + React 19 + Tailwind UI. `ui/src/studio/` is Brain Studio, Knowledge (the map in `KnowledgeMap.tsx`, placed by the pure `ui/src/lib/knowledge-layout.ts`), Lab and the service pages (`Onboard`, `Projects`, `Connect`, `Settings`); `ui/src/pages/` are Memories, Map, Activity (`Brain.tsx`) and Memory health |
-| `ui/src/components/brain/` | the living brain. One three.js scene (`brain-scene.ts`) for the whole app; each page borrows it through `BrainHero`. Every light is a stored memory: `lib/brain-places.ts` decides where it sits, `lib/firing.ts` how often it fires (from its recall count, never at random). It must work without WebGL (still picture) and with reduced motion |
-| `ui/src/components/viz/` | the moving graphs (gauges, curves, spikes, heartbeat, colonies, nerve cells). `motion.ts` has the shared timing and `useCanvas`; draw through it, because it resets the canvas every frame (some WebKit builds need that) |
+| `ui/src/components/brain/` | the brain on the Overview, and only there. Every light is a stored memory; `lib/brain-places.ts` decides where it sits. Calm on purpose: nothing blinks in a loop, only a real recall lights up |
+| `ui/src/components/stage/` | the 3D picture at the top of every other page, a different one each (`pieces/`: helix = Memories, tree = Learning, crystals = Knowledge, maze = Evaluations, beams = Activity, planets and world = Projects, plug = Connect, gyro = Settings, hourglass = Memory health). `stage.ts` is the one shared WebGL canvas, `PageHero` puts a piece on a page, `kit.ts` and `glsl.ts` have the shared parts. A piece shows the page's own data and is used through `spots()` (tap, hover, names). It must work with reduced motion, free what it builds, and needs a still picture in `ui/public/studio/still/<piece>.webp` for devices without WebGL |
+| `ui/src/components/viz/` | the graphs (gauges, curves, spikes, heartbeat, nerve cells). They build up once and then rest. `motion.ts` has the shared timing and `useCanvas`; draw through it, because it resets the canvas every frame (some WebKit builds need that) |
 | `ui/src/pages/Home.tsx`, `ui/src/components/tissue/` | the Map: plain Canvas 2D, laid out by the pure `lib/tissue-layout.ts` |
 | `ui/src/studio/BrainStudio.tsx` | the Overview. `lib/memory-timeline.ts` counts its timeline |
 | `scripts/brain-asset/build.py` | rebuilds `ui/public/studio/brain.bin` (surface, fibres, places) from the MNI template; `brain-notice.txt` must ship beside it |
@@ -116,7 +117,11 @@ Commit the rebuilt output with the source change.
    ones in `server.ts` and give new file types a MIME type.
 10. **Brand**: RealHax palette (canvas `#131A20`, steel `#CDD7DC`, red
     `#FA2F4C`, ember `#AB2B41`, bone `#F4F2EE`), Bricolage Grotesque headings,
-    Inter, JetBrains Mono. No blue, purple or mint category colors.
+    Inter, JetBrains Mono. Memories have one colour per kind on every page
+    (`lib/tones.ts`, `TYPE_COLOR`): what happened is ice `#5DB6E6`, what is true
+    is gold `#FFB23E`, how to do things is bone. Red is kept for what was just
+    recalled and what needs a person. No purple, no mint. Write the name beside
+    the colour, never the colour alone.
 11. Keep TSDoc on exported symbols.
 12. **Words on screen must be true.** People act on them. Before you add or
     touch a label, option, number or sentence in the UI:

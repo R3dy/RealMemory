@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import BrainHero from '@/components/brain/BrainHero';
-import { Axon } from '@/components/viz/Axon';
+import PageHero from '@/components/stage/PageHero';
+import type { WorldData } from '@/components/stage/types';
 import { Count, Gauge } from '@/components/viz/Gauge';
 import { initDataSource } from '@/lib/data';
+import { toneOf } from '@/lib/tones';
 import { useMemories } from '@/lib/use-memories';
 import Icon from './Icon';
 import { apiBase, command, getJSON, useStudio } from './api';
@@ -51,7 +52,7 @@ function defaultsFor(kind: ProjectInfo['kind'], name: string) {
  */
 export default function Onboard() {
   return (
-    <NeedsService title="Add a project">
+    <NeedsService title="Add a project" piece="world">
       <Wizard />
     </NeedsService>
   );
@@ -100,8 +101,7 @@ function Wizard() {
   const [include, setInclude] = useState<Record<string, boolean>>({ 'AGENTS.md': true, 'SOUL.md': true, 'CLAUDE.md': true });
   const [openFile, setOpenFile] = useState<string | null>(null);
   const [showCurrent, setShowCurrent] = useState<string | null>(null);
-  const { host, status } = useService();
-  const brainName = status?.brain.brainName ?? 'This brain';
+  const { host } = useService();
   const [written, setWritten] = useState<{ written: string[]; backups: string[]; marker: string } | null>(null);
 
   useEffect(() => {
@@ -207,7 +207,12 @@ function Wizard() {
     }, running ? Math.max(0, loadedAt.current + LIGHTS_MS - Date.now()) : 0);
     return () => window.clearTimeout(t);
   }, [stored, running]);
-  const shown = useMemo(() => (projectId ? new Set(memories.filter((m) => m.projectId === projectId).map((m) => m.id)) : null), [memories, projectId]);
+  // The planet forms as the work goes on: dust while you choose, molten while it learns, whole when it is done.
+  const formed = finished ? 1 : preview ? 0.94 : jobId ? 0.42 + (pct / 100) * 0.46 : 0.05 + step * 0.08;
+  const world = useMemo<WorldData>(
+    () => ({ id: name || 'new', lights: projectId ? memories.filter((m) => m.projectId === projectId && m.status === 'active').map((m) => ({ id: m.id, tone: toneOf(m.type), strength: m.weight })) : [], ringed: finished, formed, moons: 0 }),
+    [memories, projectId, name, finished, formed],
+  );
   const title = scan?.detection.project ? `Update ${scan.detection.project.name}` : 'Add a project';
   const addPref = () => {
     if (!customPref.trim()) return;
@@ -218,29 +223,27 @@ function Wizard() {
 
   return (
     <>
-      <BrainHero
+      <PageHero
         back={{ to: '/projects', label: 'Projects' }}
         title={finished ? `${name} is ready` : title}
         note={finished ? undefined : <>Teach RealMemory a codebase, docs folder or any folder on {host}. Nothing in the folder changes until you approve the instruction files at the end.</>}
-        shown={shown}
+        piece="world"
+        data={world}
+        label={finished ? `${name} as a finished planet with ${world.lights.length} lights, one per memory.` : 'A planet that is still forming out of dust.'}
       >
-        <div>
-          <Axon
-            steps={STEPS.length}
-            done={finished ? STEPS.length : preview ? STEPS.length - 0.35 : jobId ? STEPS.length - 0.65 : step}
-            state={running ? 'firing' : finished ? 'linked' : 'growing'}
-            from={<Icon name="folder" />}
-            to={<Icon name="brain" />}
-            fromLabel={name || 'Folder'}
-            toLabel={brainName}
-          />
-          {!finished && (
+        {!finished && (
+          <div>
+            <ol className="ob-steps" aria-hidden="true">
+              {STEPS.map((s, i) => (
+                <li key={s} className={i < step ? 'is-done' : i === step ? 'is-on' : undefined} />
+              ))}
+            </ol>
             <p className="set-step" aria-live="polite">
               Step {step + 1} of {STEPS.length}: <strong>{STEPS[step]}</strong>
             </p>
-          )}
-        </div>
-      </BrainHero>
+          </div>
+        )}
+      </PageHero>
       <div className="pg">
     <div className="ui-page ui-narrow" ref={pageRef}>
       {error && <Notice tone="error" title="Something went wrong">{error}</Notice>}

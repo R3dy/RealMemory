@@ -1,10 +1,9 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import BrainHero from '@/components/brain/BrainHero';
-import type { Arc, Pose } from '@/components/brain/brain-scene';
+import PageHero from '@/components/stage/PageHero';
 import { ActionSheet } from '@/components/mobile/ActionSheet';
 import { Count, Gauge } from '@/components/viz/Gauge';
-import { REGION_POINT } from '@/lib/brain-regions';
+import { toneOf } from '@/lib/tones';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { getProjectName, type Memory } from '@/lib/data';
 import { NO_TOPIC, type Layer, type MapDot, type MapNode } from '@/lib/knowledge-layout';
@@ -14,12 +13,13 @@ import { showResult } from '@/lib/utils';
 import { canCommand, command, useStudio, type Capabilities, type ConsolidationRun, type Knowledge as Rule, type KnowledgeDetail } from './api';
 import { demoRules } from './demo';
 import StudioDialog from './Dialog';
+import { TONE_COLOR } from '@/lib/tones';
 import KnowledgeMap, { Glyph, type Correction, type Selection } from './KnowledgeMap';
 import { Button, Details, EmptyState, inCode, Notice, Segmented, Skeleton } from './kit';
 import MemoryDialog from './MemoryDialog';
 import { ProjectChoice } from './ProjectChoice';
 import { ago, type LearnedLesson, type LearningStatus, type PublicSettings, type ServiceStatus } from './service-api';
-import { fmtDate, fmtTime } from './systems';
+import { SYSTEM_COPY, SYSTEM_ORDER, fmtDate, fmtTime } from './systems';
 import { useProjectChoice } from './use-project-choice';
 import './knowledge.css';
 
@@ -32,8 +32,6 @@ const STAND_LABEL: Record<Layer, string> = { belief: 'Believed', doubt: 'In doub
 /** What became of a rule that is no longer open. */
 const GONE_LABEL: Partial<Record<Rule['status'], string>> = { superseded: 'Replaced by a newer version', rejected: 'Wrong', retired: 'No longer used' };
 const FIRST = 5;
-/** Seen from the front left: evidence runs forward to where rules form. */
-const POSE: Pose = { yaw: 0.02, pitch: 0.24, zoom: 1.02 };
 
 const layerOf = (k: Rule): Layer => k.standing?.stand ?? (k.status === 'active' ? 'belief' : k.status === 'needs_review' ? 'doubt' : 'hunch');
 const restsOn = (k: Rule) => {
@@ -114,33 +112,32 @@ export default function Knowledge() {
   ) : null;
   const loading = live && !list.data && !list.error;
 
-  // --- the brain shows what is picked: its evidence lights up and runs to the rule
-  const behind = useMemo(() => (memory ? [memory.id] : rule && !lesson ? restsOn(rule) : []).filter((id) => byId.has(id)), [memory, rule, lesson, byId]);
-  const own = lesson?.memoryId ?? (memory ? null : rule?.memoryId ?? null);
-  const against = useMemo(() => new Set(corrections.filter((c) => c.to === rule?.id || c.to === memory?.id || behind.includes(c.to)).map((c) => c.from)), [corrections, rule, memory, behind]);
-  const marked = useMemo(() => {
-    const on = new Set([...behind, ...against, ...(own && byId.has(own) ? [own] : [])]);
-    return on.size ? on : null;
-  }, [behind, against, own, byId]);
-  const arcs = useMemo<Arc[] | null>(() => {
-    if (memory || !behind.length) return null;
-    const to: Arc['to'] = own && byId.has(own) && !behind.includes(own) ? own : REGION_POINT.working;
-    return [...behind.map((id) => ({ from: id, to, red: 0 })), ...[...against].map((id) => ({ from: id, to, red: 1 }))];
-  }, [memory, behind, against, own, byId]);
+  // --- the crystals: one per rule and lesson, on a ground of memories
+  const stones = useMemo(
+    () => ({
+      rules: nodes.map((n) => ({ id: n.key, stage: ({ belief: 'believed', doubt: 'doubt', hunch: 'hunch' } as const)[n.layer], support: n.sessions, lesson: n.shape === 'lesson' })),
+      ground: memories.filter((m) => m.status === 'active').map((m) => ({ id: m.id, tone: toneOf(m.type), strength: m.weight })),
+      at: kParam,
+    }),
+    [nodes, memories, kParam],
+  );
+  const nameOf = useCallback((id: string) => nodes.find((n) => n.key === id)?.title, [nodes]);
   const count = (l: Layer) => nodes.filter((n) => n.layer === l).length;
   const believed = count('belief');
 
   return (
     <>
-      <BrainHero
+      <PageHero
         title="Knowledge"
         figure={loading ? '' : <Count value={believed} />}
         unit={loading ? '' : believed === 1 ? 'thing it believes' : 'things it believes'}
         note="It believes a rule once separate sessions show it, and doubts it the moment something behind it is corrected."
-        pose={POSE}
-        marked={marked}
-        arcs={arcs}
-        onPick={(id) => id && select({ kind: 'memory', id })}
+        size="tall"
+        piece="crystals"
+        data={stones}
+        label="Crystals growing out of the memories. Each one is something the brain concluded: tall and red is believed, gold is a mistake it learned from, cracked is in doubt, small and clear is a hunch."
+        nameOf={nameOf}
+        onPick={(id) => select(id ? { kind: 'node', key: id } : null)}
         actions={live ? <Button icon="sparkles" onClick={() => setLooking(true)}>Look for rules now</Button> : undefined}
       >
         {!loading && (
@@ -159,17 +156,24 @@ export default function Knowledge() {
             </div>
           </dl>
         )}
-      </BrainHero>
+      </PageHero>
       <div className="pg km-page">
         {list.error && <Notice tone="error" title="Couldn’t load the rules">{list.error}</Notice>}
         <div className="km-grid">
           <section className="km-main" aria-label="Rules">
             <div className="km-bar">
               <Segmented name="knowledge-view" label="Show as" value={view} onChange={setView} options={[{ value: 'map', label: 'Map' }, { value: 'list', label: 'List' }]} />
-              {view === 'map' && lessons.length > 0 && (
+              {view === 'map' && (
                 <ul className="km-legend" aria-label="What the marks mean">
-                  <li><Glyph layer="belief" shape="rule" size={16} /> Rule</li>
-                  <li><Glyph layer="belief" shape="lesson" size={16} /> Learned from failed commands, bigger with more sessions</li>
+                  {lessons.length > 0 && (
+                    <>
+                      <li><Glyph layer="belief" shape="rule" size={16} /> Rule</li>
+                      <li><Glyph layer="belief" shape="lesson" size={16} /> Learned from failed commands, bigger with more sessions</li>
+                    </>
+                  )}
+                  {TONE_COLOR.map((c, i) => (
+                    <li key={c}><i style={{ background: c }} /> {SYSTEM_COPY[SYSTEM_ORDER[i]].small}</li>
+                  ))}
                 </ul>
               )}
             </div>

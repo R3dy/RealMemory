@@ -105,3 +105,17 @@ a.pg-row:hover strong, button.pg-row:hover strong { color: #fff; }
 /* stopped: the lights go out */
 .bh-stage canvas { transition: filter 1.8s ease, opacity 1.8s ease; }
 .bh.is-out .bh-stage canvas { filter: grayscale(1); opacity: .4; }
+
+/* the picture */
+.st-canvas { position: absolute; inset: 0; cursor: grab; opacity: 0; transition: opacity .7s ease; }
+.is-ready .st-canvas { opacity: 1; }
+.st-canvas canvas { outline: none; }
+.st-tag { position: absolute; left: 0; top: 0; z-index: 2; width: max-content; max-width: 44vw; margin: 9px 0 0 8px; padding: 4px 8px 5px; border-radius: 9px; background: #07090cb8; text-align: left; font: 500 13px/1.25 'Inter', sans-serif; color: #f4f2ee; text-shadow: 0 0 10px #07090c, 0 0 4px #07090c; pointer-events: none; }
+.st-tag small { display: block; font-size: 12px; font-weight: 400; color: #a9b5bc; font-variant-numeric: tabular-nums; }
+button.st-tag { pointer-events: auto; }
+.st-tag { transition: opacity .3s; }
+.st-tag.is-under { opacity: 0; pointer-events: none; }
+@media (min-width: 901px) {
+  /* The strand runs on behind the filters: let it end before them. */
+  .bh.rm-lib-hero .st-canvas { mask-image: linear-gradient(90deg, transparent 42%, #000 60%); }
+}

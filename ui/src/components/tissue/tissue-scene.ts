@@ -1,15 +1,16 @@
 /**
  * The Map: every memory is a cell in living tissue, one colony per project (or
- * kind). Cells fire in their own memory's rhythm, links carry the impulses,
- * and a recall lights up what the agent just got. Zoom in and the cells show
+ * kind). Its colour is its kind and its light its strength. The tissue breathes
+ * slowly; the only thing that flashes is what an agent just recalled. Zoom in and the cells show
  * their branches, then what they say. Drawn on a plain canvas, so it needs no
  * graphics card. Nothing here is random.
  */
 import type { GraphEdge, Memory } from '@/lib/data';
-import { NEVER, firingOf, hash, type Firing } from '@/lib/firing';
+import { hash } from '@/lib/hash';
 import { claim, type LabelBox } from '@/lib/label-boxes';
 import { TYPE_COLOR, headlineOf, isRecent } from '@/lib/memory-model';
 import { SPACING, type TissueLayout } from '@/lib/tissue-layout';
+import { TONE_COLOR, toneOf } from '@/lib/tones';
 import { backdrop, branches, glow, haze, soma } from './cell-art';
 
 export type TissueLens = 'state' | 'type';
@@ -45,14 +46,12 @@ interface Cell {
   strength: number;
   recent: boolean;
   archived: boolean;
-  fire: Firing;
   turn: number;
   shape: number;
   phase: number;
   /** On screen in the last frame. */
   sx: number;
   sy: number;
-  heat: number;
   lines: string[] | null;
   wide: number;
 }
@@ -61,12 +60,12 @@ interface Link {
   from: Cell;
   to: Cell;
   bend: number;
+  /** One of the two says the other is wrong. */
+  against: boolean;
 }
 
 const RED = '#fa2f4c';
-const LIGHT = '#dce8f8';
-const MIDDLE = '#a4b8ca';
-const DIM = '#74879a';
+const LIGHT = '#e6dfd6';
 const GONE = '#46525e';
 
 /** Cell with its branches, in map units. */
@@ -91,6 +90,8 @@ export class TissueScene {
   private links: Link[] = [];
   private layout: TissueLayout = { cells: [], colonies: [], width: 0, height: 0 };
   private names: (TissueName | null)[] = [];
+  /** The colour of each colony: that of the kind it holds most of. */
+  private hue: string[] = [];
   private lens: TissueLens = 'state';
   private selected: string | null = null;
   private near = new Set<string>();
@@ -195,7 +196,6 @@ export class TissueScene {
         strength: m.weight,
         recent: m.status !== 'archived' && isRecent(m, now),
         archived: m.status === 'archived',
-        fire: m.status === 'archived' ? NEVER : firingOf(m.id, m.accessCount),
         lines: null,
         wide: 0,
       };
@@ -213,16 +213,18 @@ export class TissueScene {
           phase: (h & 0xffff) / 10430,
           sx: -1e4,
           sy: -1e4,
-          heat: 0,
         });
     }
     for (const c of this.cells.values()) if (!seen.has(c.id)) c.leaving = true;
     this.layout = layout;
+    const mostly = layout.colonies.map(() => TONE_COLOR.map(() => 0));
+    for (const c of this.cells.values()) if (!c.leaving && mostly[c.group]) mostly[c.group][toneOf(c.m.type)]++;
+    this.hue = mostly.map((n) => TONE_COLOR[n.indexOf(Math.max(...n))]);
     this.links = [];
     for (const e of edges) {
       const from = this.cells.get(e.source);
       const to = this.cells.get(e.target);
-      if (from && to && from !== to) this.links.push({ from, to, bend: hash(e.source + e.target) & 1 ? 0.22 : -0.22 });
+      if (from && to && from !== to) this.links.push({ from, to, bend: hash(e.source + e.target) & 1 ? 0.22 : -0.22, against: e.type === 'contradicts' });
     }
     this.around();
     this.clamp();
@@ -554,8 +556,7 @@ export class TissueScene {
   private colour(c: Cell): string {
     if (c.archived) return GONE;
     if (this.lens === 'type') return TYPE_COLOR[c.m.type];
-    if (c.recent) return RED;
-    return c.strength >= 0.5 ? LIGHT : c.strength >= 0.2 ? MIDDLE : DIM;
+    return c.recent ? RED : TONE_COLOR[toneOf(c.m.type)];
   }
 
   private paint(ms: number): void {
@@ -612,11 +613,11 @@ export class TissueScene {
       const open = ease((t - 0.2 - i * 0.03) / 1.1);
       const r = c.r * s * (still ? 1 : open);
       if (x + r * 1.6 < 0 || x - r * 1.6 > w || y + r * 1.6 < 0 || y - r * 1.6 > h) return;
-      g.globalAlpha = focusing ? 0.35 : 0.8;
-      g.drawImage(haze('#4c6f8d'), x - r * 1.5, y - r * 1.5, r * 3, r * 3);
+      g.globalAlpha = focusing ? 0.2 : 0.5;
+      g.drawImage(haze(this.hue[i] ?? LIGHT), x - r * 1.5, y - r * 1.5, r * 3, r * 3);
       // Its skin, never quite still.
       g.globalAlpha = (focusing ? 0.1 : 0.24) * (still ? 1 : open);
-      g.strokeStyle = '#a9c4da';
+      g.strokeStyle = this.hue[i] ?? LIGHT;
       g.lineWidth = 1;
       g.beginPath();
       const steps = r > 90 ? 64 : 32;
@@ -632,7 +633,7 @@ export class TissueScene {
       g.stroke();
     });
 
-    // Cells: where they are and how hot
+    // Cells: where they are
     const glide = still ? 1 : 1 - Math.exp(-dt * 3.4);
     for (const c of this.cells.values()) {
       const there = !c.leaving && (this.playhead === null || c.created <= this.playhead) && (still || t >= c.born);
@@ -648,17 +649,11 @@ export class TissueScene {
       c.sx = mid.x + (c.x + Math.sin(t * 0.6 + c.phase) * drift - cx) * s * depth + swayX * c.z;
       c.sy = mid.y + (c.y + Math.cos(t * 0.5 + c.phase * 1.7) * drift - cy) * s * depth + swayY * c.z;
       if (there && !c.archived) shown[c.group]++;
-      let heat = 0;
-      if (!still && c.fire.every) {
-        const since = (t + c.fire.offset) % c.fire.every;
-        heat = Math.min(1, since / 0.05) * Math.exp(-since * 3.1);
-      }
-      c.heat = heat;
     }
 
     // Links, and what runs along them. The more there are in view, the fainter each one.
     this.dense = Math.min(1, (36 / Math.max(1, this.links.length)) ** 0.8 * (s / this.frame().s));
-    for (const l of this.links) this.link(l, t, wall, focusing);
+    for (const l of this.links) this.link(l, wall, focusing);
 
     // The branches first, bodies over them
     const readable = Math.min(1, Math.max(0, (SPACING * s - READABLE) / 22));
@@ -679,16 +674,13 @@ export class TissueScene {
       const arms = branches(c.shape, colour, big);
       g.globalAlpha = on * k * level * 0.62;
       g.drawImage(arms, -size, -size, size * 2, size * 2);
-      if (c.heat > 0.05) {
-        g.globalAlpha = on * k * c.heat * 0.85;
-        g.drawImage(branches(c.shape, red ? RED : LIGHT, big), -size * 1.03, -size * 1.03, size * 2.06, size * 2.06);
-      }
       g.restore();
-      const body = this.body(c, found) * k * (1 + 0.22 * c.heat);
-      const halo = body * (3 + 3.2 * c.heat + (red ? 1 : 0) + (found ? 2.4 + (still ? 0 : 0.8 * Math.sin(t * 2.6 + c.phase)) : 0));
-      g.globalAlpha = on * k * Math.min(1, level * (red ? 0.62 : 0.42) + 0.7 * c.heat);
+      const body = this.body(c, found) * k;
+      const breath = still ? 0 : Math.sin(t * 0.8 + c.phase);
+      const halo = body * (3.2 + 0.35 * breath + (red ? 1.4 : 0) + (found ? 2.4 + (still ? 0 : 0.8 * Math.sin(t * 2.6 + c.phase)) : 0));
+      g.globalAlpha = on * k * level * (red ? 0.8 : 0.5);
       g.drawImage(glow(colour), c.sx - halo, c.sy - halo, halo * 2, halo * 2);
-      g.globalAlpha = on * k * Math.min(1, level + c.heat);
+      g.globalAlpha = on * k * level;
       g.drawImage(soma(colour), c.sx - body, c.sy - body, body * 2, body * 2);
       this.recalled(c, wall, body);
     }
@@ -732,7 +724,7 @@ export class TissueScene {
     }
   }
 
-  private link(l: Link, t: number, wall: number, focusing: boolean): void {
+  private link(l: Link, wall: number, focusing: boolean): void {
     const { g } = this;
     const [a, b] = [l.from, l.to];
     const k = Math.min(a.grown, b.grown);
@@ -744,8 +736,8 @@ export class TissueScene {
     if (Math.max(a.sx, b.sx, qx) < 0 || Math.min(a.sx, b.sx, qx) > this.w || Math.max(a.sy, b.sy, qy) < 0 || Math.min(a.sy, b.sy, qy) > this.h) return;
     g.lineCap = 'round';
     for (const [wide, alpha] of [[5, 0.07], [1.5, 0.5]] as const) {
-      g.globalAlpha = k * quiet * alpha * (mine ? 1.6 : this.dense);
-      g.strokeStyle = LIGHT;
+      g.globalAlpha = k * quiet * alpha * (mine ? 1.6 : this.dense * (l.against ? 0.75 : 1));
+      g.strokeStyle = l.against ? RED : LIGHT;
       g.lineWidth = wide;
       g.beginPath();
       g.moveTo(a.sx, a.sy);
@@ -753,7 +745,8 @@ export class TissueScene {
       g.stroke();
     }
     if (this.still) return;
-    const run = (at: number, back: boolean, colour: string) => {
+    // What an agent just got runs on to its neighbours.
+    const run = (at: number, back: boolean) => {
       if (at < 0 || at > 1) return;
       for (let i = 6; i >= 0; i--) {
         const q = at - i * 0.028;
@@ -764,13 +757,12 @@ export class TissueScene {
         const y = v * v * a.sy + 2 * v * u * qy + u * u * b.sy;
         const r = 9 - i;
         g.globalAlpha = k * quiet * (mine ? 1 : 0.3 + 0.7 * this.dense) * (i ? 0.32 * (1 - i / 7) : 1);
-        g.drawImage(glow(colour), x - r, y - r, r * 2, r * 2);
+        g.drawImage(glow(RED), x - r, y - r, r * 2, r * 2);
       }
     };
     for (const [c, back] of [[a, false], [b, true]] as const) {
-      if (c.fire.every) run(((t + c.fire.offset) % c.fire.every) / RUN, back, LIGHT);
       const ping = this.pings.get(c.id);
-      if (ping !== undefined) run((wall - ping) / 1000 / RUN, back, RED);
+      if (ping !== undefined) run((wall - ping) / 1000 / RUN, back);
     }
   }
 

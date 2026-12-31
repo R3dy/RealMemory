@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react';
-import { firingOf } from '@/lib/firing';
 import { along, growCell, type Fibre, type NerveCell, type Point } from '@/lib/nerve-cell';
+import { TONE_COLOR, toneOf } from '@/lib/tones';
 import { useCanvas } from './motion';
 import './viz.css';
 
@@ -11,13 +11,20 @@ const ARRIVE = 0.9;
 const RUN = 0.75;
 const LAND = 0.55;
 
+/** Seconds after it opens at which a memory that was ever recalled fires. */
+const HELLO = 1.5;
+
+/** A colour as `r,g,b`, mixed with white by `k`. */
+const mix = (hex: string, k: number) => [1, 3, 5].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16); return Math.round(v + (255 - v) * k); }).join();
+
 /**
- * One memory as a living nerve cell. The body glows as strongly as the memory
- * is, it fires in the memory's own rhythm (more recalls, more often; never
- * recalled, never), and the axon ends in one bouton per linked memory. A tap
- * makes it fire once.
+ * One memory as a nerve cell in the colour of its kind. The body glows as
+ * strongly as the memory is, and the axon ends in one bouton per linked
+ * memory. If agents ever recalled it, it fires once when it opens; after that
+ * it rests until you tap it.
  */
-export function Neuron({ id, uses, strength, links, off, height = 190 }: { id: string; uses: number; strength: number; links: { key: string; red: boolean }[]; off?: boolean; height?: number }) {
+export function Neuron({ id, type, used, strength, links, off, height = 190 }: { id: string; type: string; used: boolean; strength: number; links: { key: string; red: boolean }[]; off?: boolean; height?: number }) {
+  const colour = TONE_COLOR[toneOf(type)];
   const cache = useRef<{ key: string; cell: NerveCell; still: HTMLCanvasElement } | null>(null);
   const poked = useRef<number[]>([]);
   const clock = useRef(0);
@@ -28,10 +35,11 @@ export function Neuron({ id, uses, strength, links, off, height = 190 }: { id: s
     (g: CanvasRenderingContext2D, w: number, h: number, t: number) => {
       if (w < 40) return;
       clock.current = t;
-      const key = `${id}|${w}|${h}|${shown}`;
+      const [deep, warm, pale] = [mix(colour, 0), mix(colour, 0.25), mix(colour, 0.7)];
+      const key = `${id}|${colour}|${w}|${h}|${shown}`;
       if (cache.current?.key !== key) {
         const cell = growCell(id, w, h, shown);
-        cache.current = { key, cell, still: portrait(cell, w, h, off ? 0.4 : 1, shown > 0) };
+        cache.current = { key, cell, still: portrait(cell, w, h, off ? 0.4 : 1, shown > 0, warm) };
       }
       const { cell, still } = cache.current;
       const grown = Math.min(1, t / 1.1);
@@ -48,12 +56,8 @@ export function Neuron({ id, uses, strength, links, off, height = 190 }: { id: s
       g.drawImage(still, 0, 0, w, h);
       g.restore();
 
-      const { every, offset } = firingOf(id, off ? 0 : uses);
       const since: number[] = [];
-      if (every > 0 && t < 1e3) {
-        const p = (t + offset) % every;
-        since.push(p, p + every, p - every);
-      }
+      if (used && !off && t < 60) since.push(t - HELLO - ARRIVE);
       for (const at of poked.current) since.push(t - at);
       poked.current = poked.current.filter((at) => t - at < 4);
 
@@ -65,13 +69,13 @@ export function Neuron({ id, uses, strength, links, off, height = 190 }: { id: s
           cell.inward.forEach((path, i) => {
             const own = (i % 4) * 0.1;
             const k = (s + ARRIVE - own) / (ARRIVE - own);
-            if (k > 0) comet(g, path, k, 0.16, 1.5, 'rgba(220,232,248,.75)');
+            if (k > 0) comet(g, path, k, 0.16, 1.5, pale, 0.75);
           });
           continue;
         }
         heat = Math.max(heat, Math.min(1, s / 0.04) * Math.exp(-s * 3.6));
-        if (s < RUN) comet(g, cell.axon, s / RUN, 0.22, 2.6, '#ffffff');
-        else if (s < RUN + LAND) cell.ends.slice(0, Math.max(1, shown)).forEach((path) => comet(g, path, (s - RUN) / LAND, 0.4, 1.8, 'rgba(235,242,250,.95)'));
+        if (s < RUN) comet(g, cell.axon, s / RUN, 0.22, 2.6, '255,255,255', 1);
+        else if (s < RUN + LAND) cell.ends.slice(0, Math.max(1, shown)).forEach((path) => comet(g, path, (s - RUN) / LAND, 0.4, 1.8, pale, 0.95));
       }
 
       // Body
@@ -80,17 +84,17 @@ export function Neuron({ id, uses, strength, links, off, height = 190 }: { id: s
       const breath = 1 + 0.05 * Math.sin(t * 1.4);
       const r = (h * 0.055 + h * 0.05 * level) * breath * ease;
       const halo = g.createRadialGradient(x, y, 0, x, y, r * (4 + heat * 3));
-      halo.addColorStop(0, `rgba(220,232,248,${0.5 * level + 0.5 * heat})`);
-      halo.addColorStop(0.3, `rgba(170,195,220,${0.16 * level + 0.26 * heat})`);
-      halo.addColorStop(1, 'rgba(120,150,180,0)');
+      halo.addColorStop(0, `rgba(${warm},${0.55 * level + 0.45 * heat})`);
+      halo.addColorStop(0.3, `rgba(${deep},${0.24 * level + 0.24 * heat})`);
+      halo.addColorStop(1, `rgba(${deep},0)`);
       g.fillStyle = halo;
       g.beginPath();
       g.arc(x, y, r * (4 + heat * 3), 0, 7);
       g.fill();
       const core = g.createRadialGradient(x - r * 0.2, y - r * 0.2, 0, x, y, r);
       core.addColorStop(0, `rgba(255,255,255,${0.35 + 0.65 * level})`);
-      core.addColorStop(0.55, `rgba(215,228,242,${0.2 + 0.6 * level})`);
-      core.addColorStop(1, 'rgba(140,165,190,.05)');
+      core.addColorStop(0.55, `rgba(${warm},${0.25 + 0.65 * level})`);
+      core.addColorStop(1, `rgba(${deep},.06)`);
       g.fillStyle = core;
       g.beginPath();
       g.arc(x, y, r * (1 + 0.25 * heat), 0, 7);
@@ -105,13 +109,13 @@ export function Neuron({ id, uses, strength, links, off, height = 190 }: { id: s
         g.globalAlpha = ease;
         const size = 2.6 + 2.4 * lit;
         const glow = g.createRadialGradient(bx, by, 0, bx, by, size * 4);
-        glow.addColorStop(0, red ? `rgba(250,47,76,${0.5 + 0.5 * lit})` : `rgba(220,232,248,${0.3 + 0.6 * lit})`);
+        glow.addColorStop(0, red ? `rgba(250,47,76,${0.5 + 0.5 * lit})` : `rgba(${warm},${0.35 + 0.6 * lit})`);
         glow.addColorStop(1, 'rgba(0,0,0,0)');
         g.fillStyle = glow;
         g.beginPath();
         g.arc(bx, by, size * 4, 0, 7);
         g.fill();
-        g.fillStyle = red ? '#ff5a72' : '#eef4fa';
+        g.fillStyle = red ? '#ff5a72' : `rgb(${pale})`;
         g.beginPath();
         g.arc(bx, by, size, 0, 7);
         g.fill();
@@ -119,16 +123,16 @@ export function Neuron({ id, uses, strength, links, off, height = 190 }: { id: s
       g.globalAlpha = 1;
       g.globalCompositeOperation = 'source-over';
     },
-    [id, uses, strength, shown, reds, off],
+    [id, colour, used, strength, shown, reds, off],
   );
   const canvas = useCanvas(draw);
   return <canvas ref={canvas} className="vz-neuron" style={{ height }} aria-hidden="true" onPointerDown={() => poked.current.push(clock.current)} />;
 }
 
 /** A bright head with a tail, `k` of the way along a path. */
-function comet(g: CanvasRenderingContext2D, path: Point[], k: number, tail: number, width: number, colour: string): void {
+function comet(g: CanvasRenderingContext2D, path: Point[], k: number, tail: number, width: number, rgb: string, alpha: number): void {
   const n = 7;
-  g.strokeStyle = colour;
+  g.strokeStyle = `rgba(${rgb},${alpha})`;
   g.lineCap = 'round';
   for (let i = 0; i < n; i++) {
     const a = k - (tail * (i + 1)) / n;
@@ -146,8 +150,8 @@ function comet(g: CanvasRenderingContext2D, path: Point[], k: number, tail: numb
   const [x, y] = along(path, Math.min(1, k));
   g.globalAlpha = 1;
   const glow = g.createRadialGradient(x, y, 0, x, y, width * 4);
-  glow.addColorStop(0, 'rgba(220,232,248,.75)');
-  glow.addColorStop(1, 'rgba(220,232,248,0)');
+  glow.addColorStop(0, `rgba(${rgb},.75)`);
+  glow.addColorStop(1, `rgba(${rgb},0)`);
   g.fillStyle = glow;
   g.beginPath();
   g.arc(x, y, width * 4, 0, 7);
@@ -155,7 +159,7 @@ function comet(g: CanvasRenderingContext2D, path: Point[], k: number, tail: numb
 }
 
 /** The cell at rest, drawn once. */
-function portrait(cell: NerveCell, w: number, h: number, level: number, linked: boolean): HTMLCanvasElement {
+function portrait(cell: NerveCell, w: number, h: number, level: number, linked: boolean, rgb: string): HTMLCanvasElement {
   const c = document.createElement('canvas');
   const r = Math.min(2, window.devicePixelRatio || 1);
   c.width = Math.round(w * r);
@@ -166,18 +170,18 @@ function portrait(cell: NerveCell, w: number, h: number, level: number, linked: 
   g.lineJoin = 'round';
   // A soft glow first, the fibre itself over it.
   for (const [grow, alpha] of [[3.6, 0.07], [1.7, 0.14], [1, 0.62]] as const) {
-    for (const f of cell.dendrites) taper(g, f, grow, alpha * level);
-    taper(g, { points: cell.axon, from: 3.4, to: 2.4 }, grow, alpha * level * 1.15);
+    for (const f of cell.dendrites) taper(g, f, grow, alpha * level, rgb);
+    taper(g, { points: cell.axon, from: 3.4, to: 2.4 }, grow, alpha * level * 1.15, rgb);
     for (const e of cell.ends) {
-      if (linked) taper(g, { points: e, from: 1.7, to: 0.9 }, grow, alpha * level * 0.8);
-      else taper(g, { points: e.slice(0, 6), from: 1.7, to: 0.2 }, grow, alpha * level * 0.5);
+      if (linked) taper(g, { points: e, from: 1.7, to: 0.9 }, grow, alpha * level * 0.8, rgb);
+      else taper(g, { points: e.slice(0, 6), from: 1.7, to: 0.2 }, grow, alpha * level * 0.5, rgb);
     }
   }
   return c;
 }
 
-function taper(g: CanvasRenderingContext2D, { points, from, to }: Fibre, grow: number, alpha: number): void {
-  g.strokeStyle = `rgba(190,210,230,${alpha})`;
+function taper(g: CanvasRenderingContext2D, { points, from, to }: Fibre, grow: number, alpha: number, rgb: string): void {
+  g.strokeStyle = `rgba(${rgb},${alpha})`;
   for (let i = 1; i < points.length; i++) {
     const k = i / points.length;
     g.lineWidth = Math.max(0.5, from + (to - from) * k) * grow;

@@ -73,8 +73,8 @@ export default function Growth({
         const close = Math.max(0, 1 - Math.abs(left + step / 2 - x) / 46);
         g.globalAlpha = b.saved ? (past ? 0.95 : 0.24) : 0.16;
         const fill = g.createLinearGradient(0, h - tall, 0, h);
-        fill.addColorStop(0, past && close > 0.05 ? `rgb(${220 + 35 * close},${232 - 90 * close},${248 - 90 * close})` : '#dce8f8');
-        fill.addColorStop(1, '#4b5a68');
+        fill.addColorStop(0, `rgb(255,${190 - 110 * close},${84 + 10 * close})`);
+        fill.addColorStop(1, '#6b3410');
         g.fillStyle = b.saved ? fill : '#cdd7dc';
         g.beginPath();
         g.roundRect(left, h - tall, Math.max(1.5, step - 2), tall, [Math.min(4, step / 3), Math.min(4, step / 3), 0, 0]);
@@ -88,7 +88,7 @@ export default function Growth({
       g.fillRect(Math.min(w - 2, Math.max(0, x - 1)), 6, 2, h - 6);
       const px = Math.min(w - 5, Math.max(5, x));
       const halo = g.createRadialGradient(px, 6, 0, px, 6, 18);
-      halo.addColorStop(0, `rgba(250,47,76,${0.6 + (s < 1e3 ? 0.25 * Math.sin(s * 3) : 0)})`);
+      halo.addColorStop(0, 'rgba(250,47,76,.7)');
       halo.addColorStop(1, 'rgba(250,47,76,0)');
       g.fillStyle = halo;
       g.fillRect(px - 18, -12, 36, 36);

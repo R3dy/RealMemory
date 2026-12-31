@@ -1,18 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import BrainHero from '@/components/brain/BrainHero';
-import type { Pose } from '@/components/brain/brain-scene';
-import Section from '@/components/brain/Section';
+import PageHero from '@/components/stage/PageHero';
+import type { MazeData } from '@/components/stage/types';
+import Section from '@/components/stage/Section';
 import { Count, Gauge } from '@/components/viz/Gauge';
 import { useGlide, useSeen } from '@/components/viz/motion';
-import { useUiStore } from '@/lib/ui-store';
 import StudioDialog from './Dialog';
 import Icon from './Icon';
 import { canCommand, command, useStudio, type Capabilities, type EvalCase, type EvalRun, type EvalSummary, type TaskSetInfo } from './api';
 import { DEMO_EVAL } from './demo';
 import { fmtTime, pct } from './systems';
-
-const POSE: Pose = { yaw: 0.5, pitch: 0.32, zoom: 1 };
 
 type Outcome = 'pass' | 'improved' | 'regress' | 'fail' | 'error';
 const OUTCOME_LABEL: Record<Outcome, string> = {
@@ -25,7 +22,8 @@ const OUTCOME_LABEL: Record<Outcome, string> = {
 
 /**
  * EVALUATIONS: the same tasks with memory off and on, against a frozen
- * snapshot. The brain on top goes dark and comes back the same way. Every figure is computed from persisted per-case results; with no
+ * snapshot. In the labyrinth on top each light gets as far as the share of tasks it
+ * solved. Every figure is computed from persisted per-case results; with no
  * completed run it says so.
  */
 export default function LearningLab() {
@@ -62,7 +60,11 @@ export default function LearningLab() {
   const done = cases.filter((c) => c.status !== 'cancelled').length;
   const total = (run?.summary?.cases ?? 0) * 2 || Math.max(done, 1);
   const empty = live && (!run || (!summary?.completedPairs && !running));
-  const [on, setOn] = useSides();
+  const shares = summary && n && !empty ? { without: summary.taskSuccess.off / n, with: summary.taskSuccess.on / n } : null;
+  const without = shares?.without ?? null;
+  const withIt = shares?.with ?? null;
+  const maze = useMemo<MazeData>(() => ({ without, with: withIt }), [without, withIt]);
+  const tags = shares ? [{ id: 'off', node: <>Without memory<small>{Math.round(shares.without * 100)}% solved</small></> }, { id: 'on', node: <>With memory<small>{Math.round(shares.with * 100)}% solved</small></> }] : undefined;
   const taskDir = runs.data?.taskSets[0]?.file.replace(/[^/]+$/, '') || '~/.config/realmemory/evals/';
 
   const start = (
@@ -74,7 +76,7 @@ export default function LearningLab() {
 
   return (
     <>
-      <BrainHero
+      <PageHero
         title={empty ? 'No evaluation yet' : 'Evaluations'}
         figure={empty ? undefined : running ? <Count value={total ? (done / total) * 100 : 0} suffix="%" /> : summary && n ? <Count value={pct(summary.taskSuccess.on, n)} suffix="%" /> : ''}
         unit={empty ? undefined : running ? `answered, ${done} of ${total}` : n ? `of tasks solved with memory, ${Math.round(pct(summary!.taskSuccess.off, n))}% without` : ''}
@@ -90,9 +92,11 @@ export default function LearningLab() {
             'Made-up results from the demo, not a measurement of RealMemory.'
           )
         }
-        pose={POSE}
-        life={on ? 1 : 0}
-        className="lab-hero"
+        size="tall"
+        piece="maze"
+        data={maze}
+        tags={tags}
+        label={shares ? `A labyrinth with two lights on the same way to the middle. Without memory one gets ${Math.round(shares.without * 100)}% of the way, with memory the other gets ${Math.round(shares.with * 100)}%: the share of tasks solved.` : 'An empty labyrinth: nothing has been evaluated yet.'}
         actions={
           <>
             {running && canCommand() ? (
@@ -109,16 +113,7 @@ export default function LearningLab() {
             </button>
           </>
         }
-      >
-        <div className="lab-sides" role="group" aria-label="Show the brain">
-          <button type="button" aria-pressed={!on} onClick={() => setOn(false)}>
-            Memory off
-          </button>
-          <button type="button" aria-pressed={on} onClick={() => setOn(true)}>
-            Memory on
-          </button>
-        </div>
-      </BrainHero>
+      />
 
       <div className="pg">
         {live && list.length > 1 && (
@@ -294,27 +289,6 @@ export default function LearningLab() {
       <CaseDialog caseId={caseOpen} pairs={pairs} onClose={() => setCaseOpen(null)} />
     </>
   );
-}
-
-const SIDE_MS = 4200;
-
-/** The brain takes turns between memory off and on, until someone picks a side. */
-function useSides(): [boolean, (on: boolean) => void] {
-  const { reducedMotion } = useUiStore();
-  const [on, setOn] = useState(true);
-  const [held, setHeld] = useState(false);
-  useEffect(() => {
-    if (held || reducedMotion) return;
-    const t = window.setTimeout(() => setOn((v) => !v), SIDE_MS);
-    return () => window.clearTimeout(t);
-  }, [on, held, reducedMotion]);
-  return [
-    on,
-    (v) => {
-      setHeld(true);
-      setOn(v);
-    },
-  ];
 }
 
 /** Two dials for one measure: without memory and with it. */

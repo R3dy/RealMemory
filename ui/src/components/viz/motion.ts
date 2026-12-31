@@ -92,21 +92,24 @@ export function join<T>(...refs: ((el: T | null) => void)[]): (el: T | null) => 
 
 /**
  * Draws a canvas every frame while it is on screen and the tab is open; once
- * when the person asked for less motion. `draw` gets CSS pixels and seconds.
+ * when the person asked for less motion. `draw` gets CSS pixels and seconds
+ * since it came into view. With `rest` the picture is finished after that many
+ * seconds and is only drawn again when it changes.
  */
-export function useCanvas(draw: (g: CanvasRenderingContext2D, w: number, h: number, t: number) => void): (el: HTMLCanvasElement | null) => void {
+export function useCanvas(draw: (g: CanvasRenderingContext2D, w: number, h: number, t: number) => void, rest = Infinity): (el: HTMLCanvasElement | null) => void {
   const { reducedMotion } = useUiStore();
   const latest = useRef(draw);
   useEffect(() => {
     latest.current = draw;
   }, [draw]);
   const [el, setEl] = useState<HTMLCanvasElement | null>(null);
+  // It builds up once, not again with every change.
+  const born = useRef<{ el: HTMLCanvasElement; ms: number } | null>(null);
   useEffect(() => {
     const g = el?.getContext('2d');
     if (!el || !g) return;
     let raf = 0;
     let on = false;
-    let born = 0;
     const paint = (ms: number) => {
       const w = el.clientWidth;
       const h = el.clientHeight;
@@ -119,13 +122,14 @@ export function useCanvas(draw: (g: CanvasRenderingContext2D, w: number, h: numb
       g.save();
       g.scale(r, r);
       g.clearRect(0, 0, w, h);
-      born ||= ms;
-      latest.current(g, w, h, reducedMotion ? 1e4 : (ms - born) / 1000);
+      if (born.current?.el !== el) born.current = { el, ms };
+      const t = reducedMotion ? 1e4 : (ms - born.current.ms) / 1000;
+      latest.current(g, w, h, t);
       g.restore();
+      return t;
     };
     const loop = (ms: number) => {
-      paint(ms);
-      raf = on ? requestAnimationFrame(loop) : 0;
+      raf = paint(ms) < rest && on ? requestAnimationFrame(loop) : 0;
     };
     if (reducedMotion) {
       const ro = new ResizeObserver(() => paint(1));
@@ -137,11 +141,17 @@ export function useCanvas(draw: (g: CanvasRenderingContext2D, w: number, h: numb
       if (on && !raf) raf = requestAnimationFrame(loop);
     });
     io.observe(el);
+    // A picture at rest still has to follow its size.
+    const ro = new ResizeObserver(() => {
+      if (on && !raf) raf = requestAnimationFrame(loop);
+    });
+    ro.observe(el);
     return () => {
       on = false;
       io.disconnect();
+      ro.disconnect();
       cancelAnimationFrame(raf);
     };
-  }, [el, reducedMotion, draw]);
+  }, [el, reducedMotion, draw, rest]);
   return setEl;
 }

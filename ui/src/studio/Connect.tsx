@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import BrainHero from '@/components/brain/BrainHero';
-import Section from '@/components/brain/Section';
-import { Axon, type AxonState } from '@/components/viz/Axon';
+import PageHero from '@/components/stage/PageHero';
+import Section from '@/components/stage/Section';
 import { Spikes, type SpikeRow } from '@/components/viz/Spikes';
 import { clientName } from '@/lib/activity';
 import Icon from './Icon';
@@ -45,7 +44,7 @@ const AGENT_KEY = 'rm.connect.agent';
  */
 export default function Connect() {
   return (
-    <NeedsService title="Connect an agent">
+    <NeedsService title="Connect an agent" piece="plug">
       <ConnectFlow />
     </NeedsService>
   );
@@ -53,7 +52,7 @@ export default function Connect() {
 
 function ConnectFlow() {
   const [params, setParams] = useSearchParams();
-  const { host, status } = useService();
+  const { host, status, error } = useService();
   const brain = status?.brain.brainName ?? 'this brain';
   const projects = useStudio<{ projects: ProjectInfo[] }>('/api/service/projects');
   const list = useMemo(() => projects.data?.projects ?? [], [projects.data]);
@@ -68,7 +67,7 @@ function ConnectFlow() {
   const [step, setStep] = useState<StepKey>('agent');
   const [startedAt, setStartedAt] = useState(() => Date.now());
   /** What the last step sees of the agent. */
-  const [heard, setHeard] = useState<AxonState>('waiting');
+  const [heard, setHeard] = useState(false);
 
   // Default project: the one in the address, else the most recently active.
   const recentId = useMemo(() => [...list].sort((a, b) => String(b.lastActivity ?? b.updatedAt).localeCompare(String(a.lastActivity ?? a.updatedAt)))[0]?.id ?? '', [list]);
@@ -117,26 +116,27 @@ function ConnectFlow() {
     check: '',
   };
 
+  const heardNow = step === 'check' && heard;
+  const others = error ? 0 : status?.openSessions ?? 0;
+  const reach = heardNow ? 1 : (currentIdx / (steps.length - 1)) * 0.72;
+  const plug = useMemo(() => ({ reach, live: heardNow, others }), [reach, heardNow, others]);
+
   const reset = () => {
     setTokenState(null);
     setStartedAt((t) => t + 1); // remounts the check with a fresh start time
-    setHeard('waiting');
+    setHeard(false);
     go('agent');
   };
 
   return (
     <>
-      <BrainHero title="Connect an agent" note={connectedNow(status?.openSessions, brain)}>
-        <Axon
-          steps={steps.length - 1}
-          done={currentIdx}
-          state={step === 'check' ? heard : 'growing'}
-          from={a.mark}
-          to={<Icon name="brain" />}
-          fromLabel={a.title}
-          toLabel={brain}
-        />
-      </BrainHero>
+      <PageHero
+        title="Connect an agent"
+        note={error ? 'The service is not responding, so nothing can connect.' : connectedNow(status?.openSessions, brain)}
+        piece="plug"
+        data={plug}
+        label={heardNow ? `${a.title} is plugged into ${brain}.` : `A plug on its way into ${brain}: step ${currentIdx + 1} of ${steps.length}.`}
+      />
       <div className="pg">
         <div className="ui-page">
       <ol className="ui-steps">
@@ -498,7 +498,7 @@ function pickSession(rows: AgentSessionRow[], since: number, where: Where, proje
   return hits.find((s) => s.calls > 0 && s.project_id === projectId) ?? hits.find((s) => s.calls > 0) ?? hits[0] ?? null;
 }
 
-function CheckStep({ agent, where, machine, project, pageStart, brain, onReset, onHeard }: { agent: (typeof AGENTS)[number]; where: Where; machine: string; project: ProjectInfo | null; pageStart: number; brain: string; onReset: () => void; onHeard: (state: AxonState) => void }) {
+function CheckStep({ agent, where, machine, project, pageStart, brain, onReset, onHeard }: { agent: (typeof AGENTS)[number]; where: Where; machine: string; project: ProjectInfo | null; pageStart: number; brain: string; onReset: () => void; onHeard: (yes: boolean) => void }) {
   // Sessions that started shortly before this page opened still count: the agent may already be running.
   const [since] = useState(() => Math.min(pageStart, Date.now()) - 120_000);
   const sessions = useStudio<{ sessions: AgentSessionRow[] }>('/api/service/sessions', { pollMs: 2000 });
@@ -513,7 +513,7 @@ function CheckStep({ agent, where, machine, project, pageStart, brain, onReset, 
   const connected = !!s;
   const used = !!s && s.calls > 0;
   const who = s?.client ? nameOf(s.client) : null;
-  useEffect(() => onHeard(used ? 'firing' : connected ? 'linked' : 'waiting'), [onHeard, used, connected]);
+  useEffect(() => onHeard(used || connected), [onHeard, used, connected]);
   const slow = !connected && waited > 90;
 
   if (used) {

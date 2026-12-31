@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Cell } from '@/components/viz/Cell';
 import { Fill } from '@/components/viz/Gauge';
 import { whoDid } from '@/lib/activity';
-import { getMemory, getProjectName } from '@/lib/data';
+import { getProjectName } from '@/lib/data';
 import { TYPE_LABEL } from '@/lib/memory-model';
 import { showResult } from '@/lib/utils';
 import StudioDialog from './Dialog';
@@ -126,7 +126,7 @@ export function TraceView({ trace }: { trace: RecallTrace }) {
             const picked = trace.selected.some((s) => s.id === c.id);
             return (
               <li key={c.id} className={picked ? 'is-picked' : ''}>
-                <Cell id={c.id} uses={getMemory(c.id)?.accessCount ?? 0} strength={c.score ?? 0} off={!picked} size={38} />
+                <Cell type={c.type} strength={c.score ?? 0} off={!picked} size={38} />
                 <div>
                   <p>
                     <Text>{c.content}</Text>

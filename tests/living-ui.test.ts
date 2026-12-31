@@ -1,11 +1,18 @@
 /**
  * The moving pictures in the app stand for something. These tests hold them to
- * it: a cell fires as often as its memory was recalled, a colony holds the
- * memories it is named after, and old events are not shown as news.
+ * it: what varies comes from the memory and not from chance, a colour means one
+ * kind of memory, a colony holds the memories it is named after, and old events
+ * are not shown as news.
  */
+import { existsSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, it, expect } from "vitest";
 import type { Memory } from "../ui/src/lib/data";
-import { NEVER, firingOf } from "../ui/src/lib/firing";
+import { seeded } from "../ui/src/components/stage/kit";
+import { hash } from "../ui/src/lib/hash";
+import { TYPE_COLOR } from "../ui/src/lib/memory-model";
+import { planetColors, planetFill } from "../ui/src/lib/planets";
+import { TONE_COLOR, toneOf } from "../ui/src/lib/tones";
 import { along, growCell } from "../ui/src/lib/nerve-cell";
 import { packCircles } from "../ui/src/lib/pack";
 import { layoutTissue } from "../ui/src/lib/tissue-layout";
@@ -14,24 +21,49 @@ import { newsIn } from "../ui/src/lib/live-events";
 const id = (n: number) => `01MEMORY${String(n).padStart(18, "0")}`;
 const apart = (a: { x: number; y: number; r: number }, b: { x: number; y: number; r: number }) => Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r;
 
-describe("firing", () => {
-  it("never happens for a memory nobody recalled", () => {
-    expect(firingOf(id(1), 0)).toEqual(NEVER);
-    expect(firingOf(id(1), Number.NaN)).toEqual(NEVER);
+describe("what a picture varies", () => {
+  const ids = Array.from({ length: 200 }, (_, i) => id(i));
+
+  it("comes from the memory itself, so it is the same on every visit", () => {
+    expect(ids.map(hash)).toEqual(ids.map(hash));
+    const a = seeded(hash(id(3)));
+    const b = seeded(hash(id(3)));
+    expect([a(), a(), a()]).toEqual([b(), b(), b()]);
   });
 
-  it("comes more often the more often a memory was recalled", () => {
-    const every = [1, 4, 16, 40].map((uses) => firingOf(id(1), uses).every);
-    expect(every).toEqual([...every].sort((a, b) => b - a));
-    expect(new Set(every).size).toBe(4);
+  it("differs between memories that were saved together", () => {
+    expect(new Set(ids.map(hash)).size).toBe(ids.length);
+    const first = ids.map((x) => seeded(hash(x))());
+    for (const v of first) expect(v >= 0 && v < 1).toBe(true);
+    expect(Math.min(...first)).toBeLessThan(0.1);
+    expect(Math.max(...first)).toBeGreaterThan(0.9);
+  });
+});
+
+describe("colours", () => {
+  it("give every kind of memory the colour of its group", () => {
+    expect(["session_summary", "contextual_note"].map(toneOf)).toEqual([0, 0]);
+    expect(["codebase_fact", "user_preference", "self_model"].map(toneOf)).toEqual([1, 1, 1]);
+    expect(["task_pattern", "lesson_learned"].map(toneOf)).toEqual([2, 2]);
+    expect(new Set(TONE_COLOR).size).toBe(3);
   });
 
-  it("keeps one rhythm per memory, and gives neighbours different moments", () => {
-    expect(firingOf(id(7), 3)).toEqual(firingOf(id(7), 3));
-    const starts = Array.from({ length: 50 }, (_, i) => firingOf(id(i), 3)).map((f) => f.offset / f.every);
-    expect(Math.min(...starts)).toBeLessThan(0.15);
-    expect(Math.max(...starts)).toBeGreaterThan(0.85);
-    for (const s of starts) expect(s >= 0 && s <= 1).toBe(true);
+  it("never use the red that means just recalled for a kind of memory", () => {
+    for (const c of [...TONE_COLOR, ...Object.values(TYPE_COLOR)]) expect(c.toLowerCase()).not.toBe("#fa2f4c");
+  });
+
+  it("give a project the same planet in the sky and in the list", () => {
+    const [dark, mid, light] = planetColors("shop").map((c) => `#${c.toString(16).padStart(6, "0")}`);
+    for (const c of [dark, mid, light]) expect(planetFill("shop")).toContain(c);
+    expect(new Set(["shop", "docs", "api", "ops", "web", "app", "lab", "cli"].map((n) => planetColors(n)[1])).size).toBeGreaterThan(2);
+  });
+});
+
+describe("without 3D graphics", () => {
+  it("every picture has a still one to show instead", () => {
+    const pieces = readdirSync(fileURLToPath(new URL("../ui/src/components/stage/pieces", import.meta.url))).map((f) => f.replace(".ts", "")).filter((f) => f !== "planet-look");
+    expect(pieces.length).toBeGreaterThan(0);
+    for (const p of pieces) expect(existsSync(fileURLToPath(new URL(`../ui/public/studio/still/${p}.webp`, import.meta.url))), p).toBe(true);
   });
 });
 
