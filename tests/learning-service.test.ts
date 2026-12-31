@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { archiveMemory, readAnyMemory } from "../src/lifecycle";
+import { archiveMemory, listEvents, readAnyMemory, restoreMemory, storeMemory } from "../src/lifecycle";
 import { localToken } from "../src/service/auth";
 import { LearningService } from "../src/service/learning";
 import { McpHttpService } from "../src/service/mcp-http";
@@ -164,6 +164,30 @@ describe("the brain in the service", () => {
     await wake();
     expect(learned().map((m) => m.status)).toEqual(["archived"]);
     expect(brain.status().lessons).toEqual([]);
+  });
+
+  it("archives a memory it would not make again, unless its failures are too old to check or somebody restored it", async () => {
+    for (const s of ["a", "b"]) {
+      everyday(s);
+      ran(s, "acme order view 1 --json shipDate", NO_FIELD);
+    }
+    await wake();
+    await brain.stop();
+    // What an earlier version of the brain made of the same actions.
+    const make = (content: string, learnedFrom: string[]) =>
+      storeMemory(root.forProject(shopId), { content, type: "lesson_learned", scope: "project", category: "learned", metadata: { learnedBy: "brain", learnedFrom } }, "noticed in 2 sessions", "brain");
+    const kept = readFileSync(join(dir, "experience", "2026-03.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((e) => e.t === "action" && e.action.command === "npm test").map((e) => e.action.id as string);
+    expect(kept).toHaveLength(2);
+    const wrong = await make("`npm test` fails in the warehouse. What works: set WAREHOUSE.", kept);
+    const old = await make("`depot sync` fails without a badge number.", ["gone1", "gone2"]);
+    const wanted = await make("`git status` is slow on the shared drive.", kept);
+    archiveMemory(root, wanted.id, "Not sure");
+    restoreMemory(root, wanted.id, "It is true");
+    await wake();
+    const status = Object.fromEntries(learned().map((m) => [m.id, m.status]));
+    expect(status).toMatchObject({ [wrong.id]: "archived", [old.id]: "active", [wanted.id]: "active" });
+    expect(learned().find((m) => m.content.includes("shipDate"))?.status).toBe("active");
+    expect(listEvents(root.connection(), wrong.id)[0]).toMatchObject({ action: "archive", actor: "brain" });
   });
 
   it("forgets a lesson when told to, also one that has no memory", async () => {

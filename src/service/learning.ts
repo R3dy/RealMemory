@@ -253,6 +253,7 @@ export class LearningService {
       if (round !== this.round) return;
     }
     this.findLinks();
+    this.retire();
     await this.save();
     if (isFirst) {
       this.liveSince = this.now();
@@ -427,6 +428,24 @@ export class LearningService {
         .map((m) => ({ m, share: overlap(m.evidence, new Set(l.evidence)) }))
         .sort((a, b) => b.share - a.share)[0];
       if (best && best.share >= 0.5) this.links.set(l.id, { memoryId: best.m.memoryId, isReported: best.m.isReported, saved: "" });
+    }
+  }
+
+  /**
+   * After a start: archive memories the brain made and would not make again. It
+   * goes through what happened anew each time, so a better reading of the same
+   * failures can leave a memory without a lesson. One whose failures are too
+   * old to still be kept stays, and so does one somebody stood up for.
+   */
+  private retire(): void {
+    const db = this.root.connection();
+    const linked = new Set([...this.links.values()].map((x) => x.memoryId));
+    const rows = db.prepare("SELECT id, metadata FROM memories WHERE status = 'active' AND metadata LIKE '%\"learnedBy\":\"brain\"%'").all() as { id: string; metadata: string }[];
+    for (const r of rows) {
+      const evidence = evidenceIn(r.metadata);
+      if (linked.has(r.id) || !evidence.length || !evidence.every((id) => this.known.has(id))) continue;
+      if (db.prepare("SELECT 1 FROM memory_events WHERE memory_id = ? AND action IN ('restore', 'reinforce', 'update') AND actor NOT IN (?, 'system') LIMIT 1").get(r.id, ACTOR)) continue;
+      archiveMemory(this.root, r.id, "Going through the same failures again, the brain no longer draws this lesson from them.", ACTOR);
     }
   }
 
