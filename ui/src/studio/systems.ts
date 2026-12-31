@@ -19,43 +19,23 @@ export function systemOf(type: string): SystemKey {
 
 export const SYSTEM_ORDER: SystemKey[] = ['episodic', 'semantic', 'procedural', 'working'];
 
-/** Product copy for each system (from the approved design), not data. */
-export const SYSTEM_COPY: Record<SystemKey, { label: string; region: string; small: string; state: string; title: [string, string]; description: string; icon: string }> = {
+/** What the Overview says about each system. */
+export const SYSTEM_COPY: Record<SystemKey, { small: string; description: string }> = {
   episodic: {
-    label: 'EPISODIC MEMORY',
-    region: 'Episodic memory',
     small: 'What happened',
-    state: 'Session summaries and notes',
-    title: ['Every lesson', 'leaves a trace.'],
     description: 'Session summaries and situational notes: what happened, when, and in which project.',
-    icon: 'fingerprint',
   },
   semantic: {
-    label: 'SEMANTIC MEMORY',
-    region: 'Semantic memory',
     small: 'What is true',
-    state: 'Facts, preferences and self-model',
-    title: ['What your agents', 'know for a fact.'],
     description: 'Facts about your projects, how you like things done, and what agents noted about themselves.',
-    icon: 'globe',
   },
   procedural: {
-    label: 'PROCEDURAL MEMORY',
-    region: 'Procedural memory',
     small: 'How to do things',
-    state: 'Lessons, patterns and rules',
-    title: ['Knowing how.', 'And knowing why.'],
     description: 'Lessons from what worked and what failed, ways to do recurring tasks, and the rules RealMemory believes.',
-    icon: 'layers',
   },
   working: {
-    label: 'LAST RECALL',
-    region: 'Last recall',
     small: 'What an agent just got',
-    state: 'Given to an agent',
-    title: ['The right memory.', 'At the right time.'],
     description: 'The memories an agent got the last time it asked.',
-    icon: 'pulse',
   },
 };
 

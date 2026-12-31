@@ -90,7 +90,9 @@ const STEP_MS = 2600;
 
 function makeCtx(session: number): ScriptCtx {
   const s = SESSIONS[session % SESSIONS.length];
-  const pool = [...MEMORIES].sort((a, b) => b.weight - a.weight || a.id.localeCompare(b.id));
+  // Some demo memories say the same thing: one of each is enough.
+  const said = new Set<string>();
+  const pool = [...MEMORIES].sort((a, b) => b.weight - a.weight || a.id.localeCompare(b.id)).filter((m) => !said.has(m.content) && said.add(m.content));
   return {
     domain: s.domain,
     ask: s.ask,
@@ -231,9 +233,17 @@ export function describeEvent(ev: BrainEvent, lookup: (id: string) => Memory | u
   }
 }
 
+/** Older than this did not happen while you watched. */
+const JUST_NOW_MS = 15_000;
+
+/** What just happened, out of events that arrived. The stream starts with the ones from before the page opened: history, not news. */
+export function newsIn(events: BrainEvent[], now = Date.now()): BrainEvent[] {
+  return events.filter((e) => now - Date.parse(e.recordedAt) < JUST_NOW_MS);
+}
+
 /**
  * Memory id -> when the brain stream last touched it (ms), for lighting up
- * neurons and columns. Entries expire after a few seconds.
+ * cells. Entries expire after a few seconds.
  */
 export function useLivePings(events: BrainEvent[]) {
   const [pings, setPings] = useState<Map<string, number>>(new Map());
@@ -242,10 +252,12 @@ export function useLivePings(events: BrainEvent[]) {
     const fresh = events.filter((e) => e.seq > lastSeq.current);
     if (!fresh.length) return;
     lastSeq.current = fresh[fresh.length - 1].seq;
+    const t = Date.now();
+    const news = newsIn(fresh, t);
+    if (!news.length) return;
     setPings((prev) => {
       const next = new Map(prev);
-      const t = Date.now();
-      for (const ev of fresh) memoryIdsOf(ev).forEach((id, i) => next.set(id, t + i * 90));
+      for (const ev of news) memoryIdsOf(ev).forEach((id, i) => next.set(id, t + i * 90));
       for (const [id, at] of next) if (t - at > 4000) next.delete(id);
       return next;
     });

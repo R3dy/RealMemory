@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { Cell } from '@/components/viz/Cell';
+import { Fill } from '@/components/viz/Gauge';
 import { whoDid } from '@/lib/activity';
 import { getProjectName } from '@/lib/data';
 import { TYPE_LABEL } from '@/lib/memory-model';
@@ -18,11 +20,16 @@ const LINKED_SHOWN = 5;
  * Ask the question an agent would ask and see which memories it gets. Runs the
  * same recall in the project you pick, and shows how each match was ranked.
  */
-export default function TraceDialog({ open, onClose, onTraced }: { open: boolean; onClose: () => void; onTraced?: (t: RecallTrace) => void }) {
+export default function TraceDialog({ open, onClose, show }: { open: boolean; onClose: () => void; /** A recall made elsewhere, to explain here. */ show?: RecallTrace | null }) {
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [trace, setTrace] = useState<RecallTrace | null>(null);
+  const [trace, setTrace] = useState<RecallTrace | null>(show ?? null);
+  const [shown, setShown] = useState(show);
+  if (show !== shown) {
+    setShown(show);
+    setTrace(show ?? null);
+  }
   const project = useProjectChoice(open);
   const history = useStudio<{ traces: RecallTrace[] }>(open ? '/api/traces' : null);
   const allowed = canCommand();
@@ -34,7 +41,6 @@ export default function TraceDialog({ open, onClose, onTraced }: { open: boolean
     try {
       const t = await command<RecallTrace>('trace', { query, projectId: project.projectId, limit: RECALL_LIMIT });
       setTrace(t);
-      onTraced?.(t);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -70,16 +76,15 @@ export default function TraceDialog({ open, onClose, onTraced }: { open: boolean
       {(history.data?.traces.length ?? 0) > 0 && (
         <>
           <h3>Recent recalls</h3>
-          <ul className="rm-list">
+          <ul className="tr-asked">
             {history.data!.traces.slice(0, 8).map((t) => (
               <li key={t.id}>
-                <button type="button" className="rm-linkish" onClick={() => setTrace(t)}>
-                  “{t.query}”
+                <button type="button" onClick={() => setTrace(t)}>
+                  <span>{t.query}</span>
+                  <small>
+                    {whoDid(t.origin)} · {placeOf(t)} · {memories(t.selected.length)} · {fmtTime(t.createdAt)}
+                  </small>
                 </button>
-                <span className="rm-muted">
-                  {' '}
-                  · {whoDid(t.origin)} · {placeOf(t)} · {memories(t.selected.length)} · {fmtTime(t.createdAt)}
-                </span>
               </li>
             ))}
           </ul>
@@ -116,37 +121,39 @@ export function TraceView({ trace }: { trace: RecallTrace }) {
         {!test && trace.projectId ? ` in ${placeOf(trace)}` : ''}.{n ? '' : ' None matched well enough.'}
       </p>
       {trace.candidates.length > 0 && (
-        <div className="rm-table-wrap">
-          <table className="rm-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Memory</th>
-                <th title="How well it fits the question, 0 to 1">Match</th>
-                <th title="How strong the memory was before this recall, 0 to 1">Strength</th>
-                <th title="Match and strength together. The highest come first.">Score</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {trace.candidates.map((c) => {
-                const picked = trace.selected.some((s) => s.id === c.id);
-                return (
-                  <tr key={c.id} className={picked ? 'is-picked' : ''}>
-                    <td>{c.rank}</td>
-                    <td>
-                      <span className="episode-code">{kind(c)}</span> <Text>{c.content}</Text>
-                    </td>
-                    <td>{c.relevance?.toFixed(2)}</td>
-                    <td>{c.weight.toFixed(2)}</td>
-                    <td>{c.score?.toFixed(2)}</td>
-                    <td>{picked ? 'Picked' : ''}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <ol className="tr-hits">
+          {trace.candidates.map((c) => {
+            const picked = trace.selected.some((s) => s.id === c.id);
+            return (
+              <li key={c.id} className={picked ? 'is-picked' : ''}>
+                <Cell type={c.type} strength={c.score ?? 0} off={!picked} size={38} />
+                <div>
+                  <p>
+                    <Text>{c.content}</Text>
+                  </p>
+                  <small>
+                    {picked ? 'Picked' : 'Not picked'} · {kind(c)}
+                    {c.score === undefined ? '' : ` · score ${c.score.toFixed(2)}`}
+                  </small>
+                  <dl>
+                    {c.relevance !== undefined && (
+                      <div title="How well it fits the question, 0 to 1">
+                        <dt>Match</dt>
+                        <dd><Fill share={c.relevance} /></dd>
+                        <dd>{c.relevance.toFixed(2)}</dd>
+                      </div>
+                    )}
+                    <div title="How strong the memory was before this recall, 0 to 1">
+                      <dt>Strength</dt>
+                      <dd><Fill share={c.weight} /></dd>
+                      <dd>{c.weight.toFixed(2)}</dd>
+                    </div>
+                  </dl>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
       )}
       {trace.related.length > 0 && (
         <>

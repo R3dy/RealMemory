@@ -12,7 +12,7 @@ import {
   settleKnowledge,
   startBrowserServer,
   startMcpServer
-} from "./chunk-6TD64FTJ.js";
+} from "./chunk-CFYAFL36.js";
 import {
   buildReflexCache,
   decideAction,

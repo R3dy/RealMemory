@@ -1,23 +1,29 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
+import PageHero from '@/components/stage/PageHero';
+import type { MazeData } from '@/components/stage/types';
+import Section from '@/components/stage/Section';
+import { Count, Gauge } from '@/components/viz/Gauge';
+import { useGlide, useSeen } from '@/components/viz/motion';
 import StudioDialog from './Dialog';
 import Icon from './Icon';
 import { canCommand, command, useStudio, type Capabilities, type EvalCase, type EvalRun, type EvalSummary, type TaskSetInfo } from './api';
 import { DEMO_EVAL } from './demo';
-import { fmtPct, fmtTime, pct } from './systems';
+import { fmtTime, pct } from './systems';
 
 type Outcome = 'pass' | 'improved' | 'regress' | 'fail' | 'error';
 const OUTCOME_LABEL: Record<Outcome, string> = {
-  pass: 'Passed in both conditions',
-  improved: 'Failed without memory; passed with memory',
-  regress: 'Passed without memory; failed with memory',
-  fail: 'Failed in both conditions',
-  error: 'Did not complete in one or both conditions',
+  pass: 'Solved both times',
+  improved: 'Solved only with memory',
+  regress: 'Solved only without memory',
+  fail: 'Not solved either time',
+  error: 'Did not finish',
 };
 
 /**
- * LEARNING LAB: paired evaluation, memory off vs on, against a frozen
- * snapshot. Every figure is computed from persisted per-case results; with no
+ * EVALUATIONS: the same tasks with memory off and on, against a frozen
+ * snapshot. In the labyrinth on top each light gets as far as the share of tasks it
+ * solved. Every figure is computed from persisted per-case results; with no
  * completed run it says so.
  */
 export default function LearningLab() {
@@ -49,82 +55,70 @@ export default function LearningLab() {
 
   const n = summary?.completedPairs ?? 0;
   const delta = summary && n ? pct(summary.taskSuccess.on, n) - pct(summary.taskSuccess.off, n) : 0;
-  const famMax = Math.max(1, ...(summary?.families ?? []).map((f) => f.cases));
   const regression = live ? (summary?.regressions[0] ? pairs.find((p) => p.caseId === summary.regressions[0].caseId) : null) : null;
   const running = run && (run.status === 'running' || run.status === 'queued');
   const done = cases.filter((c) => c.status !== 'cancelled').length;
   const total = (run?.summary?.cases ?? 0) * 2 || Math.max(done, 1);
   const empty = live && (!run || (!summary?.completedPairs && !running));
+  const shares = summary && n && !empty ? { without: summary.taskSuccess.off / n, with: summary.taskSuccess.on / n } : null;
+  const without = shares?.without ?? null;
+  const withIt = shares?.with ?? null;
+  const maze = useMemo<MazeData>(() => ({ without, with: withIt }), [without, withIt]);
+  const tags = shares ? [{ id: 'off', node: <>Without memory<small>{Math.round(shares.without * 100)}% solved</small></> }, { id: 'on', node: <>With memory<small>{Math.round(shares.with * 100)}% solved</small></> }] : undefined;
+  const taskDir = runs.data?.taskSets[0]?.file.replace(/[^/]+$/, '') || '~/.config/realmemory/evals/';
+
+  const start = (
+    <button className="ui-btn ui-btn-primary" type="button" onClick={() => setStartOpen(true)}>
+      <Icon name="play" />
+      Run evaluation
+    </button>
+  );
 
   return (
-    <section className="studio-view lab-view" aria-labelledby="lab-heading">
-      <div className="view-heading">
-        <div>
-          <p className="overline">Brain</p>
-          <h1 id="lab-heading">
-            Evaluations<span>.</span>
-          </h1>
-          <p className="rm-lede">Run the same tasks with memory off and on, and measure the difference.</p>
-        </div>
-        <div className="heading-actions">
-          <button className="subtle-button" type="button" onClick={() => setProtocolOpen(true)}>
-            <Icon name="sliders" />
-            Evaluation protocol
-          </button>
-          {running && canCommand() ? (
-            <button className="primary-button" type="button" onClick={() => void command('eval-cancel', { id: run!.id })}>
-              <Icon name="stop" />
-              Cancel run
-            </button>
-          ) : (
-            <button className="primary-button" type="button" onClick={() => setStartOpen(true)}>
-              <Icon name="play" />
-              Run evaluation
-            </button>
-          )}
-        </div>
-      </div>
-
-      <div className="eval-context">
-        {live ? (
-          run ? (
+    <>
+      <PageHero
+        title={empty ? 'No evaluation yet' : 'Evaluations'}
+        figure={empty ? undefined : running ? <Count value={total ? (done / total) * 100 : 0} suffix="%" /> : summary && n ? <Count value={pct(summary.taskSuccess.on, n)} suffix="%" /> : ''}
+        unit={empty ? undefined : running ? `answered, ${done} of ${total}` : n ? `of tasks solved with memory, ${Math.round(pct(summary!.taskSuccess.off, n))}% without` : ''}
+        note={
+          empty ? (
+            'A run answers each task twice, with this brain\'s memory off and on, and grades both the same way.'
+          ) : live && run ? (
             <>
-              <span>
-                <Icon name="flask" />
-                {isTest ? 'Paired evaluation · deterministic test provider' : `Paired evaluation · ${run.config.model}`}
-              </span>
-              <span>
-                {run.taskSet} v{run.taskSetVersion} · {summary?.cases ?? '—'} cases
-              </span>
-              <span>Frozen snapshot {run.snapshot.sha256?.slice(0, 8)} · {fmtTime(run.snapshot.takenAt)}</span>
-              <span className="eval-state">
-                <Icon name={running ? 'pulse' : run.status === 'completed' ? 'check' : 'warning'} />
-                {running ? `Running ${done} / ${total} answers` : run.status === 'completed' ? 'Comparison complete' : `Run ${run.status}${run.error ? `: ${run.error}` : ''}`}
-              </span>
+              {run.taskSet} v{run.taskSetVersion}, {isTest ? 'built-in test, no model' : run.config.model}, {fmtTime(run.snapshot.takenAt)}
+              {run.status !== 'completed' && !running ? `. Run ${run.status}${run.error ? `: ${run.error}` : ''}` : ''}
             </>
-          ) : (
-            <span>
-              <Icon name="flask" />
-              No evaluation yet
-            </span>
+          ) : live ? undefined : (
+            'Made-up results from the demo, not a measurement of RealMemory.'
           )
-        ) : (
+        }
+        size="tall"
+        piece="maze"
+        data={maze}
+        tags={tags}
+        label={shares ? `A labyrinth with two lights on the same way to the middle. Without memory one gets ${Math.round(shares.without * 100)}% of the way, with memory the other gets ${Math.round(shares.with * 100)}%: the share of tasks solved.` : 'An empty labyrinth: nothing has been evaluated yet.'}
+        actions={
           <>
-            <span>
-              <Icon name="flask" />
-              Synthetic paired evaluation
-            </span>
-            <span>{DEMO_EVAL.summary.cases} held-out scenarios</span>
-            <span>Frozen memory snapshot 024</span>
-            <span className="eval-state">
-              <Icon name="check" />
-              Demo data
-            </span>
+            {running && canCommand() ? (
+              <button className="ui-btn ui-btn-primary" type="button" onClick={() => void command('eval-cancel', { id: run!.id })}>
+                <Icon name="stop" />
+                Cancel run
+              </button>
+            ) : (
+              start
+            )}
+            <button className="ui-btn ui-btn-secondary" type="button" onClick={() => setProtocolOpen(true)}>
+              <Icon name="sliders" />
+              How it is measured
+            </button>
           </>
-        )}
+        }
+      />
+
+      <div className="pg">
         {live && list.length > 1 && (
-          <label className="rm-run-pick">
-            <span className="sr-only">Evaluation run</span>
+          <label className="rm-run-pick lab-run">
+            <span>Run</span>
             <select
               value={runId ?? ''}
               onChange={(e) => {
@@ -141,228 +135,117 @@ export default function LearningLab() {
             </select>
           </label>
         )}
-      </div>
 
-      {empty ? (
-        <div className="rm-empty-panel">
-          <Icon name="chart" />
-          <h2>No evaluation yet.</h2>
-          <p>
-            A run answers each task twice, with memory off and on, against a frozen copy of the store, then grades both with the task set’s rubric. Put task sets in{' '}
-            <code>{runs.data ? (runs.data.taskSets[0]?.file.replace(/[^/]+$/, '') || '~/.config/realmemory/evals/') : '~/.config/realmemory/evals/'}</code> and choose one here.
+        {empty ? (
+          <Section title="What a run measures" note={<>Put task sets in <code>{taskDir}</code> and choose one when you start.</>}>
+            <div className="pg-gauges">
+              <Gauge value={null} label="Tasks solved" note="Without memory, then with it">–</Gauge>
+              <Gauge value={null} label="Known mistakes repeated" note="Mistakes a memory warns about">–</Gauge>
+              <Gauge value={null} label="Answers with evidence" note="Named the memory behind them">–</Gauge>
+            </div>
+          </Section>
+        ) : (
+          summary && (
+            <>
+              <Section title="Memory off, memory on" note={n ? `The same ${n} tasks and the same model. Only memory changed${delta ? `: ${delta > 0 ? '+' : '−'}${Math.abs(delta).toFixed(1)} points` : ''}.` : 'The first results are on their way.'}>
+                <div className="lab-pairs">
+                  <Versus title="Tasks solved" off={summary.taskSuccess.off} on={summary.taskSuccess.on} of={n} />
+                  <Versus title="Known mistakes repeated" off={summary.repeatedKnownFailures.off} on={summary.repeatedKnownFailures.on} of={live ? summary.repeatedKnownFailures.applicable : Math.max(summary.repeatedKnownFailures.off, summary.repeatedKnownFailures.on)} bad note={live ? `${summary.repeatedKnownFailures.applicable} tasks define one` : undefined} />
+                  <Versus title="Answers with evidence" off={summary.supportedDecisions.off} on={summary.supportedDecisions.on} of={n} note="Named a memory that was really there and applied" />
+                </div>
+              </Section>
+
+              {outcomes.length > 0 && (
+                <Section title="Every task" count={outcomes.length} note={live ? 'Tap one to read both answers.' : undefined}>
+                  <ul className="lab-legend">
+                    <li><i className="lab-cell is-improved" /> {summary.paired.improve} only with memory</li>
+                    <li><i className="lab-cell is-regress" /> {summary.paired.regress} only without</li>
+                    <li><i className="lab-cell is-pass" /> {summary.paired.passBoth} both times</li>
+                    <li><i className="lab-cell is-fail" /> {summary.paired.failBoth} neither</li>
+                  </ul>
+                  <div className="lab-cells">
+                    {outcomes.map((o, i) => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        className={`lab-cell is-${o.outcome}`}
+                        style={{ animationDelay: `${Math.min(1200, i * 22)}ms` }}
+                        aria-label={`${o.id}: ${OUTCOME_LABEL[o.outcome]}`}
+                        title={`${o.id}${o.family ? ` · ${o.family}` : ''}: ${OUTCOME_LABEL[o.outcome]}`}
+                        onClick={() => live && setCaseOpen(o.id)}
+                      />
+                    ))}
+                  </div>
+                </Section>
+              )}
+
+              {summary.families.length > 0 && (
+                <Section title="By kind of task" note="From the hollow mark, without memory, to the bright one, with it.">
+                  <ul className="lab-slopes">
+                    {summary.families.map((f) => (
+                      <Slope key={f.name} name={f.name} off={f.off} on={f.on} of={f.cases} />
+                    ))}
+                  </ul>
+                </Section>
+              )}
+
+              {(!live || regression) && (
+                <Section title="Where memory made it worse" count={summary.paired.regress}>
+                  <div className="pg-glass lab-worse">
+                    {live && regression ? (
+                      <>
+                        <h3>
+                          {summary.regressions[0].title !== regression.caseId ? summary.regressions[0].title : regression.family} <small>{regression.caseId}</small>
+                        </h3>
+                        <dl>
+                          <div>
+                            <dt>Memory off, solved</dt>
+                            <dd>{clip(regression.off?.output)}</dd>
+                          </div>
+                          <div className="is-red">
+                            <dt>Memory on, failed</dt>
+                            <dd>{failWhy(regression.on)}</dd>
+                          </div>
+                        </dl>
+                        <p>{regression.on?.retrieved.length ? `It had recalled ${regression.on.retrieved.length} ${regression.on.retrieved.length === 1 ? 'memory' : 'memories'}.` : 'It had recalled nothing.'}</p>
+                        <button className="pg-link" type="button" onClick={() => setCaseOpen(regression.caseId)}>
+                          Read both answers <Icon name="chevron" />
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <h3>
+                          {DEMO_EVAL.regression.title} <small>{DEMO_EVAL.regression.id}</small>
+                        </h3>
+                        <dl>
+                          <div>
+                            <dt>Memory off, solved</dt>
+                            <dd>{DEMO_EVAL.regression.memoryOff}</dd>
+                          </div>
+                          <div className="is-red">
+                            <dt>Memory on, failed</dt>
+                            <dd>{DEMO_EVAL.regression.memoryOn}</dd>
+                          </div>
+                        </dl>
+                        <p>{DEMO_EVAL.regression.proposedRevision}</p>
+                      </>
+                    )}
+                  </div>
+                </Section>
+              )}
+            </>
+          )
+        )}
+
+        {(!live || run) && (
+          <p className="pg-dim lab-foot">
+            {!live
+              ? 'Synthetic demonstration data. These figures illustrate the evaluation workflow and are not measured RealMemory performance.'
+              : isTest
+                ? 'The built-in test answers only from the memories it is given. This measures whether recall found what each task needs, not how good a model is.'
+                : 'Measured on your task set, on a frozen copy of the brain. The result belongs to memory as a whole, not to one rule.'}
           </p>
-          <button className="primary-button" type="button" onClick={() => setStartOpen(true)}>
-            <Icon name="play" />
-            Run evaluation
-          </button>
-        </div>
-      ) : (
-        summary && (
-          <>
-            <div className="eval-metrics">
-              <article className="gain-metric">
-                <span>Task success with memory</span>
-                <div>
-                  <strong>
-                    {fmtPct(summary.taskSuccess.on, n)}
-                    <small>%</small>
-                  </strong>
-                  {n > 0 && <span className="gain-badge">{`${delta >= 0 ? '+' : '−'}${Math.abs(delta).toFixed(1)} pp`}</span>}
-                </div>
-                <p>
-                  <b>
-                    {summary.taskSuccess.on} / {n}
-                  </b>{' '}
-                  passed <span>vs {summary.taskSuccess.off} / {n} without memory</span>
-                </p>
-                <div className="metric-comparison">
-                  <span style={{ width: `${pct(summary.taskSuccess.off, n)}%` }} />
-                  <i style={{ width: `${pct(summary.taskSuccess.on, n)}%` }} />
-                </div>
-              </article>
-              <article>
-                <span>Repeated known failures</span>
-                <div>
-                  <strong>{summary.repeatedKnownFailures.on}</strong>
-                  <span className="previous-value">from {summary.repeatedKnownFailures.off}</span>
-                </div>
-                <p>
-                  Previously learned mistakes, repeated{live ? ` (${summary.repeatedKnownFailures.applicable} cases define one)` : ''}.
-                </p>
-                <div className="failure-dots" aria-hidden="true">
-                  {Array.from({ length: Math.min(40, Math.max(summary.repeatedKnownFailures.off, summary.repeatedKnownFailures.on)) }, (_, i) => (
-                    <i key={i} className={i >= summary.repeatedKnownFailures.on ? 'resolved' : ''} />
-                  ))}
-                </div>
-              </article>
-              <article>
-                <span>Decisions with supporting evidence</span>
-                <div>
-                  <strong>
-                    {summary.supportedDecisions.on}
-                    <small>/ {n}</small>
-                  </strong>
-                  <span className="previous-value">from {summary.supportedDecisions.off}</span>
-                </div>
-                <p>Passed and cited valid, applicable sources.</p>
-                <div className="trace-quality">
-                  <Icon name="link" />
-                  <span>Evidence checked against retrieval, scope & time</span>
-                </div>
-              </article>
-            </div>
-
-            <div className="evaluation-grid">
-              <section className="family-panel">
-                <div className="panel-heading">
-                  <div>
-                    <h2>Results per kind of task</h2>
-                    <p>Same tasks. Same model. Memory is the changed condition.</p>
-                  </div>
-                  <div className="chart-legend">
-                    <span>
-                      <i />
-                      Off
-                    </span>
-                    <span>
-                      <i className="mint-bg" />
-                      On
-                    </span>
-                  </div>
-                </div>
-                <div className="family-bars">
-                  {summary.families.map((f) => (
-                    <div key={f.name} className={`family-row${f.on < f.off ? ' regression-row' : ''}`} title={`${f.name}: memory off ${f.off} of ${f.cases}; memory on ${f.on} of ${f.cases}`}>
-                      <span className="family-name">{f.name}</span>
-                      <div className="family-track">
-                        <span style={{ width: `${(f.off / famMax) * 100}%` }} aria-label={`Memory off ${f.off} of ${f.cases}`} />
-                        <i style={{ width: `${(f.on / famMax) * 100}%` }} aria-label={`Memory on ${f.on} of ${f.cases}`} />
-                      </div>
-                      <span className="family-value" aria-label={`${f.off} to ${f.on} of ${f.cases}`}>
-                        {f.off}→{f.on}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                <div className="chart-baseline">
-                  <span>Successful tasks</span>
-                  <span>0</span>
-                  <span>{Math.round(famMax / 2)}</span>
-                  <span>{famMax} / {famMax}</span>
-                </div>
-              </section>
-              <aside className="regression-panel">
-                <div className="regression-heading">
-                  <span className="warning-symbol">
-                    <Icon name={summary.paired.regress ? 'warning' : 'check'} />
-                  </span>
-                  <span>
-                    {summary.paired.regress} REGRESSION{summary.paired.regress === 1 ? '' : 'S'} TO INVESTIGATE
-                  </span>
-                </div>
-                <h2>
-                  Learning includes
-                  <br /> revision.
-                </h2>
-                {live ? (
-                  regression ? (
-                    <>
-                      <div className="regression-id">
-                        {regression.caseId} <span>{summary.regressions[0].title !== regression.caseId ? summary.regressions[0].title : regression.family}</span>
-                      </div>
-                      <div className="regression-result">
-                        <span className="result-pass">MEMORY OFF · PASS</span>
-                        <p>{clip(regression.off?.output)}</p>
-                      </div>
-                      <div className="regression-result">
-                        <span className="result-fail">MEMORY ON · FAIL</span>
-                        <p>{failWhy(regression.on)}</p>
-                      </div>
-                      <div className="revision-rule">
-                        <span>RETRIEVED WITH MEMORY</span>
-                        <p>{regression.on?.retrieved.length ? `${regression.on.retrieved.length} memories: ${regression.on.retrieved.map((r) => r.id.slice(-6)).join(', ')}` : 'Nothing was retrieved.'}</p>
-                      </div>
-                      <button className="regression-button" type="button" onClick={() => setCaseOpen(regression.caseId)}>
-                        Inspect the evidence
-                        <Icon name="search" />
-                      </button>
-                    </>
-                  ) : (
-                    <p className="rm-muted">No case passed without memory and failed with it in this run.</p>
-                  )
-                ) : (
-                  <>
-                    <div className="regression-id">
-                      {DEMO_EVAL.regression.id} <span>{DEMO_EVAL.regression.title}</span>
-                    </div>
-                    <div className="regression-result">
-                      <span className="result-pass">MEMORY OFF · PASS</span>
-                      <p>{DEMO_EVAL.regression.memoryOff}</p>
-                    </div>
-                    <div className="regression-result">
-                      <span className="result-fail">MEMORY ON · FAIL</span>
-                      <p>{DEMO_EVAL.regression.memoryOn}</p>
-                    </div>
-                    <div className="revision-rule">
-                      <span>PROPOSED REVISION</span>
-                      <p>{DEMO_EVAL.regression.proposedRevision}</p>
-                    </div>
-                  </>
-                )}
-              </aside>
-            </div>
-
-            <section className="paired-outcomes">
-              <div className="outcome-heading">
-                <div>
-                  <h2>Every outcome stays visible.</h2>
-                  <p>Paired results across the same {summary.cases} scenarios</p>
-                </div>
-                <div className="outcome-legend">
-                  <span>
-                    <i className="outcome-pass" />
-                    {summary.paired.passBoth} pass both
-                  </span>
-                  <span>
-                    <i className="outcome-improved" />
-                    {summary.paired.improve} improve
-                  </span>
-                  <span>
-                    <i className="outcome-regress" />
-                    {summary.paired.regress} regress{summary.paired.regress === 1 ? 'es' : ''}
-                  </span>
-                  <span>
-                    <i className="outcome-fail" />
-                    {summary.paired.failBoth} fail both
-                  </span>
-                </div>
-              </div>
-              <div className="outcome-grid" aria-label={`Paired results for ${outcomes.length} scenarios`}>
-                {outcomes.map((o) => (
-                  <button
-                    key={o.id}
-                    type="button"
-                    className={`outcome-${o.outcome === 'error' ? 'fail rm-outcome-error' : o.outcome}`}
-                    aria-label={`${o.id}: ${OUTCOME_LABEL[o.outcome]}`}
-                    title={`${o.id}${o.family ? ` · ${o.family}` : ''}: ${OUTCOME_LABEL[o.outcome]}`}
-                    onClick={() => live && setCaseOpen(o.id)}
-                  />
-                ))}
-              </div>
-            </section>
-          </>
-        )
-      )}
-
-      <div className="evaluation-footnote">
-        <Icon name="flask" />
-        {!live
-          ? 'Synthetic demonstration data. These figures illustrate the evaluation workflow and are not measured RealMemory performance.'
-          : isTest
-            ? 'Deterministic test provider: it answers only from the memory context it is given, so these results measure whether retrieval surfaced what each rubric needs, not model quality. The result belongs to the whole memory condition, not one rule.'
-            : run
-              ? 'Measured on your task set against a frozen snapshot. The result belongs to the whole memory condition, not to any single rule.'
-              : 'Results appear here after a run completes.'}
+        )}
       </div>
 
       <StudioDialog title="Evaluation protocol" open={protocolOpen} onClose={() => setProtocolOpen(false)}>
@@ -404,7 +287,46 @@ export default function LearningLab() {
         setParams(next, { replace: true });
       }} />
       <CaseDialog caseId={caseOpen} pairs={pairs} onClose={() => setCaseOpen(null)} />
-    </section>
+    </>
+  );
+}
+
+/** Two dials for one measure: without memory and with it. */
+function Versus({ title, off, on, of, bad, note }: { title: string; off: number; on: number; of: number; bad?: boolean; note?: string }) {
+  return (
+    <div className="lab-versus">
+      <h3>{title}</h3>
+      <div>
+        <Gauge value={of ? off / of : null} label="Without" note={of ? `of ${of}` : undefined}>
+          <Count value={off} />
+        </Gauge>
+        <Gauge value={of ? on / of : null} red={bad && on > 0} label="With memory" note={of ? `of ${of}` : undefined}>
+          <Count value={on} />
+        </Gauge>
+      </div>
+      {note && <p>{note}</p>}
+    </div>
+  );
+}
+
+/** One kind of task: how many it solved without memory, and where that moved with it. */
+function Slope({ name, off, on, of }: { name: string; off: number; on: number; of: number }) {
+  const [ref, seen] = useSeen<HTMLLIElement>();
+  const at = useGlide(on - off, seen, 1300);
+  const x = (v: number) => `${(v / Math.max(1, of)) * 100}%`;
+  const worse = on < off;
+  return (
+    <li ref={ref} className={worse ? 'is-red' : undefined}>
+      <span>{name}</span>
+      <b>
+        {off} → {on} <small>of {of}</small>
+      </b>
+      <i aria-hidden="true">
+        <i className="lab-run-line" style={{ left: x(Math.min(off, off + at)), width: x(Math.abs(at)) }} />
+        <i className="lab-from" style={{ left: x(off) }} />
+        <i className="lab-to" style={{ left: x(off + at) }} />
+      </i>
+    </li>
   );
 }
 
@@ -542,14 +464,14 @@ function CaseDialog({ caseId, pairs, onClose }: { caseId: string | null; pairs: 
     <StudioDialog title={`Case ${caseId ?? ''}`} open={!!caseId} onClose={onClose} wide>
       {p && (
         <>
-          <h2>{OUTCOME_LABEL[outcomeOf(p.off, p.on)]}.</h2>
-          <p className="rm-muted">Family: {p.family}</p>
+          <h2>{OUTCOME_LABEL[outcomeOf(p.off, p.on)]}</h2>
+          <p className="rm-muted">{p.family}</p>
           {(['off', 'on'] as const).map((cond) => {
             const c = p[cond];
             return (
               <div key={cond} className="rm-case">
                 <h3>
-                  Memory {cond} · {c ? c.status.toUpperCase() : 'MISSING'}
+                  Memory {cond}: {c ? c.status : 'missing'}
                 </h3>
                 {c?.error && <p className="rm-error">{c.error}</p>}
                 <pre className="rm-pre">{c?.output || '(no output)'}</pre>

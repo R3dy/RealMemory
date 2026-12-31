@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ArrowLeft, BrainCircuit, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Search, SlidersHorizontal, X } from 'lucide-react';
+import PageHero from '@/components/stage/PageHero';
+import type { HelixData } from '@/components/stage/types';
 import { ActionSheet, SheetSection } from '@/components/mobile/ActionSheet';
 import MemoryDossier from '@/components/memory/MemoryDossier';
-import { FilterMenu, LibraryCards, LibrarySkeleton, LibraryTable, PageArrows, PageRange, PagerBar, PagerTouch } from '@/components/memory/LibraryParts';
+import { FilterMenu, LibraryCards, LibrarySkeleton, LibraryTable, PageArrows, PageRange, PagerBar, PagerTouch, StrengthFilter } from '@/components/memory/LibraryParts';
 import { Hex } from '@/components/memory/parts';
-import { getMemory, isBooting, type MemoryType } from '@/lib/data';
+import { Count } from '@/components/viz/Gauge';
+import { getMemory, getRelationships, isBooting, type MemoryType } from '@/lib/data';
 import { DEFAULT_VIEW, PAGE_SIZES, SORT_PRESETS, buildRows, kindChoices, paginate, queryLibrary, sameSort, searchTerms, type LibraryView } from '@/lib/library';
-import { STRENGTH_LABEL, TYPE_LABEL, type Strength } from '@/lib/memory-model';
+import { TYPE_LABEL } from '@/lib/memory-model';
 import { NO_PROJECT } from '@/lib/projects';
+import { toneOf } from '@/lib/tones';
 import { useMemories } from '@/lib/use-memories';
 import { useIsMobile } from '@/hooks/use-mobile';
 
@@ -66,20 +70,27 @@ function useLibraryView() {
   return [view, change] as const;
 }
 
-/** The tabs scroll sideways on phones: bring the chosen one into sight, for example after a link to "Archived". */
-function showTab(el: HTMLButtonElement | null) {
-  const row = el?.parentElement;
-  if (el && row && row.scrollWidth > row.clientWidth) row.scrollLeft = el.offsetLeft - row.offsetLeft - (row.clientWidth - el.offsetWidth) / 2;
-}
-
 /** What scrolls the page: the document on phones, the shell's content column on wider screens. */
 function pageScroller(): Element {
   const main = document.getElementById('main');
   return main && getComputedStyle(main).overflowY !== 'visible' ? main : document.scrollingElement ?? document.documentElement;
 }
 
+/** The row under the mouse, once it rests there: the helix turns to it instead of chasing every row passed. */
+function usePointed() {
+  const [id, setId] = useState<string | null>(null);
+  const wait = useRef(0);
+  const point = useCallback((next: string | null) => {
+    window.clearTimeout(wait.current);
+    wait.current = window.setTimeout(() => setId(next), next ? 160 : 400);
+  }, []);
+  useEffect(() => () => window.clearTimeout(wait.current), []);
+  return [id, point] as const;
+}
+
 /**
- * MEMORIES: everything stored, a page at a time. Phones get full-width rows
+ * MEMORIES: everything stored, a page at a time, under a strand with a
+ * rung for each: a search or filter keeps only what it finds. Phones get full-width rows
  * with a sticky bar for filters and paging; from 768px it is a table sorted
  * from its headers; from 1024px the open memory reads beside the table.
  */
@@ -97,8 +108,8 @@ export default function Memories() {
     return (PAGE_SIZES as readonly number[]).includes(n) ? n : PAGE_SIZES[0];
   });
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [pointed, setPointed] = usePointed();
   const anchorRef = useRef<HTMLDivElement>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
 
   const rows = useMemo(() => buildRows(memories), [memories]);
   const { list, strengths, kinds, projects } = useMemo(() => queryLibrary(rows, view), [rows, view]);
@@ -113,10 +124,10 @@ export default function Memories() {
 
   const goPage = (page: number) => {
     change({ page });
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
     // Start of the new page, right under the sticky bar. Don't move if it is already in view.
     const a = anchorRef.current;
-    if (a && a.getBoundingClientRect().top < 0) a.scrollIntoView({ block: 'start' });
+    const top = Math.max(0, pageScroller().getBoundingClientRect().top);
+    if (a && a.getBoundingClientRect().top < top) a.scrollIntoView({ block: 'start' });
   };
   const setPageSize = (n: number) => {
     setSize(n);
@@ -201,7 +212,21 @@ export default function Memories() {
   }, [panelOpen, close]);
 
   const position = index >= 0 ? `${(index + 1).toLocaleString()} of ${list.length.toLocaleString()}` : '';
-  const dossier = selected && <MemoryDossier key={selected.id} memory={selected} onOpenMemory={open} foldDetails={isPhone} />;
+  const dossier = selected && <MemoryDossier key={selected.id} memory={selected} onOpenMemory={open} lead={ownScreen ? 'text' : 'cell'} foldDetails={isPhone} />;
+
+  /* ---- what the helix shows ---- */
+
+  // It holds only the memories in the list, so every filter and every letter typed can be seen.
+  const lit = useMemo(() => (filtered ? new Set(list.map((r) => r.m.id)) : null), [filtered, list]);
+  const openId = selected?.id ?? null;
+  const at = pointed && !lit ? pointed : pointed && lit?.has(pointed) ? pointed : openId;
+  const linked = useMemo(() => (at ? getRelationships(at).map((l) => l.other.id) : []), [at]);
+  const rungs = useMemo(() => [...memories].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((m) => ({ id: m.id, tone: toneOf(m.type), strength: m.weight, archived: m.status === 'archived' })), [memories]);
+  const helix = useMemo<HelixData>(() => ({ rungs, lit: at && lit && !lit.has(at) ? null : lit, at, linked }), [rungs, lit, at, linked]);
+  const nameOf = (mid: string) => {
+    const text = getMemory(mid)?.content ?? '';
+    return text.length > 90 ? `${text.slice(0, 90)}…` : text;
+  };
 
   if (reading) {
     return (
@@ -218,10 +243,11 @@ export default function Memories() {
             <ChevronRight size={20} />
           </button>
         </div>
-        <div className="mx-auto w-full max-w-[780px] px-4 pt-5 md:px-8">
+        <PageHero title="Memory" bare size="low" piece="helix" data={helix} label="This memory in the strand of all memories, with the ones it is linked to." onPick={(mid) => mid && open(mid)} />
+        <div className="mx-auto w-full max-w-[780px] px-5 pt-3 md:px-8">
           {dossier}
           <Link to={`/atlas?m=${selected!.id}`} className="rm-btn mt-8 min-h-[48px] w-full text-[15px]">
-            <BrainCircuit size={17} aria-hidden /> Show on the map
+            <BrainCircuit size={17} aria-hidden /> Show it on the map
           </Link>
           <div className="rm-lib-end" />
         </div>
@@ -240,14 +266,22 @@ export default function Memories() {
       )}
     </label>
   );
-  const tabs = (
-    <div className="rm-lib-tabs" role="group" aria-label="Strength">
-      {STRENGTHS.filter((s) => s !== 'archived' || (!booting && strengths.archived > 0) || view.strength === 'archived').map((s) => (
-        <button key={s} type="button" ref={view.strength === s ? showTab : undefined} aria-pressed={view.strength === s} onClick={() => change({ strength: s })}>
-          {s === 'all' ? 'All' : STRENGTH_LABEL[s as Strength]} <small>{booting ? '' : strengths[s].toLocaleString()}</small>
-        </button>
-      ))}
-    </div>
+  const hero = (
+    <PageHero
+      title="Memories"
+      figure={booting ? '' : <Count value={list.length} />}
+      unit={booting ? '' : filtered ? `of ${memories.length.toLocaleString()} ${memories.length === 1 ? 'memory' : 'memories'}` : `${list.length === 1 ? 'memory' : 'memories'}${strengths.archived ? `, ${strengths.archived.toLocaleString()} of them archived` : ''}`}
+      size="low"
+      className="rm-lib-hero"
+      piece="helix"
+      data={helix}
+      label={`${list.length.toLocaleString()} memories as the rungs of a double helix, oldest to newest. Drag sideways to go through them.`}
+      nameOf={nameOf}
+      onPick={(mid) => mid && open(mid)}
+    >
+      <StrengthFilter value={view.strength} counts={booting ? null : strengths} choices={STRENGTHS.filter((s) => s !== 'archived' || (!booting && strengths.archived > 0) || view.strength === 'archived')} onChange={(strength) => change({ strength })} />
+      {isPhone && search}
+    </PageHero>
   );
   const nothing = booting ? (
     <LibrarySkeleton count={isPhone ? 5 : 8} />
@@ -277,11 +311,9 @@ export default function Memories() {
     const preset = SORT_PRESETS.find((p) => sameSort(p.sort, view.sort));
     return (
       <div className="rm-lib">
-        <h1 className="sr-only">Memories</h1>
-        <div className="rm-lib-head">
-          {search}
-          {tabs}
-          {hidden > 0 && (
+        {hero}
+        {hidden > 0 && (
+          <div className="rm-lib-head">
             <div className="rm-lib-active" role="group" aria-label="Active filters">
               {view.kinds.map((t) => (
                 <button key={t} type="button" className="rm-active-chip" aria-label={`Remove ${TYPE_LABEL[t]}`} onClick={() => toggleKind(t)}>
@@ -299,8 +331,8 @@ export default function Memories() {
                 Clear all
               </button>
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
         <div ref={anchorRef} className="rm-lib-anchor" />
         <div className="rm-lib-bar">
@@ -387,36 +419,31 @@ export default function Memories() {
 
   return (
     <div className="rm-lib is-list">
-      <div className="rm-lib-head">
-        <h1 className="rm-lib-title">
-          Everything it remembers<span className="dot">.</span>
-        </h1>
-        <div className="rm-lib-tools">
-          {search}
-          {tabs}
-          <FilterMenu label="Kind" multi choices={kindChoices(kinds, view.kinds)} selected={view.kinds} onToggle={(t) => toggleKind(t as MemoryType)} onClear={() => change({ kinds: [] })} />
-          <FilterMenu
-            label="Project"
-            choices={projects.map((p) => ({ value: p.name, label: p.name || NO_PROJECT, count: p.count }))}
-            selected={view.project === null ? [] : [view.project]}
-            onToggle={(p) => change({ project: p === view.project ? null : p })}
-            onClear={() => change({ project: null })}
-          />
-          {filtered && (
-            <button type="button" className="rm-lib-clear" onClick={clear}>
-              Clear
-            </button>
-          )}
-        </div>
-      </div>
-      <div className="rm-lib-body">
-        <section className="rm-lib-list" aria-label="Memories">
-          <div ref={anchorRef} className="rm-lib-anchor" />
-          <div ref={scrollRef} className="rm-lib-scroll">
-            {nothing ?? <LibraryTable rows={pageRows} terms={terms} sort={view.sort} onSort={(sort) => change({ sort })} selectedId={panelOpen ? id : undefined} onOpen={open} hrefState={id ? location.state : { fromList: true }} />}
+      <div className={`rm-lib-body${panelOpen ? ' has-panel' : ''}`}>
+        <div className="rm-lib-main">
+          {hero}
+          <div className="rm-lib-tools">
+            {search}
+            <FilterMenu label="Kind" multi choices={kindChoices(kinds, view.kinds)} selected={view.kinds} onToggle={(t) => toggleKind(t as MemoryType)} onClear={() => change({ kinds: [] })} />
+            <FilterMenu
+              label="Project"
+              choices={projects.map((p) => ({ value: p.name, label: p.name || NO_PROJECT, count: p.count }))}
+              selected={view.project === null ? [] : [view.project]}
+              onToggle={(p) => change({ project: p === view.project ? null : p })}
+              onClear={() => change({ project: null })}
+            />
+            {filtered && (
+              <button type="button" className="rm-lib-clear" onClick={clear}>
+                Clear
+              </button>
+            )}
           </div>
-          {!nothing && <PagerBar info={info} total={list.length} size={size} onPage={goPage} onSize={setPageSize} />}
-        </section>
+          <section className="rm-lib-list" aria-label="Memories">
+            <div ref={anchorRef} className="rm-lib-anchor" />
+            {nothing ?? <LibraryTable rows={pageRows} terms={terms} sort={view.sort} onSort={(sort) => change({ sort })} selectedId={panelOpen ? id : undefined} onOpen={open} onPoint={setPointed} hrefState={id ? location.state : { fromList: true }} />}
+            {!nothing && <PagerBar info={info} total={list.length} size={size} onPage={goPage} onSize={setPageSize} />}
+          </section>
+        </div>
         {panelOpen && (
           <aside className="rm-lib-panel" aria-label="Open memory">
             <div className="rm-lib-panel-bar">

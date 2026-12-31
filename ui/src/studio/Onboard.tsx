@@ -1,10 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
+import PageHero from '@/components/stage/PageHero';
+import type { WorldData } from '@/components/stage/types';
+import { Count, Gauge } from '@/components/viz/Gauge';
+import { initDataSource } from '@/lib/data';
+import { toneOf } from '@/lib/tones';
+import { useMemories } from '@/lib/use-memories';
 import Icon from './Icon';
-import { command, getJSON, useStudio } from './api';
-import { Badge, Button, ButtonLink, Card, Details, Field, KeyValues, NeedsService, Notice, PageHeader, Segmented } from './kit';
+import { apiBase, command, getJSON, useStudio } from './api';
+import { Badge, Button, ButtonLink, Card, Details, Field, KeyValues, Notice, Segmented } from './kit';
+import { NeedsService } from './NeedsService';
 import { useService } from './service-context';
 import type { IngestJob, IngestOptions, InstructionPreview, ProfileInfo, ProjectInfo, PublicSettings, ScanResult } from './service-api';
+
+/** While it learns, look for new memories this often. */
+const LIGHTS_MS = 2500;
 
 const STEPS = ['Folder', 'Details', 'What to learn', 'Agent role', 'Review and finish'] as const;
 
@@ -42,7 +52,7 @@ function defaultsFor(kind: ProjectInfo['kind'], name: string) {
  */
 export default function Onboard() {
   return (
-    <NeedsService title="Add a project">
+    <NeedsService title="Add a project" piece="world">
       <Wizard />
     </NeedsService>
   );
@@ -184,6 +194,26 @@ function Wizard() {
   const chosen = [ingest.readme && scan?.readme && 'README', ingest.docs && scan?.docs.length && `${Math.min(scan.docs.length, ingest.maxDocs)} docs`, ingest.instructions && scan?.instructionFiles.length && 'agent instructions', ingest.manifests && scan?.manifests.length && 'stack and commands', ingest.layout && 'folder layout', ingest.attachLegacy && scan?.detection.legacyMemoryCount && `${scan.detection.legacyMemoryCount} earlier memories`, ingest.useModel && hasModel && 'model summary'].filter(Boolean) as string[];
   const pct = job.data?.status === 'completed' ? 100 : p?.total ? Math.round((p.done / p.total) * 100) : 6;
   const finished = !!written;
+  const { memories } = useMemories();
+  const running = job.data?.status === 'running';
+  // Each memory it stores appears in the brain while it learns.
+  const stored = p?.stored ?? 0;
+  const loadedAt = useRef(0);
+  useEffect(() => {
+    if (!stored) return;
+    const t = window.setTimeout(() => {
+      loadedAt.current = Date.now();
+      void initDataSource(apiBase());
+    }, running ? Math.max(0, loadedAt.current + LIGHTS_MS - Date.now()) : 0);
+    return () => window.clearTimeout(t);
+  }, [stored, running]);
+  // The planet forms as the work goes on: dust while you choose, molten while it learns, whole when it is done.
+  const formed = finished ? 1 : preview ? 0.94 : jobId ? 0.42 + (pct / 100) * 0.46 : 0.05 + step * 0.08;
+  const world = useMemo<WorldData>(
+    () => ({ id: name || 'new', lights: projectId ? memories.filter((m) => m.projectId === projectId && m.status === 'active').map((m) => ({ id: m.id, tone: toneOf(m.type), strength: m.weight })) : [], ringed: finished, formed, moons: 0 }),
+    [memories, projectId, name, finished, formed],
+  );
+  const title = scan?.detection.project ? `Update ${scan.detection.project.name}` : 'Add a project';
   const addPref = () => {
     if (!customPref.trim()) return;
     setProfileTouched(true);
@@ -192,29 +222,30 @@ function Wizard() {
   };
 
   return (
-    <div className="ui-page ui-narrow" ref={pageRef}>
-      <PageHeader
+    <>
+      <PageHero
         back={{ to: '/projects', label: 'Projects' }}
-        title={scan?.detection.project ? `Update ${scan.detection.project.name}` : 'Add a project'}
-        lede={`Teach RealMemory a codebase, docs folder or any folder on ${host}. Nothing in the folder changes until you approve the instruction files at the end.`}
-      />
-
-      {!finished && (
-        <>
-          <ol className="ui-progress-steps" aria-label="Progress">
-            {STEPS.map((s, i) => (
-              <li key={s} className={i === step ? 'current' : i < step ? 'done' : ''} aria-current={i === step ? 'step' : undefined}>
-                <span>{i + 1}. {s}</span>
-              </li>
-            ))}
-          </ol>
-          <div className="ui-progress-compact" aria-hidden="true">
-            <span>Step {step + 1} of {STEPS.length} · <strong>{STEPS[step]}</strong></span>
-            <div className="ui-bar"><i style={{ width: `${((step + 1) / STEPS.length) * 100}%` }} /></div>
+        title={finished ? `${name} is ready` : title}
+        note={finished ? undefined : <>Teach RealMemory a codebase, docs folder or any folder on {host}. Nothing in the folder changes until you approve the instruction files at the end.</>}
+        piece="world"
+        data={world}
+        label={finished ? `${name} as a finished planet with ${world.lights.length} lights, one per memory.` : 'A planet that is still forming out of dust.'}
+      >
+        {!finished && (
+          <div>
+            <ol className="ob-steps" aria-hidden="true">
+              {STEPS.map((s, i) => (
+                <li key={s} className={i < step ? 'is-done' : i === step ? 'is-on' : undefined} />
+              ))}
+            </ol>
+            <p className="set-step" aria-live="polite">
+              Step {step + 1} of {STEPS.length}: <strong>{STEPS[step]}</strong>
+            </p>
           </div>
-        </>
-      )}
-
+        )}
+      </PageHero>
+      <div className="pg">
+    <div className="ui-page ui-narrow" ref={pageRef}>
       {error && <Notice tone="error" title="Something went wrong">{error}</Notice>}
 
       {step === 0 && (
@@ -376,10 +407,16 @@ function Wizard() {
       )}
 
       {step === 4 && jobId && !finished && (
-        <Card title={job.data?.status === 'completed' ? 'Learned the project' : job.data?.status === 'failed' ? 'Learning stopped' : 'Learning the project'} description={job.data?.status === 'completed' ? `${p?.stored ?? 0} new memories, ${p?.reinforced ?? 0} reinforced, ${p?.attached ?? 0} earlier memories attached.` : p?.step ?? 'Starting…'}>
-          <div className="ui-stack-sm" aria-live="polite">
-            <div className="ui-bar" role="progressbar" aria-label="Learning progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}><i style={{ width: `${pct}%` }} /></div>
-            {p && job.data?.status === 'running' && <span className="ui-hint">{p.done} of {p.total || '…'} items · {p.stored} new memories so far</span>}
+        <Card title={job.data?.status === 'completed' ? 'Learned the project' : job.data?.status === 'failed' ? 'Learning stopped' : 'Learning the project'} description={job.data?.status === 'completed' ? undefined : p?.step ?? 'Starting…'}>
+          <div className="set-clean" role="progressbar" aria-label="Learning progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+            <Gauge value={p?.total ? p.done : null} max={p?.total ?? 1} label={p?.total ? `of ${p.total} items read` : 'Reading the folder'}>
+              {p?.total ? <Count value={p.done} /> : <span className="ui-spinner ui-spinner-lg" />}
+            </Gauge>
+            <div className="ui-stats">
+              <div><strong><Count value={stored} /></strong><span>new {stored === 1 ? 'memory' : 'memories'}{running ? ' so far' : ''}</span></div>
+              {(p?.reinforced ?? 0) > 0 && <div><strong><Count value={p!.reinforced} /></strong><span>confirmed</span></div>}
+              {(p?.attached ?? 0) > 0 && <div><strong><Count value={p!.attached} /></strong><span>from earlier</span></div>}
+            </div>
           </div>
           {job.data?.status === 'failed' && <Notice tone="error" title="Ingestion failed">{job.data.error}</Notice>}
           {p?.warnings.map((w) => <Notice key={w} tone="warn">{w}</Notice>)}
@@ -427,9 +464,9 @@ function Wizard() {
           <div className="ui-finish" role="status">
             <Icon name="check" />
             <div>
-              <h3>{name} is ready</h3>
+              <h3>Next, connect the agent that will work here</h3>
               <p>
-                RealMemory stored {p?.stored ?? 0} memories and wrote {written!.written.length} instruction {written!.written.length === 1 ? 'file' : 'files'} plus <code>.realmemory/project.json</code> (safe to commit). Next, connect the agent that will work here.
+                RealMemory stored {p?.stored ?? 0} memories and wrote {written!.written.length} instruction {written!.written.length === 1 ? 'file' : 'files'} plus <code>.realmemory/project.json</code> (safe to commit).
               </p>
               <div className="ui-row">
                 <ButtonLink to={`/connect?project=${projectId}&profile=${profile.slug}`} variant="primary" icon="link">Connect an agent</ButtonLink>
@@ -445,6 +482,8 @@ function Wizard() {
         </Card>
       )}
     </div>
+      </div>
+    </>
   );
 }
 

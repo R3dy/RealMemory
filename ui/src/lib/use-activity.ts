@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStudio } from '@/studio/api';
 import type { Activity, ActivityItem } from './activity';
 
-const POLL_MS = 10_000;
+const POLL_MS = 5_000;
 
 /** The latest activity on a live store, kept fresh. `null` data for demo and imports. */
 export function useActivity() {
