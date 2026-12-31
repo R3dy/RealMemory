@@ -647,6 +647,29 @@ function buildMetrics(): Metric[] {
 // Pristine demo dataset (kept so RESET TO DEMO can restore it exactly).
 const DEMO_MEMORIES: Memory[] = buildMemories();
 const DEMO_EDGES: GraphEdge[] = buildEdges(DEMO_MEMORIES);
+
+/** The demo memory that corrects another, so the Knowledge map can show what doubt looks like. */
+export const DEMO_CORRECTION_ID = '01DEMQCRRECT10N000000000M1';
+{
+  const corrected = DEMO_MEMORIES.find((m) => m.status === 'active' && m.domain === 'testing' && m.type === 'lesson_learned');
+  if (corrected) {
+    const at = iso(NOW - 2 * DAY);
+    DEMO_MEMORIES.push({
+      ...corrected,
+      id: DEMO_CORRECTION_ID,
+      content: 'All CI runners now report the same device scale factor, so pinning it no longer explains a failing canvas test.',
+      category: 'correction',
+      source: { project: corrected.source?.project, session: 'ses_demo_correction' },
+      weight: 0.74,
+      createdAt: at,
+      updatedAt: at,
+      accessCount: 2,
+      reinforcementCount: 0,
+      metadata: {},
+    });
+    DEMO_EDGES.push({ id: 'demo-correction', source: DEMO_CORRECTION_ID, target: corrected.id, type: 'contradicts', createdAt: at });
+  }
+}
 const DEMO_METRICS: Metric[] = buildMetrics();
 
 // Live datasets are mutated IN PLACE (see swapDataset) so every existing

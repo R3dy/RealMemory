@@ -3763,7 +3763,8 @@ async function rejectKnowledge(root, id2, reason, instead) {
   const k = getKnowledge(db, id2);
   if (!k) throw new MemoryStoreError(`Knowledge ${id2} not found.`);
   if (!OPEN_STATUS.includes(k.status)) throw new MemoryStoreError(`${k.code} is already out of use.`);
-  const why = reason?.trim() || "You said it is wrong";
+  const given = reason?.trim();
+  const why = given || "You said it is wrong";
   const right = instead?.trim();
   if (right) {
     const store = k.scope === "project" && k.projectId && k.projectId !== root.projectId ? root.forProject(k.projectId) : root;
@@ -3775,7 +3776,7 @@ async function rejectKnowledge(root, id2, reason, instead) {
     );
     if (k.memoryId) await relateMemories(store, mem.id, k.memoryId, "contradicts", why, "ui");
   }
-  db.prepare("UPDATE knowledge SET status = 'rejected', issues = ?, updated_at = ? WHERE id = ?").run(JSON.stringify([...k.issues, `Not true: ${why}`]), now(), k.id);
+  db.prepare("UPDATE knowledge SET status = 'rejected', issues = ?, updated_at = ? WHERE id = ?").run(JSON.stringify([...k.issues, given ? `You said it is wrong: ${given}` : "You said it is wrong."]), now(), k.id);
   if (k.memoryId) withdrawRule(db, k.memoryId, `Rule ${k.code} is wrong: ${why}`, k.id, "ui");
   return getKnowledge(db, k.id);
 }

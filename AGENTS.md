@@ -72,7 +72,7 @@ Commit the rebuilt output with the source change.
 | `src/evaluation.ts` | Learning Lab paired evaluation on a snapshot |
 | `src/browser/server.ts` | localhost HTTP server, static files, read API |
 | `src/browser/local-api.ts` | studio read endpoints and the guarded command path |
-| `ui/` | Vite + React 19 + Tailwind UI. `ui/src/studio/` is Brain Studio, Forge, Lab and the service pages (`Onboard`, `Projects`, `Connect`, `Settings`); `ui/src/pages/` are the older record views |
+| `ui/` | Vite + React 19 + Tailwind UI. `ui/src/studio/` is Brain Studio, Knowledge (the map in `KnowledgeMap.tsx`, placed by the pure `ui/src/lib/knowledge-layout.ts`), Lab and the service pages (`Onboard`, `Projects`, `Connect`, `Settings`); `ui/src/pages/` are the older record views |
 | `skills/` | OpenCode skills shipped with the plugin |
 | `tests/` | vitest suite |
 

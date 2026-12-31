@@ -1,7 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router';
 import StudioShell from './studio/StudioShell';
 import BrainStudio from './studio/BrainStudio';
-import KnowledgeForge from './studio/KnowledgeForge';
+import Knowledge from './studio/Knowledge';
 import LearningLab from './studio/LearningLab';
 import Atlas from './pages/Home';
 import Memories from './pages/Memories';
@@ -19,7 +19,7 @@ export default function App() {
       <Route element={<StudioShell />}>
         <Route index element={<BrainStudio />} />
         <Route path="learning" element={<Learning />} />
-        <Route path="forge" element={<KnowledgeForge />} />
+        <Route path="forge" element={<Knowledge />} />
         <Route path="lab" element={<LearningLab />} />
         {/* service setup */}
         <Route path="projects" element={<Projects />} />

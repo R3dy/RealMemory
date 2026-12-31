@@ -77,18 +77,8 @@
 .rm-studio .rm-table tr.is-picked td:last-child { color: #FA2F4C; font-family: var(--mono); }
 .rm-studio .rm-case { margin-top: 10px; }
 
-/* forge */
-.rm-studio .rm-k-tabs { display: flex; gap: 8px; overflow-x: auto; margin: 0 0 14px; padding-bottom: 2px; scrollbar-width: thin; }
-.rm-studio .rm-k-tabs button { flex: none; display: inline-flex; align-items: center; gap: 8px; max-width: 320px; padding: 7px 11px; border: 1px solid #584B524D; border-radius: 7px; background: #252A34; color: #9BA5A7; font-size: 12.5px; white-space: nowrap; }
-.rm-studio .rm-k-tabs button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rm-studio .rm-k-tabs button b { color: #CDD7DC; font: 600 12px var(--mono); white-space: nowrap; }
-.rm-studio .rm-k-tabs button.selected { border-color: #AB2B41; color: #DCE8F8; box-shadow: inset 0 -2px #FA2F4C; }
-.rm-studio .rm-dot { width: 7px; height: 7px; border-radius: 9px; background: #9BA5A7; flex: none; }
-.rm-studio .rm-dot-active { background: #22C55E; }
-.rm-studio .rm-dot-needs_review { background: #FA2F4C; }
+/* empty panels */
 .rm-studio .rm-badge-warn { color: #FA2F4C !important; border-color: #AB2B41 !important; background: #FA2F4C10 !important; }
-.rm-studio .rm-schema-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-.rm-studio .evidence-list li.rm-hl { border-color: #FA2F4C !important; }
 .rm-studio .rm-empty-panel { border: 1px solid #584B524D; border-radius: 12px; background: #252A34; padding: 40px 28px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-width: 760px; }
 .rm-studio .rm-empty-panel > i svg { width: 28px; height: 28px; color: #FA2F4C; }
 .rm-studio .rm-empty-panel h2 { font: 800 28px/1.1 'Bricolage Grotesque', sans-serif; letter-spacing: -.02em; color: #DCE8F8; }
@@ -129,22 +119,10 @@
     border-top: 1px solid #584B5240; padding-top: 6px; scrollbar-width: none;
   }
 }
-.rm-studio .schema-bottom > span.rm-has-conflict { color: #CDD7DC; }
-.rm-studio .schema-bottom > span.rm-has-conflict i, .rm-studio .schema-bottom > span.rm-has-conflict svg { color: #FA2F4C; }
 /* Narrow screens: the app's sticky top bar sits above record views. */
 @media (max-width: 900px) { .rm-records { --topbar: calc(56px + env(safe-area-inset-top)); } }
 
 /* Knowledge on phones: pick a rule from a list, read one column at a time. */
-.rm-studio .rm-k-select, .rm-studio .rm-forge-panes { display: none; }
-@media (max-width: 760px) {
-  .rm-studio .rm-k-tabs { display: none; }
-  .rm-studio .rm-k-select { display: flex; flex-direction: column; gap: 6px; margin: 0 0 14px; font: 600 13px var(--ui-font); color: var(--ui-text); }
-  .rm-studio .rm-forge-panes { display: block; position: sticky; top: calc(56px + env(safe-area-inset-top)); z-index: 5; margin: 0 -16px 4px; padding: 10px 16px; background: #131a20f2; backdrop-filter: blur(10px); }
-  .rm-studio .forge-flow[data-pane="rule"] > :is(.episodes-column, .pattern-column),
-  .rm-studio .forge-flow[data-pane="experience"] > :is(.schema-column, .pattern-column),
-  .rm-studio .forge-flow[data-pane="understanding"] > :is(.episodes-column, .schema-column) { display: none !important; }
-  .rm-studio .forge-flow[data-pane="understanding"] > .pattern-column { display: block !important; }
-}
 
 /* A number without its unit says nothing: keep the note under it at every width. */
 .rm-studio .brain-stats > div strong, .rm-studio .brain-stats > button strong { flex-wrap: wrap; column-gap: 7px; }

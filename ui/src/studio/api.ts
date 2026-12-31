@@ -7,8 +7,8 @@
  * 127.0.0.1 / localhost; everywhere else the Studio is read-only.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getDataSourceInfo, initDataSource } from '@/lib/data';
-import { useUiStore } from '@/lib/ui-store';
+import { getDataSourceInfo, initDataSource } from '../lib/data';
+import { useUiStore } from '../lib/ui-store';
 
 export function apiBase(): string {
   return getDataSourceInfo().baseUrl ?? '';

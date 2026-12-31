@@ -14,7 +14,7 @@ import TraceDialog from './TraceDialog';
 import { canCommand, useStudio, type EvalRun, type InspectRecord, type Knowledge, type RecallTrace, type SystemInfo } from './api';
 import { SYSTEM_COPY, SYSTEM_ORDER, SYSTEM_TYPES, codeFor, fmtDate, fmtPct, splitContent, systemOf, type SystemKey } from './systems';
 import { ago } from './service-api';
-import { DEMO_EVAL } from './demo';
+import { DEMO_EVAL, demoRules } from './demo';
 
 const CortexView = lazy(() => import('@/components/cortex/CortexView'));
 const NO_INSETS = { top: 70, right: 20, bottom: 60, left: 20 };
@@ -207,7 +207,7 @@ export default function BrainStudio() {
         <div>
           <span>Rules believed</span>
           <strong>
-            {live ? activeK : 1}
+            {live ? activeK : demoRules(memories, edges).filter((k) => k.status === 'active').length}
             <small>{live ? [doubtK && `${doubtK} in doubt`, hunchK && plural(hunchK, 'hunch', 'hunches')].filter(Boolean).join(', ') || (activeK ? 'none in doubt' : 'none formed yet') : 'example'}</small>
           </strong>
           <Icon name="layers" />

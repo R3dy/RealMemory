@@ -6,12 +6,14 @@
  */
 import { describe, it, expect, afterEach, vi } from "vitest";
 import type { GraphEdge, Memory } from "../ui/src/lib/data";
-import { MEMORIES, getDataSourceInfo, getMetrics, getProjectName, initDataSource, normalizeMemory, resetToDemo } from "../ui/src/lib/data";
+import { EDGES, MEMORIES, getDataSourceInfo, getMetrics, getProjectName, initDataSource, normalizeMemory, resetToDemo } from "../ui/src/lib/data";
 import { NO_PROJECT, ProjectNames, countProjects, projectLabel, projectOf, reachOf } from "../ui/src/lib/projects";
 import { mapScope } from "../ui/src/lib/map-groups";
 import { layoutCortex } from "../ui/src/lib/cortex-layout";
 import { layoutField } from "../ui/src/lib/field-layout";
 import { claim, slideClear, type LabelBox } from "../ui/src/lib/label-boxes";
+import { dotAt, layoutKnowledge } from "../ui/src/lib/knowledge-layout";
+import { demoRules } from "../ui/src/studio/demo";
 import { clientName, describeActivity, whoDid, type ActivityItem } from "../ui/src/lib/activity";
 import { archiveLine, daysUntilArchive, halfLifeDays, projectedWeight, setDecay, strengthOf } from "../ui/src/lib/memory-model";
 import { computeRecencyFactor } from "../src/weighting";
@@ -203,5 +205,72 @@ describe("a live store", () => {
 
   it("does not invent a recall for a memory that has no count", () => {
     expect(normalizeMemory({ id: "a", content: "x", type: "codebase_fact" })?.accessCount).toBe(0);
+  });
+});
+
+describe("the Knowledge map", () => {
+  const dots = (n: number, topics: number, every = 1) =>
+    Array.from({ length: n }, (_, i) => ({ id: `m${i}`, topic: i % every ? "big" : `t${i % topics}`, createdAt: new Date(1_700_000_000_000 + i * 1000).toISOString() }));
+  const rule = (i: number, layer: "belief" | "doubt" | "hunch", rests: string[]) => ({ key: `k${i}`, layer, shape: "rule" as const, code: `K-${i}`, title: `rule ${i}`, sessions: 2, rests });
+  const lesson = (i: number, sessions: number) => ({ key: `l${i}`, layer: "belief" as const, shape: "lesson" as const, code: "", title: `lesson ${i}`, sessions, rests: [] });
+
+  const cases = {
+    "an empty store": { nodes: [], memories: [] },
+    "memories and no rules": { nodes: [], memories: dots(12, 2) },
+    "one topic with everything": { nodes: [rule(1, "belief", ["m0", "m3"])], memories: dots(700, 1) },
+    "many small topics": { nodes: [rule(1, "doubt", ["m0"]), rule(2, "hunch", ["m41", "m83"])], memories: dots(530, 42) },
+    "more rules than fit in a row": { nodes: Array.from({ length: 40 }, (_, i) => rule(i, i % 2 ? "belief" : "hunch", [`m${i % 5}`])), memories: dots(300, 9, 3) },
+    "a rule whose memories are gone": { nodes: [rule(1, "hunch", ["deleted"])], memories: dots(5, 2) },
+    "many lessons": { nodes: Array.from({ length: 60 }, (_, i) => lesson(i, 1 + i * 3)), memories: dots(3000, 20) },
+  };
+
+  for (const width of [280, 358, 726, 1100])
+    for (const [name, { nodes, memories }] of Object.entries(cases))
+      it(`shows every rule and memory once, inside ${width}px, without overlap: ${name}`, () => {
+        const map = layoutKnowledge(nodes, memories, width);
+        expect(map.nodes.map((n) => n.key).sort()).toEqual(nodes.map((n) => n.key).sort());
+        expect(map.dots.size).toBe(memories.length);
+        expect(map.topics.reduce((n, t) => n + t.count, 0)).toBe(memories.length);
+        for (const l of map.layers) expect(l.count).toBe(nodes.filter((n) => n.layer === l.layer).length);
+
+        const spots = [...map.dots.values()];
+        expect(new Set(spots.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`)).size).toBe(memories.length);
+        for (const p of spots) {
+          expect(p.x - map.dotRadius).toBeGreaterThanOrEqual(0);
+          expect(p.x + map.dotRadius).toBeLessThanOrEqual(width);
+          expect(p.y).toBeLessThan(map.height);
+        }
+        for (const [i, a] of map.nodes.entries()) {
+          expect(a.x - a.r).toBeGreaterThanOrEqual(0);
+          expect(a.x + a.r).toBeLessThanOrEqual(width);
+          expect(a.y + a.r).toBeLessThan(map.memoriesY);
+          for (const b of map.nodes.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(a.r + b.r);
+        }
+        // a topic's name never lands on another topic's dots
+        for (const t of map.topics) {
+          const under = spots.filter((p) => p.x >= t.x && p.x <= t.x + t.width && p.y > t.labelY - 12 && p.y < t.labelY + 20);
+          expect(under).toEqual([]);
+        }
+      });
+
+  it("finds the memory under a finger, and nothing in empty space", () => {
+    const map = layoutKnowledge([], dots(20, 2), 358);
+    const [id, p] = [...map.dots][7];
+    expect(dotAt(map, p.x + 2, p.y - 1, 16)).toBe(id);
+    expect(dotAt(map, p.x, p.y + 400, 16)).toBeNull();
+  });
+});
+
+describe("the demo's rules", () => {
+  it("follow from the demo's own memories, with one of each kind to show", () => {
+    const rules = demoRules(MEMORIES, EDGES);
+    expect(rules.map((k) => k.standing?.stand)).toEqual(["belief", "belief", "doubt", "hunch", "hunch"]);
+    const ids = new Set(MEMORIES.map((m) => m.id));
+    for (const k of rules) {
+      expect(k.sourceIds.every((id) => ids.has(id))).toBe(true);
+      const sessions = new Set(k.sourceIds.map((id) => MEMORIES.find((m) => m.id === id)?.source?.session)).size;
+      expect(k.standing?.sessions).toBe(sessions);
+      expect(k.standing?.against.length ?? 0).toBe(k.standing?.stand === "doubt" ? 1 : 0);
+    }
   });
 });

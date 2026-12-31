@@ -153,7 +153,7 @@ describe("knowledge forge", () => {
 
     const again = await runConsolidation(s, { ids: [a.id, b.id] });
     expect(again.knowledge).toHaveLength(0);
-    expect(again.run.summary.unchanged).toBe(1);
+    expect(again.run!.summary.unchanged).toBe(1);
 
     const c = await mk("Flag check before api deploys caught a broken config");
     const v2 = (await runConsolidation(s, { ids: [a.id, b.id, c.id] })).knowledge[0];
@@ -347,7 +347,7 @@ describe("rules from the processing model", () => {
     s.connection().prepare("UPDATE knowledge SET status = 'candidate', evidence = ?").run(JSON.stringify([a, b, c].map((m) => ({ memoryId: m.id, role: "supports", note: "" }))));
     answers(() => ({ rule: null }));
     const second = await runConsolidation(s, { ids: [a.id, b.id, c.id] });
-    expect(second.run.summary).toMatchObject({ noRule: 1, created: 0, versioned: 0 });
+    expect(second.run!.summary).toMatchObject({ noRule: 1, created: 0, versioned: 0 });
     expect(getKnowledge(s.connection(), k.id)?.status).toBe("retired");
     await s.close();
   });

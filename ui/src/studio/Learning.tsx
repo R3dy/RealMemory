@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { command, useStudio } from './api';
-import { Badge, Button, Card, ConfirmDialog, Details, EmptyState, InlineStatus, NeedsService, Notice, PageHeader, Skeleton, Switch } from './kit';
+import { Badge, Button, Card, ConfirmDialog, Details, EmptyState, InlineStatus, inCode, NeedsService, Notice, PageHeader, Skeleton, Switch } from './kit';
 import type { LearnedLesson, LearningStatus } from './service-api';
 import { ago } from './service-api';
 import { fmtDate, fmtTime } from './systems';
@@ -187,9 +187,4 @@ function LessonRow({ l, refresh }: { l: LearnedLesson; refresh: () => void }) {
       </div>
     </li>
   );
-}
-
-/** Lessons quote commands in backticks. */
-function inCode(text: string) {
-  return text.split(/`([^`]+)`/).map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
 }
