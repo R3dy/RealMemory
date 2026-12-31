@@ -90,7 +90,7 @@
 .rm-studio .subtle-button:where(:not(.rm-records, .rm-records *)){background:#252A34;border-color:#584B52;color:#CDD7DC}
 .rm-studio .primary-button:where(:not(.rm-records, .rm-records *)){background:#FA2F4C;border-color:#FA2F4C;color:#131A20;font-weight:600;box-shadow:0 3px 20px #FA2F4C12}
 .rm-studio .primary-button:hover:where(:not(.rm-records, .rm-records *)){filter:none!important;background:#FA2F4C;box-shadow:0 0 0 3px #FA2F4C22}
-.rm-studio .primary-button:disabled:where(:not(.rm-records, .rm-records *)){opacity:.8}
+.rm-studio .primary-button:disabled:where(:not(.rm-records, .rm-records *)){opacity:.45;cursor:not-allowed}
 .rm-studio button:focus-visible:where(:not(.rm-records, .rm-records *)), .rm-studio a:focus-visible:where(:not(.rm-records, .rm-records *)), .rm-studio input:focus-visible:where(:not(.rm-records, .rm-records *)){outline:2px solid #CDD7DC;outline-offset:4px}
 .rm-studio .segmented:where(:not(.rm-records, .rm-records *)){background:#131A20E6;border-color:#584B52}
 .rm-studio .segmented button:where(:not(.rm-records, .rm-records *)){font-size:12px;padding:6px 10px;color:#9BA5A7}

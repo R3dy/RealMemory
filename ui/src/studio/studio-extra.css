@@ -34,6 +34,8 @@
 .rm-studio .rm-seg-row { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 12px 0; font-size: 14px; }
 .rm-studio .rm-seg-row label { display: inline-flex; gap: 9px; align-items: center; min-height: 32px; white-space: nowrap; cursor: pointer; }
 .rm-studio .rm-seg-row input[type='radio'] { accent-color: #FA2F4C; width: 17px; height: 17px; flex: none; margin: 0; padding: 0; }
+/* a folder path has no spaces to break at */
+.rm-studio .rm-dialog-body p code { overflow-wrap: anywhere; }
 .rm-studio .rm-pre { white-space: pre-wrap; word-break: break-word; background: #07090c; border: 1px solid #252A34; border-radius: 8px; padding: 12px; font: 12px/1.6 var(--mono); color: #CDD7DC; max-height: 260px; overflow: auto; }
 .rm-studio .rm-list { list-style: none; padding: 0 !important; margin: 6px 0; line-height: 1.6 !important; }
 .rm-studio .rm-list li { padding: 7px 0; border-bottom: 1px solid #584B5233; font-size: 13px; }

@@ -26,7 +26,7 @@ import {
 } from "../src/lifecycle";
 import { getTrace, runRecallTrace } from "../src/recall-trace";
 import { getKnowledge, listKnowledge, rejectKnowledge, runConsolidation, sessionsBehind, settleKnowledge, weigh } from "../src/knowledge";
-import { createEvaluation, executeEvaluation, listCases, summarize, testProvider, type TaskSet } from "../src/evaluation";
+import { createEvaluation, executeEvaluation, getEvaluation, listCases, recoverInterruptedRuns, summarize, testProvider, type TaskSet } from "../src/evaluation";
 import { startBrowserServer } from "../src/browser/server";
 
 let dir: string;
@@ -400,6 +400,31 @@ describe("paired evaluation", () => {
     expect(readAnyMemory(s, pm.id)!.accessCount).toBe(0);
     expect(existsSync(tmp)).toBe(false);
     await s.close();
+  });
+
+  it("has no summary while it runs or after it was cut off, and knows how many cases are coming", async () => {
+    const s = await open();
+    const { runId, tmp } = createEvaluation(s, { taskSet, provider: testProvider });
+    expect(getEvaluation(s.connection(), runId)).toMatchObject({ status: "queued", summary: null, config: { cases: 3 } });
+    recoverInterruptedRuns(s.connection());
+    expect(getEvaluation(s.connection(), runId)).toMatchObject({ status: "failed", summary: null });
+    rmSync(tmp, { recursive: true, force: true });
+    await s.close();
+  });
+
+  it("counts a project's memory as evidence in a run on the whole brain, and not in another project's run", async () => {
+    const root = new MemoryStore({ storagePath: join(dir, "whole-brain.db"), embeddingModel: null, browseAllProjects: true } as never);
+    await root.init();
+    const m = await root.forProject("prj_aaaaaaaaaaaa").store({ content: "Run migrations before deploying", type: "lesson_learned" });
+    const evidence = async (s: MemoryStore) => {
+      const opts = { taskSet: { ...taskSet, cases: [taskSet.cases[0]] }, provider: { ...testProvider, answer: async () => `Migrations before the deploy. [mem:${m.id}]` } };
+      const { runId, snapshotPath, tmp } = createEvaluation(s, opts);
+      await executeEvaluation(s, runId, snapshotPath, tmp, opts);
+      return listCases(s.connection(), runId).find((c) => c.condition === "on")!.grade;
+    };
+    expect(await evidence(root)).toMatchObject({ validEvidence: [m.id], invalidEvidence: [] });
+    expect((await evidence(root.forProject("prj_bbbbbbbbbbbb"))).validEvidence).toEqual([]);
+    await root.close();
   });
 });
 
