@@ -219,6 +219,8 @@ export class BrainScene {
     seen.observe(host);
     this.observers = [size, seen];
     this.visible = true;
+    // Always measure and draw anew here, also when this place has the size of the last one.
+    this.width = 0;
     this.resize();
     if (was && this.born) {
       const box = host.getBoundingClientRect();
@@ -705,9 +707,13 @@ export class BrainScene {
 
   private resize(): void {
     if (!this.host) return;
-    this.width = Math.max(1, this.host.clientWidth);
-    this.height = Math.max(1, this.host.clientHeight);
-    this.ratio = Math.min(window.devicePixelRatio || 1, 2) * (1 - this.slow * 0.2);
+    const width = Math.max(1, this.host.clientWidth);
+    const height = Math.max(1, this.host.clientHeight);
+    const ratio = Math.min(window.devicePixelRatio || 1, 2) * (1 - this.slow * 0.2);
+    if (width === this.width && height === this.height && ratio === this.ratio) return;
+    this.width = width;
+    this.height = height;
+    this.ratio = ratio;
     this.renderer.setPixelRatio(this.ratio);
     this.renderer.setSize(this.width, this.height);
     this.composer.setPixelRatio(this.ratio);
@@ -718,7 +724,8 @@ export class BrainScene {
     this.camera.aspect = this.width / this.height;
     this.frameUp();
     this.measureLabels();
-    if (!this.raf) this.draw();
+    // A new size empties the canvas. Waiting for the next frame would show that.
+    this.draw();
   }
 
   /** Fit the brain into the part of the canvas that nothing covers. */
