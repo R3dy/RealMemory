@@ -196,8 +196,7 @@ describe("self (synthetic-self Phase 9)", () => {
         content: "I reach for bash before reading files.",
         type: "self_model",
         scope: "project",
-        confidence: 0.6,
-        weight: 0.7,
+        confidence: 0.8,
         tags: ["self-episode", "disposition"],
         metadata: { category: "disposition" },
       });
