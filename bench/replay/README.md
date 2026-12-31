@@ -99,7 +99,7 @@ were written down before any question was answered:
 ## Results so far
 
 **The unseen OpenCode run failed too.** It ran once, with the core frozen at
-`3fcfccd`, after the changes that followed the Codex run below.
+`3948668`, after the changes that followed the Codex run below.
 
 | Check | Must reach | OpenCode (unseen) |
 |---|---|---|
@@ -141,7 +141,7 @@ With all three sets now studied, the next unseen test needs new sessions.
 
 ### The Codex run before it
 
-**The unseen Codex run failed.** It ran once, with the core frozen at `8ccd335`.
+**The unseen Codex run failed.** It ran once, with the core frozen at `498f004`.
 
 | Check | Claude Code (studied) | Codex (unseen) |
 |---|---|---|
