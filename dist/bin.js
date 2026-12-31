@@ -4396,13 +4396,21 @@ var LearningService = class {
   }
   /** After a start: which memory says which lesson. Lessons get new ids, what they came from stays. */
   findLinks() {
+    const memories = this.lessonMemories();
+    for (const l of this.learner.lessons()) this.findLink(l, memories);
+  }
+  /** Every memory that says what the brain learned, also archived ones, active ones first. */
+  lessonMemories() {
     const rows = this.root.connection().prepare(`SELECT id, metadata FROM memories WHERE metadata LIKE '%"learnedBy":"brain"%' ORDER BY status, updated_at DESC`).all();
-    const memories = [...rows.map((r) => ({ memoryId: r.id, isReported: false, evidence: evidenceIn(r.metadata) })), ...this.reported.map((r) => ({ ...r, isReported: true }))];
-    for (const l of this.learner.lessons()) {
-      const taken = new Set([...this.links.values()].map((x) => x.memoryId));
-      const best = memories.filter((m) => !taken.has(m.memoryId)).map((m) => ({ m, share: overlap(m.evidence, new Set(l.evidence)) })).sort((a, b) => b.share - a.share)[0];
-      if (best && best.share >= 0.5) this.links.set(l.id, { memoryId: best.m.memoryId, isReported: best.m.isReported, saved: "" });
-    }
+    return [...rows.map((r) => ({ memoryId: r.id, isReported: false, evidence: evidenceIn(r.metadata) })), ...this.reported.map((r) => ({ ...r, isReported: true }))];
+  }
+  findLink(l, memories) {
+    const taken = new Set([...this.links.values()].map((x) => x.memoryId));
+    const best = memories.filter((m) => !taken.has(m.memoryId)).map((m) => ({ m, share: overlap(m.evidence, new Set(l.evidence)) })).sort((a, b) => b.share - a.share)[0];
+    if (!best || best.share < 0.5) return void 0;
+    const link = { memoryId: best.m.memoryId, isReported: best.m.isReported, saved: "" };
+    this.links.set(l.id, link);
+    return link;
   }
   /**
    * After a start: archive memories the brain made and would not make again. It
@@ -4417,12 +4425,18 @@ var LearningService = class {
     for (const r of rows) {
       const evidence = evidenceIn(r.metadata);
       if (linked.has(r.id) || !evidence.length || !evidence.every((id) => this.known.has(id))) continue;
-      if (db.prepare("SELECT 1 FROM memory_events WHERE memory_id = ? AND action IN ('restore', 'reinforce', 'update') AND actor NOT IN (?, 'system') LIMIT 1").get(r.id, ACTOR)) continue;
-      archiveMemory(this.root, r.id, "Going through the same failures again, the brain no longer draws this lesson from them.", ACTOR);
+      this.withdraw(r.id, "Going through the same failures again, the brain no longer draws this lesson from them.");
     }
   }
-  /** Let go of lessons somebody archived, deleted or corrected, and of those that no longer hold. */
+  /** Archive a memory the brain made and no longer stands behind, unless somebody else does. */
+  withdraw(memoryId, reason) {
+    if (readAnyMemory(this.root, memoryId)?.status !== "active") return;
+    const others = this.root.connection().prepare("SELECT 1 FROM memory_events WHERE memory_id = ? AND action IN ('restore', 'reinforce', 'update') AND actor NOT IN (?, 'system') LIMIT 1");
+    if (!others.get(memoryId, ACTOR)) archiveMemory(this.root, memoryId, reason, ACTOR);
+  }
+  /** Let go of lessons somebody archived, deleted or corrected, and of those that are gone. Returns the memories those had. */
   letGo() {
+    const left = [];
     for (const [id, link] of this.links) {
       const lesson = this.learner.lesson(id);
       if (this.wasRejected(link.memoryId)) {
@@ -4430,10 +4444,10 @@ var LearningService = class {
         if (lesson) this.neverAgain(lesson);
       } else if (!lesson) {
         this.links.delete(id);
-        const m = readAnyMemory(this.root, link.memoryId);
-        if (m?.status === "active" && !link.isReported) archiveMemory(this.root, m.id, "It no longer holds, by what happened since.", ACTOR);
+        if (!link.isReported) left.push(link.memoryId);
       }
     }
+    return left;
   }
   neverAgain(lesson) {
     this.forgotten.push(new Set(lesson.evidence));
@@ -4458,12 +4472,23 @@ var LearningService = class {
   /** Bring the memories in line with what the brain believes now. */
   async save() {
     const db = this.root.connection();
-    this.letGo();
+    const left = this.letGo();
+    let memories;
     const lessons = this.learner.lessons();
     const ids = new Set(lessons.map((l) => l.id));
     for (const l of lessons) {
-      if (l.stage === "tentative" || this.isForgotten(l.id)) continue;
-      const link = this.links.get(l.id) ?? this.inherit(l, ids);
+      if (this.isForgotten(l.id)) continue;
+      if (l.stage === "tentative") {
+        const unsure = this.links.get(l.id);
+        if (unsure && !unsure.isReported) this.withdraw(unsure.memoryId, "The brain is no longer sure when this happens. It comes back when that is clear.");
+        continue;
+      }
+      const link = this.links.get(l.id) ?? this.inherit(l, ids) ?? this.findLink(l, memories ??= this.lessonMemories());
+      if (link && !link.saved && this.wasRejected(link.memoryId)) {
+        this.links.delete(l.id);
+        this.neverAgain(l);
+        continue;
+      }
       const text = l.text.replace(COUNTS, "");
       const isBare = l.trigger === null && l.subject !== null && l.fix.kind === "unknown" && l.why === null;
       const saved = `${isBare ? "bare" : l.stage} ${l.project} ${l.evidence.length} ${l.right} ${l.wrong} ${text}`;
@@ -4507,6 +4532,8 @@ var LearningService = class {
       if (!isOwn) this.journal.append([{ t: "known", at: this.now(), evidence: l.evidence, memoryId: m.id }]);
       if (isNew) await this.root.insertBrainEvents([{ kind: "encode.stored", payload: { memoryId: m.id, type: "lesson_learned", tool: programIn(text) }, emittedAt: new Date(this.now()).toISOString() }]);
     }
+    const linked = new Set([...this.links.values()].map((x) => x.memoryId));
+    for (const id of left) if (!linked.has(id)) this.withdraw(id, "It no longer holds, by what happened since.");
   }
   /** The same mistake got a better wording: the memory goes with it. */
   inherit(l, current) {

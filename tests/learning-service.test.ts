@@ -190,6 +190,22 @@ describe("the brain in the service", () => {
     expect(listEvents(root.connection(), wrong.id)[0]).toMatchObject({ action: "archive", actor: "brain" });
   });
 
+  it("withdraws a memory while it is not sure of it, and brings it back when it is", async () => {
+    everyday("a");
+    ran("a", "acme order view 1 --json shipDate", NO_FIELD);
+    await wake();
+    await brain.stop();
+    const id = readFileSync(join(dir, "experience", "2026-03.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).find((e) => e.action?.command.includes("shipDate")).action.id;
+    const early = await storeMemory(root.forProject(shopId), { content: "`acme order view` fails. What works: set WAREHOUSE.", type: "lesson_learned", scope: "project", category: "learned", metadata: { learnedBy: "brain", learnedFrom: [id] } }, "noticed in 2 sessions", "brain");
+    await wake();
+    expect(learned()).toMatchObject([{ id: early.id, status: "archived" }]);
+    everyday("b");
+    ran("b", "acme order view 1 --json shipDate", NO_FIELD);
+    await brain.poll();
+    expect(learned()).toMatchObject([{ id: early.id, status: "active", content: expect.stringContaining("shipDate") }]);
+    expect(learned()[0].content).not.toContain("WAREHOUSE");
+  });
+
   it("forgets a lesson when told to, also one that has no memory", async () => {
     for (const s of ["a", "b"]) {
       everyday(s);
