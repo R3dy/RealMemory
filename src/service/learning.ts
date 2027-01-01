@@ -64,9 +64,14 @@ export interface LiveTotals {
   since: string | null;
   actions: number;
   mistakes: number;
+  /**
+   * Failures that look like one from another session. Too high: different
+   * mistakes can have the same wording. Good for tests, not to show to people.
+   */
   repeats: number;
-  /** Repeats it had a right warning ready for. */
+  /** Those of `repeats` that a lesson had foreseen. No agent need have seen it. */
   caught: number;
+  /** Times a lesson fit an action that then failed as it says, and times that action worked. */
   right: number;
   wrong: number;
   /** Warnings and answers that reached an agent. */

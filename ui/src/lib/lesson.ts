@@ -52,3 +52,30 @@ export function splitLesson(text: string): LessonParts {
   // Without that sentence the error itself says what to do (`saysHow` in wording.ts).
   return { ...base, why: rest.replace('The fix is not known yet.', '').trim() || null, fix: unknown ? null : 'Do what the error says', proof: unknown ? 'none' : 'tool', worked: 0 };
 }
+
+/** How often a lesson was right: each time an action fit it, whether that action then failed the way it says. Agents need not have seen it. */
+export const rightOften = (right: number, wrong: number) => `${right.toLocaleString()} of ${(right + wrong).toLocaleString()} ${right + wrong === 1 ? 'time' : 'times'}`;
+
+/** One dial under "How well it does". */
+export interface ScoreDial {
+  label: string;
+  /** The part that is filled, 0 to 1. `null` while there is nothing to go by. */
+  share: number | null;
+  value: number | null;
+  suffix?: string;
+  note: string;
+  red?: boolean;
+}
+
+/**
+ * What the Learning page can say about itself and be right. It does not say how
+ * many mistakes were made before or warned about: the learner's own counts of
+ * those take two different failures with the same wording for a repeat.
+ */
+export function learningScore(live: { actions: number; mistakes: number; right: number; wrong: number }): ScoreDial[] {
+  const fit = live.right + live.wrong;
+  return [
+    { label: 'failed', share: live.actions ? live.mistakes / live.actions : null, value: live.mistakes, note: `Of ${live.actions.toLocaleString()} actions. Failing tests are not counted`, red: true },
+    { label: 'lessons right', share: fit ? live.right / fit : null, value: fit ? (live.right / fit) * 100 : null, suffix: '%', note: fit ? `${rightOften(live.right, live.wrong)} one fit an action` : 'None fit an action yet' },
+  ];
+}

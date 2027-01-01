@@ -216,7 +216,7 @@ export interface LearningStatus {
   source: string;
   actionsKept: number;
   sessions: number;
-  live: { since: string | null; actions: number; mistakes: number; repeats: number; caught: number; right: number; wrong: number; told: number };
+  live: { since: string | null; actions: number; mistakes: number; right: number; wrong: number; told: number };
   questions: { asked: number; answered: number };
   lessons: LearnedLesson[];
 }

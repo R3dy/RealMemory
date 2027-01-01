@@ -4,7 +4,7 @@ import PageHero from '@/components/stage/PageHero';
 import type { NerveData } from '@/components/stage/types';
 import Section from '@/components/stage/Section';
 import { Count, Gauge } from '@/components/viz/Gauge';
-import { splitLesson, type LessonParts } from '@/lib/lesson';
+import { learningScore, rightOften, splitLesson, type LessonParts } from '@/lib/lesson';
 import { useUiStore } from '@/lib/ui-store';
 import Icon from './Icon';
 import { command, useStudio } from './api';
@@ -48,7 +48,7 @@ function LearningPage() {
         title="Learning"
         figure={d ? <Count value={lessons.length} /> : ''}
         unit={d ? (lessons.length === 1 ? 'mistake it learned from' : 'mistakes it learned from') : ''}
-        note={d ? (lessons.length ? 'Each knot is a mistake, each fibre into it a session that made it.' : d.actionsKept ? `${d.actionsKept.toLocaleString()} actions read so far. It speaks up once two sessions make the same mistake.` : 'It learns by itself from what goes wrong in your agents\' sessions.') : undefined}
+        note={d ? (lessons.length ? 'Each knot is a mistake, each fibre into it a session that made it.' : d.actionsKept ? `${d.actionsKept.toLocaleString()} actions read so far. A lesson appears once two sessions make the same mistake.` : 'It learns by itself from what goes wrong in your agents\' sessions.') : undefined}
         size="tall"
         piece="nerve"
         data={data}
@@ -106,25 +106,16 @@ function Starting({ d }: { d: LearningStatus }) {
   );
 }
 
-/** Each dial is a part of the one before it. */
 function Score({ d }: { d: LearningStatus }) {
   const l = d.live;
-  const judged = l.right + l.wrong;
   return (
     <Section title="How well it does" note={l.since ? `Since ${fmtTime(l.since)}, over ${l.actions.toLocaleString()} new ${l.actions === 1 ? 'action' : 'actions'}.` : undefined}>
       <div className="plate pg-gauges lr-score">
-        <Gauge value={l.actions ? l.mistakes / l.actions : null} red label="failed" note={`Of ${l.actions.toLocaleString()} actions`}>
-          <Count value={l.mistakes} />
-        </Gauge>
-        <Gauge value={l.mistakes ? l.repeats / l.mistakes : null} red label="made before" note={l.mistakes ? `Of ${l.mistakes} that failed, in another session` : 'No failures yet'}>
-          <Count value={l.repeats} />
-        </Gauge>
-        <Gauge value={l.repeats ? l.caught / l.repeats : null} label="warning was ready" note={l.repeats ? `Of ${l.repeats} it had seen before` : 'Nothing repeated yet'}>
-          <Count value={l.caught} />
-        </Gauge>
-        <Gauge value={judged ? l.right / judged : null} label="warnings right" note={judged ? `${l.right} of ${judged}` : 'None checked yet'}>
-          {judged ? <Count value={(l.right / judged) * 100} suffix="%" /> : ''}
-        </Gauge>
+        {learningScore(l).map((g) => (
+          <Gauge key={g.label} value={g.share} red={g.red} label={g.label} note={g.note}>
+            {g.value === null ? '' : <Count value={g.value} suffix={g.suffix} />}
+          </Gauge>
+        ))}
       </div>
     </Section>
   );
@@ -138,13 +129,13 @@ function Lessons({ d, active, refresh, onPoint, picked }: { d: LearningStatus; a
     if (d.state === 'starting') return null;
     return (
       <EmptyState icon="pulse" title="Nothing learned yet">
-        It needs to see two sessions make the same mistake before it says anything.
+        The first lesson appears once two sessions make the same mistake.
       </EmptyState>
     );
   }
   return (
     <>
-      <Section title="Lessons" count={active.length} note="Agents see these before they make the mistake again.">
+      <Section title="Lessons" count={active.length} note="Agents get the strongest at the start of a task, and a warning when they check a command that fits one.">
         <ul className="lr-list pg-enter">
           {active.slice(0, shown).map((l) => (
             <LessonRow key={l.id} l={l} refresh={refresh} onPoint={onPoint} picked={picked === l.id} />
@@ -212,7 +203,7 @@ function Kept({ d, refresh }: { d: LearningStatus; refresh: () => void }) {
   );
 }
 
-/** One mark per warning that could be checked: steel when it was right, red when it was not. */
+/** One mark for each time the lesson fit an action: steel when it was right, red when it was not. */
 function Verdicts({ right, wrong }: { right: number; wrong: number }) {
   const all = right + wrong;
   const n = Math.min(60, all);
@@ -288,7 +279,7 @@ function LessonRow({ l, refresh, onPoint, picked }: { l: LearnedLesson; refresh:
             <span className="lr-judged">
               <Verdicts right={l.right} wrong={l.wrong} />
               <small>
-                Warned right {l.right} of {judged} times
+                Right {rightOften(l.right, l.wrong)} it fit an action
               </small>
             </span>
           )}

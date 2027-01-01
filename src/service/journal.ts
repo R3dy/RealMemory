@@ -8,7 +8,7 @@ import type { Offsets } from "./session-logs";
 /** How an action turned out against what the brain expected, noted when it was read live. */
 export interface LiveResult {
   mistake: boolean;
-  /** An earlier session made the same mistake. */
+  /** It looks like a failure from another session. Different mistakes can look the same. */
   repeat: boolean;
   /** Warnings the brain had ready before the action started, and how they turned out. */
   warned: number;

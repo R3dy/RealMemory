@@ -15,7 +15,8 @@ import { dotAt, layoutKnowledge } from "../ui/src/lib/knowledge-layout";
 import { demoRules } from "../ui/src/studio/demo";
 import { clientName, describeActivity, whoDid, type ActivityItem } from "../ui/src/lib/activity";
 import { archiveLine, daysUntilArchive, halfLifeDays, projectedWeight, setDecay, strengthOf } from "../ui/src/lib/memory-model";
-import { splitLesson } from "../ui/src/lib/lesson";
+import { learningScore, rightOften, splitLesson } from "../ui/src/lib/lesson";
+import { describeEvent } from "../ui/src/lib/live-events";
 import { writeLesson } from "../src/learning/wording";
 import { sayPlace } from "../src/learning/places";
 import { computeRecencyFactor } from "../src/weighting";
@@ -314,5 +315,33 @@ describe("a lesson taken apart", () => {
 
   it("leaves a text in other words whole", () => {
     expect(splitLesson("Always name a target.")).toMatchObject({ what: "Always name a target.", error: null, fix: null });
+  });
+});
+
+describe("how well learning does", () => {
+  const live = { actions: 1200, mistakes: 30, repeats: 20, caught: 12, right: 3, wrong: 1, told: 0 };
+
+  it("shows nothing that rests on the count of repeats, which is too high", () => {
+    const none = { ...live, repeats: 0, caught: 0 };
+    expect(learningScore(live)).toEqual(learningScore(none));
+    expect(learningScore(live).map((g) => g.value)).toEqual([30, 75]);
+  });
+
+  it("does not call a lesson that fit a warning: no agent was told here", () => {
+    const words = learningScore(live).map((g) => `${g.label} ${g.note}`).join(" ");
+    expect(words).not.toMatch(/warn|before|again|prevent/i);
+    expect(learningScore(live)[1]).toMatchObject({ label: "lessons right", note: "3 of 4 times one fit an action" });
+  });
+
+  it("says a failure looks like another one, not that it is the same mistake", () => {
+    const said = (p: object) => describeEvent({ seq: 1, kind: "predict.resolved", payload: { tool: "git", actualSuccess: false, ...p } } as unknown as Parameters<typeof describeEvent>[0], () => undefined).text;
+    expect(said({ repeat: true, foreseen: false })).toBe("git failed. It looks like a failure from another session.");
+    expect(said({ repeat: true, foreseen: true })).toBe("git failed. A lesson said it would.");
+    expect(said({ repeat: false, foreseen: false })).toBe("git failed. No other session failed like this.");
+  });
+
+  it("says so when there is nothing to go by yet", () => {
+    expect(learningScore({ actions: 0, mistakes: 0, right: 0, wrong: 0 }).map((g) => g.share)).toEqual([null, null]);
+    expect(rightOften(1, 0)).toBe("1 of 1 time");
   });
 });

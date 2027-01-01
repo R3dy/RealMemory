@@ -176,9 +176,9 @@ interface EventPayload {
   rulesSynthesized?: number;
   ran?: boolean;
   arousal?: number;
-  /** An earlier session made the same mistake. */
+  /** It looks like a failure from another session. Different mistakes can look the same. */
   repeat?: boolean;
-  /** A right warning was ready before it happened. */
+  /** A lesson fit it and was right. No agent need have seen that lesson. */
   foreseen?: boolean;
 }
 
@@ -209,7 +209,7 @@ export function describeEvent(ev: BrainEvent, lookup: (id: string) => Memory | u
       };
     case 'predict.resolved':
       if (p.repeat !== undefined) {
-        const what = p.foreseen ? 'It had a warning ready.' : p.repeat ? 'An earlier session made this mistake too.' : 'The first time it saw this.';
+        const what = p.foreseen ? 'A lesson said it would.' : p.repeat ? 'It looks like a failure from another session.' : 'No other session failed like this.';
         return { stage: 'Predict', text: `${p.tool ?? 'A command'} failed. ${what}` };
       }
       return {
