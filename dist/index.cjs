@@ -470,6 +470,23 @@ var SCHEMA_V9 = `
 ALTER TABLE memories ADD COLUMN last_used_at TEXT;
 UPDATE memories SET last_used_at = updated_at WHERE access_count > 0 OR reinforcement_count > 0;
 `;
+var SCHEMA_V10 = `
+CREATE TABLE IF NOT EXISTS deliveries (
+  id           TEXT PRIMARY KEY,
+  tool         TEXT NOT NULL,
+  session_id   TEXT NOT NULL,
+  run          TEXT,
+  call_id      TEXT,
+  project_id   TEXT,
+  profile_slug TEXT,
+  client       TEXT,
+  trace_id     TEXT,
+  memories     TEXT NOT NULL DEFAULT '{}',
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_deliveries_created ON deliveries(created_at);
+CREATE INDEX IF NOT EXISTS idx_deliveries_call ON deliveries(call_id);
+`;
 var MIGRATIONS = {
   1: SCHEMA_V1,
   2: SCHEMA_V2,
@@ -479,7 +496,8 @@ var MIGRATIONS = {
   6: SCHEMA_V6,
   7: SCHEMA_V7,
   8: SCHEMA_V8,
-  9: SCHEMA_V9
+  9: SCHEMA_V9,
+  10: SCHEMA_V10
 };
 function runMigrations(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS schema_version (
@@ -2901,6 +2919,7 @@ function purgeReach(store, id2) {
     limits: [
       "Backups or copies of the database file made outside RealMemory are not touched.",
       `The brain-event telemetry tape keeps this id (never its content) until it rotates out (last ${retention} events).`,
+      ...count("SELECT COUNT(*) AS c FROM deliveries WHERE memories LIKE ?", `%${id2}%`) ? ["The record of which agents were shown this memory keeps its id, never its content."] : [],
       "SQLite may keep freed pages on disk until the database is vacuumed.",
       ...row?.metadata.learnedBy === "brain" ? ["The brain keeps the masked commands it learned this from until you delete them on the Learning page. It will not bring this lesson back."] : []
     ]
@@ -3906,7 +3925,8 @@ function createEvaluation(store, opts) {
     harness: "realmemory-paired-v1: same prompt, provider and budget; off = no memory context, on = MemoryStore.recall context",
     recall: { scope: "all", limit: opts.limit ?? 5, traverse: true },
     budget: { maxOutputChars: opts.maxOutputChars ?? 4e3, contextChars: 6e3 },
-    rubric: "deterministic: mustInclude all, mustNotInclude none; knownFailure regex; evidence = cited [mem:ID] retrieved, active, in scope, pre-snapshot"
+    rubric: "deterministic: mustInclude all, mustNotInclude none; knownFailure regex; evidence = cited [mem:ID] retrieved, active, in scope, pre-snapshot",
+    cases: opts.taskSet.cases.length
   };
   const snapshot2 = {
     takenAt: createdAt,
@@ -3940,7 +3960,7 @@ async function executeEvaluation(store, runId, snapshotPath, tmp, opts) {
       const r = sdb.prepare("SELECT status, project_id FROM memories WHERE id = ?").get(id2);
       if (!r) return "not in the snapshot";
       if (r.status !== "active") return "archived in the snapshot";
-      if (r.project_id && r.project_id !== store.projectId) return "belongs to another project";
+      if (r.project_id && !store.browsesAllProjects && r.project_id !== store.projectId) return "belongs to another project";
       return null;
     };
     const cap = (s) => s.slice(0, run.config.budget.maxOutputChars);
@@ -4040,6 +4060,7 @@ function summarize(cases, taskSet) {
   return s;
 }
 function rowToRun(r) {
+  const summary = j2(r.summary, null);
   return {
     id: String(r.id),
     status: r.status,
@@ -4047,7 +4068,7 @@ function rowToRun(r) {
     taskSetVersion: String(r.task_set_version),
     config: j2(r.config, {}),
     snapshot: j2(r.snapshot, {}),
-    summary: j2(r.summary, null),
+    summary: summary?.paired ? summary : null,
     error: r.error ?? null,
     createdAt: String(r.created_at),
     finishedAt: r.finished_at ?? null

@@ -7,6 +7,7 @@ import type { MemoryStore } from "../store";
 import { VERSION } from "../version";
 import { verifyBearer, type Principal } from "./auth";
 import { createAgentTools, SERVER_INSTRUCTIONS, type AgentSession, type AgentTool } from "./agent-tools";
+import { DELIVERING_TOOLS, Delivery, recordDelivery } from "./deliveries";
 import { getProfile, getProject } from "./projects";
 import type { InhibitionLevel } from "../reflex";
 import type { LearningService } from "./learning";
@@ -214,9 +215,18 @@ export class McpHttpService {
       if (this.opts.unplugged?.().includes(agentKey(session.client))) return { content: [{ type: "text", text: UNPLUGGED_ANSWER }], isError: true };
       try {
         const input = (request.params.arguments ?? {}) as Record<string, unknown>;
-        const answer = await tool.handler(input, session);
+        const callId = callIdOf(request.params._meta);
+        const given = new Delivery();
+        const answer = await tool.handler(input, session, given);
+        if (DELIVERING_TOOLS.has(tool.name)) {
+          try {
+            recordDelivery(this.root.connection(), tool.name, session, callId, given);
+          } catch {
+            // The agent's answer matters more than the record of it.
+          }
+        }
         // The brain may have a question about something this agent just went through.
-        const question = await this.opts.learning?.question(session, tool.name, callIdOf(request.params._meta)).catch(() => null);
+        const question = await this.opts.learning?.question(session, tool.name, callId).catch(() => null);
         const text = question ? `${answer}\n\n${question}` : answer;
         if (session.id) {
           const now = new Date().toISOString();

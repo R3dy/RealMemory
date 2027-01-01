@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import PageHero from '@/components/stage/PageHero';
 import type { MazeData } from '@/components/stage/types';
@@ -32,10 +32,16 @@ export default function LearningLab() {
   const live = runs.live;
   const list = runs.data?.runs ?? [];
   const runId = params.get('run') ?? list[0]?.id ?? null;
+  const listed = list.find((r) => r.id === runId)?.status;
   const detail = useStudio<{ run: EvalRun; cases: EvalCase[] }>(live && runId ? `/api/evals/${runId}` : null, {
-    pollMs: list.find((r) => r.id === runId)?.status === 'running' ? 1500 : undefined,
+    pollMs: listed === 'running' ? 1500 : undefined,
   });
   const run = live ? detail.data?.run ?? null : null;
+  // a short run can finish between two polls: fetch it again when the list knows better
+  const { refresh } = detail;
+  useEffect(() => {
+    if (listed && run && listed !== run.status) refresh();
+  }, [listed, run?.status, refresh]);
   const cases = useMemo(() => (live ? detail.data?.cases ?? [] : []), [live, detail.data]);
   const summary: EvalSummary | null = live ? run?.summary ?? null : DEMO_EVAL.summary;
   const [protocolOpen, setProtocolOpen] = useState(false);
@@ -58,8 +64,10 @@ export default function LearningLab() {
   const regression = live ? (summary?.regressions[0] ? pairs.find((p) => p.caseId === summary.regressions[0].caseId) : null) : null;
   const running = run && (run.status === 'running' || run.status === 'queued');
   const done = cases.filter((c) => c.status !== 'cancelled').length;
-  const total = (run?.summary?.cases ?? 0) * 2 || Math.max(done, 1);
+  const total = (run?.config.cases ?? run?.summary?.cases ?? 0) * 2;
   const empty = live && (!run || (!summary?.completedPairs && !running));
+  // a run that ended without one graded pair: say what went wrong, not that nothing ran
+  const noResult = empty && run ? (run.status === 'cancelled' ? 'It was cancelled before a task was answered both ways.' : run.error ?? (cases.find((c) => c.error)?.error ? `The answers failed: ${cases.find((c) => c.error)!.error}` : 'No task was answered both ways.')) : null;
   const shares = summary && n && !empty ? { without: summary.taskSuccess.off / n, with: summary.taskSuccess.on / n } : null;
   const without = shares?.without ?? null;
   const withIt = shares?.with ?? null;
@@ -76,11 +84,13 @@ export default function LearningLab() {
   return (
     <>
       <PageHero
-        title={empty ? 'No evaluation yet' : 'Evaluations'}
+        title={noResult ? 'This run has no result' : empty ? 'No evaluation yet' : 'Evaluations'}
         figure={empty ? undefined : running ? <Count value={total ? (done / total) * 100 : 0} suffix="%" /> : summary && n ? <Count value={pct(summary.taskSuccess.on, n)} suffix="%" /> : ''}
-        unit={empty ? undefined : running ? `answered, ${done} of ${total}` : n ? `of tasks solved with memory, ${Math.round(pct(summary!.taskSuccess.off, n))}% without` : ''}
+        unit={empty ? undefined : running ? (total ? `answered, ${done} of ${total}` : 'answered') : n ? `of tasks solved with memory, ${Math.round(pct(summary!.taskSuccess.off, n))}% without` : ''}
         note={
-          empty ? (
+          noResult ? (
+            clip(noResult, 240)
+          ) : empty ? (
             'A run answers each task twice, with this brain\'s memory off and on, and grades both the same way.'
           ) : live && run ? (
             <>
@@ -282,7 +292,7 @@ export default function LearningLab() {
         )}
       </StudioDialog>
 
-      <StartDialog open={startOpen} onClose={() => setStartOpen(false)} taskSets={runs.data?.taskSets ?? []} onStarted={(id) => {
+      <StartDialog open={startOpen} onClose={() => setStartOpen(false)} taskSets={runs.data?.taskSets ?? null} onStarted={(id) => {
         const next = new URLSearchParams(params);
         next.set('run', id);
         setParams(next, { replace: true });
@@ -371,9 +381,10 @@ function failWhy(c?: EvalCase): string {
   return `${bits.length ? `${bits.join('; ')}. ` : ''}${clip(c.output, 110)}`;
 }
 
-function StartDialog({ open, onClose, taskSets, onStarted }: { open: boolean; onClose: () => void; taskSets: TaskSetInfo[]; onStarted: (id: string) => void }) {
+function StartDialog({ open, onClose, taskSets, onStarted }: { open: boolean; onClose: () => void; taskSets: TaskSetInfo[] | null; onStarted: (id: string) => void }) {
   const caps = useStudio<Capabilities>(open ? '/api/capabilities' : null);
-  const usable = taskSets.filter((t) => !t.error);
+  const usable = (taskSets ?? []).filter((t) => !t.error);
+  const broken = (taskSets ?? []).filter((t) => t.error);
   const [file, setFile] = useState('');
   const [provider, setProvider] = useState<'test' | 'configured'>('test');
   const [busy, setBusy] = useState(false);
@@ -395,14 +406,76 @@ function StartDialog({ open, onClose, taskSets, onStarted }: { open: boolean; on
     }
   };
 
+  const brokenList = broken.length > 0 && (
+    <ul className="rm-warn-list">
+      {broken.map((t) => (
+        <li key={t.file}>
+          {t.file.split('/').pop()}: {t.error}
+        </li>
+      ))}
+    </ul>
+  );
+
+  // Without a task file there is nothing to start, so there is no start button either: say what is needed instead.
+  if (!allowed || usable.length === 0) {
+    return (
+      <StudioDialog title="Run a paired evaluation" open={open} onClose={onClose}>
+        {!allowed ? (
+          <>
+            <h2>Memory off, memory on, same everything else.</h2>
+            <p className="rm-note">Evaluation snapshots your store, so it runs only in the app served by RealMemory on this machine.</p>
+          </>
+        ) : !taskSets ? (
+          <h2>Looking for your task files…</h2>
+        ) : (
+          <>
+            <h2>{broken.length ? 'Your task files can’t be used yet.' : 'There are no tasks to run yet.'}</h2>
+            {brokenList}
+            <p>
+              A run needs a file with questions, and what a good answer to each must mention. Save it as <code>.json</code> in <code>{caps.data?.taskSetDir ?? '~/.config/realmemory/evals'}</code> on the computer that runs RealMemory. It shows up here by itself, ready to start.
+            </p>
+            <pre className="rm-pre">{EXAMPLE_TASKS}</pre>
+          </>
+        )}
+      </StudioDialog>
+    );
+  }
+
   return (
     <StudioDialog title="Run a paired evaluation" open={open} onClose={onClose}>
       <h2>Memory off, memory on, same everything else.</h2>
-      {!allowed && <p className="rm-note">Evaluation snapshots your store, so it runs only in the app served by RealMemory on this machine.</p>}
-      {usable.length === 0 ? (
-        <>
-          <p>No task sets found. Add one as JSON in <code>{caps.data?.taskSetDir ?? '~/.config/realmemory/evals'}</code>, for example:</p>
-          <pre className="rm-pre">{`{
+      <label className="rm-field">
+        <span>Task set</span>
+        <select value={chosen} onChange={(e) => setFile(e.target.value)}>
+          {usable.map((t) => (
+            <option key={t.file} value={t.file}>
+              {t.name} v{t.version} · {t.cases} {t.cases === 1 ? 'case' : 'cases'}
+            </option>
+          ))}
+        </select>
+      </label>
+      {brokenList}
+      <div className="rm-seg-row" role="radiogroup" aria-label="Provider">
+        <label>
+          <input type="radio" checked={provider === 'test'} onChange={() => setProvider('test')} /> Deterministic test provider
+        </label>
+        <label title={caps.data?.summaryProvider ? '' : 'No summary provider with an API key is configured'}>
+          <input type="radio" checked={provider === 'configured'} onChange={() => setProvider('configured')} disabled={!caps.data?.summaryProvider} />{' '}
+          {caps.data?.summaryProvider ? `${caps.data.summaryProvider.provider} / ${caps.data.summaryProvider.model}` : 'Configured model (none configured)'}
+        </label>
+      </div>
+      <p className="rm-muted">The test provider answers only from the memory context it gets. Use it to check the harness and retrieval; use a real model to see what memory changes for one. A real model gets the task and, with memory on, the text of the memories found for it.</p>
+      <div className="rm-form-row">
+        <button className="primary-button" type="button" disabled={busy} onClick={() => void go()}>
+          {busy ? 'Starting…' : 'Freeze snapshot and run'}
+        </button>
+      </div>
+      {error && <p className="rm-error" role="alert">{error}</p>}
+    </StudioDialog>
+  );
+}
+
+const EXAMPLE_TASKS = `{
   "name": "release-safety",
   "version": "1",
   "cases": [{
@@ -416,48 +489,7 @@ function StartDialog({ open, onClose, taskSets, onStarted }: { open: boolean; on
       "knownFailure": "deploy (the )?code first"
     }
   }]
-}`}</pre>
-        </>
-      ) : (
-        <label className="rm-field">
-          <span>Task set</span>
-          <select value={chosen} onChange={(e) => setFile(e.target.value)}>
-            {usable.map((t) => (
-              <option key={t.file} value={t.file}>
-                {t.name} v{t.version} · {t.cases} cases
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {taskSets.some((t) => t.error) && (
-        <ul className="rm-warn-list">
-          {taskSets.filter((t) => t.error).map((t) => (
-            <li key={t.file}>
-              {t.file.split('/').pop()}: {t.error}
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="rm-seg-row" role="radiogroup" aria-label="Provider">
-        <label>
-          <input type="radio" checked={provider === 'test'} onChange={() => setProvider('test')} /> Deterministic test provider
-        </label>
-        <label title={caps.data?.summaryProvider ? '' : 'No summary provider with an API key is configured'}>
-          <input type="radio" checked={provider === 'configured'} onChange={() => setProvider('configured')} disabled={!caps.data?.summaryProvider} />{' '}
-          {caps.data?.summaryProvider ? `${caps.data.summaryProvider.provider} / ${caps.data.summaryProvider.model}` : 'Configured model (none configured)'}
-        </label>
-      </div>
-      <p className="rm-muted">The test provider answers only from the memory context it gets. Use it to check the harness and retrieval; use a real model to see what memory changes for one. A real model gets the task and, with memory on, the text of the memories found for it.</p>
-      <div className="rm-form-row">
-        <button className="primary-button" type="button" disabled={!allowed || busy || !chosen} onClick={() => void go()}>
-          {busy ? 'Starting…' : 'Freeze snapshot and run'}
-        </button>
-      </div>
-      {error && <p className="rm-error" role="alert">{error}</p>}
-    </StudioDialog>
-  );
-}
+}`;
 
 function CaseDialog({ caseId, pairs, onClose }: { caseId: string | null; pairs: Pair[]; onClose: () => void }) {
   const p = pairs.find((x) => x.caseId === caseId);

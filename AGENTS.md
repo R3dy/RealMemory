@@ -55,6 +55,7 @@ Commit the rebuilt output with the source change.
 | `src/mcp-server.ts` | the older stdio MCP server (12 tools, one store per process) |
 | `src/service/daemon.ts` | the service: listeners, service API (`/api/service/*`, `/api/command/service-*`), maintenance timer, shutdown |
 | `src/service/mcp-http.ts`, `agent-tools.ts` | MCP over HTTP, session binding and auth, and the agent tools |
+| `src/service/deliveries.ts` | which memories each answer showed to which session (`deliveries` table). A tool that prints a memory must note it with `given.show(part, ids)` |
 | `src/service/bridge.ts` | `realmemory mcp`: stdio relay to the service (auto-start, project detection, reconnect) |
 | `src/service/projects.ts`, `auth.ts` | stable project ids and aliases, profiles, local and connection tokens |
 | `src/service/learning.ts`, `session-logs.ts`, `journal.ts` | the brain at work: follows session logs, keeps what it lived through, saves lessons as memories, asks agents |

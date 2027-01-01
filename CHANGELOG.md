@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **It now keeps which session was shown which memories.** Each answer of `get_context`, `recall`, `check_action`, `search` and `get_memory` leaves a row in the new `deliveries` table: the session, the ids of the memories in the answer, and why each was there. With Claude Code a row can be matched exactly with what that agent, or its subagent, did next. That is what it takes to measure whether a memory helped. Agents notice nothing, and a row never holds a memory's text. The older OpenCode plugin and stdio server don't write it.
 - **Every page has a picture that explains it, and that you use.** The Overview keeps the brain. Each other page has a different 3D picture, made of your own data:
   - **Memories** is the bank they are kept in: a drum of cards, one per memory, newest on top, in the colour of its kind. Turn it, pull a card out, tap it to read. It follows the search and filters.
   - **Learning** is a nerve cell. Each branch is a tool, each knot a mistake it learned from, each fibre into it a session that made the mistake.
@@ -10,6 +11,9 @@
   - **Activity** has a lane for each thing agents do: recalled, saved, confirmed and so on. Tap a lane to see only that.
   - **Projects** are planets, larger with more memories, with a ring once they are set up. Each project keeps its planet everywhere.
   - **Agents** (was Connect) is the plug of the agent you pick: in when it is connected, lying loose when it is not. Pull it out and that agent gets no memories and saves none until you plug it back in. **Settings** is a switchboard whose levers are the real switches: the service, automatic start, meaning search, rules by model, clean-up, learning and remote access. **Memory health** is an hourglass with one grain per memory: play it to see which ones are forgotten if nobody uses them.
+- **Run evaluation no longer ends at a button that does nothing.** Without a task file the dialog showed a start button that was off but looked on. It now says that a task file is needed and where to put it, and shows the start button once there is one. Red buttons that are off now look off on every page.
+  - The page went blank as soon as a run started, and stayed blank for a run that a restart had cut off. It now shows the progress, out of the real number of answers. A run that fails says why.
+  - A run started in the app threw out every project's memories as evidence ("belongs to another project"), so **Answers with evidence** came out too low.
 - **Panels that say it with fewer words.** Every panel is the same dark glass as the pictures and takes the colour of what it is about. A lesson shows what goes wrong on one side and what to do instead on the other, and how well that is proven. A rule shows when it applies, what to do, and the sessions behind it. Settings lost most of its text; what a switch does is said when you use it.
   - A lesson whose error message already says what to do no longer looks as if nobody knew the fix.
   - Agents go by the names people know. Codex and Cursor used to show up as `codex-mcp-client` and `cursor-vscode`.
