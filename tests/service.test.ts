@@ -27,6 +27,7 @@ import {
 } from "../src/service/projects";
 import { BLOCK_BEGIN, BLOCK_END, mergeManagedBlock, writeInstructionFiles } from "../src/service/onboarding";
 import { McpHttpService } from "../src/service/mcp-http";
+import { createAgentTools, type AgentSession } from "../src/service/agent-tools";
 import { getKnowledge, runConsolidation } from "../src/knowledge";
 
 let dir: string;
@@ -304,6 +305,80 @@ describe("MCP over HTTP", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "x", version: "0" } } }),
     });
     expect(res.status).toBe(403);
+  });
+
+  describe("in a folder that is not a project", () => {
+    const ids = (out: string) => [...out.matchAll(/\[([0-9A-Z]{26})\]/g)].map((m) => m[1]);
+    const HOW = "Projects > Add a project";
+
+    it("answers from the memories that apply everywhere, and only those", async () => {
+      const add = (store: MemoryStore, content: string, type: "user_preference" | "lesson_learned" | "task_pattern", scope: "project" | "global") => store.store({ content, type, scope });
+      const wish = await add(root, "Ask before a deploy on a Friday.", "user_preference", "global");
+      const lesson = await add(root, "A deploy without a backup cost a day.", "lesson_learned", "global");
+      const way = await add(root, "To deploy: back up, deploy, look at the page.", "task_pattern", "global");
+      const app = await add(root.forProject(appId), "The app deploys from the release branch.", "lesson_learned", "project");
+      // Marked as a project's, but nobody knows which. That is not "everywhere".
+      const stray = await add(root.forProject(null), "Deploy the shop from the old server.", "lesson_learned", "project");
+      const strayWish = await add(root.forProject(null), "Never deploy the shop before noon.", "user_preference", "project");
+      for (const m of [app, stray]) await root.relate(m.id, lesson.id, "extends");
+
+      const c = await connect(`${localUrl}/mcp?path=${encodeURIComponent(join(dir, "not-added"))}`, localToken());
+      const call = async (name: string, args: Record<string, unknown>) => {
+        const r = (await c.callTool({ name, arguments: args })) as { isError?: boolean };
+        return { error: r.isError === true, out: text(r) };
+      };
+      for (const [name, args] of [
+        ["get_context", { task: "deploy the shop" }],
+        ["get_context", {}],
+        ["recall", { query: "deploy the shop" }],
+        ["check_action", { action: "deploy the shop", command: "deploy shop" }],
+        ["search", {}],
+      ] as const) {
+        const { error, out } = await call(name, args);
+        expect(error, name).toBe(false);
+        expect(ids(out).length, name).toBeGreaterThan(0);
+        for (const id of ids(out)) expect([wish.id, lesson.id, way.id], name).toContain(id);
+        if (name !== "search") expect(out, name).toContain(HOW);
+      }
+      expect((await call("get_context", { task: "deploy the shop" })).out).toContain("3 active memories apply everywhere");
+      expect((await call("get_memory", { id: lesson.id })).out).toContain("cost a day");
+      for (const m of [app, stray, strayWish]) expect((await call("get_memory", { id: m.id })).error).toBe(true);
+      // A session row and a delivery are kept for these too.
+      expect(root.connection().prepare("SELECT COUNT(*) AS c FROM deliveries WHERE project_id IS NULL").get()).toEqual({ c: 7 });
+      await c.close();
+
+      // Nothing changes for a project: it still gets its own and the unplaced ones.
+      const inApp = await connect(`${localUrl}/mcp/${appId}`, localToken());
+      const there = ids(text(await inApp.callTool({ name: "search", arguments: {} })));
+      expect(there.sort()).toEqual([wish.id, lesson.id, way.id, app.id, stray.id, strayWish.id].sort());
+      await inApp.close();
+    });
+
+    it("says how to get a memory of its own when there is nothing yet, and when an agent tries to save", async () => {
+      const c = await connect(`${localUrl}/mcp?path=${encodeURIComponent(join(dir, "not-added"))}`, localToken());
+      for (const [name, args] of [["get_context", { task: "x y" }], ["recall", { query: "anything" }], ["check_action", { action: "anything" }]] as const) {
+        const r = (await c.callTool({ name, arguments: args })) as { isError?: boolean };
+        expect(r.isError, name).toBeUndefined();
+        expect(text(r)).toContain(HOW);
+        expect(text(r)).not.toContain("report it");
+      }
+      const saved = (await c.callTool({ name: "report", arguments: { kind: "lesson", content: "The shop needs a restart after a deploy." } })) as { isError?: boolean };
+      expect(saved.isError).toBe(true);
+      expect(text(saved)).toContain(HOW);
+      expect(root.connection().prepare("SELECT COUNT(*) AS c FROM memories").get()).toEqual({ c: 0 });
+      await c.callTool({ name: "select_project", arguments: { project: "app" } });
+      expect(text(await c.callTool({ name: "report", arguments: { kind: "lesson", content: "The shop needs a restart after a deploy." } }))).toContain("Recorded");
+      await c.close();
+    });
+
+    it("gives a token limited to one project nothing outside it", async () => {
+      await root.store({ content: "Ask before a deploy on a Friday.", type: "user_preference", scope: "global" });
+      const tools = createAgentTools(root);
+      const session = { id: "s", via: "remote", principal: { kind: "token", tokenId: "t", label: "B", projectId: appId, profileSlug: null }, projectId: null, profileSlug: null, client: "x" } as unknown as AgentSession;
+      for (const name of ["get_context", "recall", "check_action", "search"]) {
+        await expect(tools.find((t) => t.name === name)!.handler({ query: "deploy", action: "deploy" }, session), name).rejects.toThrow(/project/);
+      }
+    });
   });
 
   it("puts the note that fits first in check_action, however often others were used", async () => {

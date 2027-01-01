@@ -248,6 +248,7 @@ export class MemoryStore {
   private embeddingProvider: EmbeddingProvider | null = null;
   /** True for a project view made by {@link MemoryStore.forProject}: it shares the parent's connection and never closes it. */
   private sharedView = false;
+  private globalOnly = false;
 
   constructor(config?: MemoryStoreConfig) {
     // If no config provided, load from config files merged with defaults.
@@ -714,19 +715,7 @@ export class MemoryStore {
     const params: unknown[] = [];
 
     // Scope filter.
-    const scope = query.scope ?? "all";
-    if (scope === "project") {
-      const pid = this.config.projectId ?? null;
-      where.push("project_id IS ?");
-      params.push(pid);
-    } else if (scope === "global") {
-      where.push("project_id IS NULL");
-    } else if (!this.browsesAllProjects) {
-      // scope === "all" → current project + global (NOT other projects).
-      const pid = this.config.projectId ?? null;
-      where.push("(project_id IS ? OR project_id IS NULL)");
-      params.push(pid);
-    }
+    this.addScope(where, params, query.scope);
 
     // Type filter.
     if (query.type) {
@@ -887,6 +876,24 @@ export class MemoryStore {
     return await this.recallKeyword(query, whereSql, params, limit, threshold, maxRelated, traverse);
   }
 
+  /** Keep a query within its scope: this store's project, what applies everywhere, or both (the default). */
+  private addScope(where: string[], params: unknown[], scope: MemoryScope | "all" = "all", prefix = ""): void {
+    if (this.globalOnly) {
+      // Not "has no project": a memory can be marked as a project's while
+      // nobody knows which one, and that must not surface everywhere.
+      where.push(scope === "project" ? "0" : `${prefix}scope = 'global'`);
+    } else if (scope === "project") {
+      where.push(`${prefix}project_id IS ?`);
+      params.push(this.config.projectId ?? null);
+    } else if (scope === "global") {
+      where.push(`${prefix}project_id IS NULL`);
+    } else if (!this.browsesAllProjects) {
+      // The current project and global, not other projects.
+      where.push(`(${prefix}project_id IS ? OR ${prefix}project_id IS NULL)`);
+      params.push(this.config.projectId ?? null);
+    }
+  }
+
   /**
    * Build the WHERE clause + params for the structured filters shared by
    * recall paths: status, scope, types, tags. Does NOT include the FTS MATCH.
@@ -897,18 +904,7 @@ export class MemoryStore {
     const where: string[] = [`${prefix}status = 'active'`];
     const params: unknown[] = [];
 
-    const scope = query.scope ?? "all";
-    if (scope === "project") {
-      const pid = this.config.projectId ?? null;
-      where.push(`${prefix}project_id IS ?`);
-      params.push(pid);
-    } else if (scope === "global") {
-      where.push(`${prefix}project_id IS NULL`);
-    } else if (!this.browsesAllProjects) {
-      const pid = this.config.projectId ?? null;
-      where.push(`(${prefix}project_id IS ? OR ${prefix}project_id IS NULL)`);
-      params.push(pid);
-    }
+    this.addScope(where, params, query.scope, prefix);
 
     if (query.types && query.types.length > 0) {
       const placeholders = query.types.map(() => "?").join(", ");
@@ -1174,17 +1170,19 @@ export class MemoryStore {
    */
   private fetchRelatedMemories(memoryId: string, maxRelated: number, exclude: Set<string>): Memory[] {
     const db = this.requireDb();
+    // Outside a project a link must not pull in a project's memory either.
+    const everywhere = this.globalOnly ? " AND m.scope = 'global'" : "";
     const outRows = db
       .prepare(
         `SELECT m.* FROM relationships r
-         JOIN memories m ON m.id = r.target_id AND m.status = 'active'
+         JOIN memories m ON m.id = r.target_id AND m.status = 'active'${everywhere}
          WHERE r.source_id = ?`,
       )
       .all(memoryId) as unknown as MemoryRow[];
     const inRows = db
       .prepare(
         `SELECT m.* FROM relationships r
-         JOIN memories m ON m.id = r.source_id AND m.status = 'active'
+         JOIN memories m ON m.id = r.source_id AND m.status = 'active'${everywhere}
          WHERE r.target_id = ?`,
       )
       .all(memoryId) as unknown as MemoryRow[];
@@ -1231,19 +1229,7 @@ export class MemoryStore {
     const params: unknown[] = [];
 
     // Scope filter.
-    const scope = query.scope ?? "all";
-    if (scope === "project") {
-      const pid = this.config.projectId ?? null;
-      where.push("project_id IS ?");
-      params.push(pid);
-    } else if (scope === "global") {
-      where.push("project_id IS NULL");
-    } else if (!this.browsesAllProjects) {
-      // scope === "all" → current project + global (NOT other projects).
-      const pid = this.config.projectId ?? null;
-      where.push("(project_id IS ? OR project_id IS NULL)");
-      params.push(pid);
-    }
+    this.addScope(where, params, query.scope);
 
     // Types filter (multiple).
     if (query.types && query.types.length > 0) {
@@ -2462,6 +2448,16 @@ export class MemoryStore {
     view.db = db;
     view.embeddingProvider = this.embeddingProvider;
     view.sharedView = true;
+    return view;
+  }
+
+  /**
+   * A view like {@link forProject} for work outside any project: it reads only
+   * what applies everywhere (scope `global`).
+   */
+  forNoProject(): MemoryStore {
+    const view = this.forProject(null);
+    view.globalOnly = true;
     return view;
   }
 

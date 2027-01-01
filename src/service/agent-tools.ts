@@ -52,7 +52,7 @@ Workflow:
 3. Call check_action before risky or irreversible commands (deploys, deletes, migrations, force pushes).
 4. Call report as things happen: kind=discovery (a fact about the project), correction (you or the user fixed a wrong belief; pass supersedes with the old memory id), decision, preference (how the user wants things done), lesson (what worked or failed), procedure (how to do a recurring task). Call report with kind=checkpoint before you finish or hand off.
 Write each report as a self-contained sentence someone else could act on. Never include secrets, tokens or passwords.
-If no project is selected, call list_projects and then select_project.`;
+In a folder that is not a project here you get only the memories that apply everywhere. If the work belongs to a project in list_projects, call select_project.`;
 
 function zodToInputSchema(schema: z.ZodType): Tool["inputSchema"] {
   const json = z.toJSONSchema(schema, { io: "input" }) as Record<string, unknown>;
@@ -214,9 +214,14 @@ function profileBlock(profile: AgentProfile | null): string[] {
   return lines;
 }
 
+/** What a session outside a project is told with every answer. */
+const outside = (s: AgentSession) =>
+  `${s.folder ? "This folder is not a project in RealMemory yet" : "No project is selected"}, so you get only what applies everywhere. To give a folder its own memory, the user can add it in the RealMemory app (Projects > Add a project). If the work belongs to a project in list_projects, call select_project.`;
+
 /**
  * Build the MCP tool set for a service session. Every tool is scoped to the
- * session's project (plus global memories); a token limited to one project
+ * session's project (plus global memories). Outside a project, reading gives
+ * the global memories and saving is refused. A token limited to one project
  * can never select another.
  */
 export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => InhibitionLevel; learning?: LearningService } = {}): AgentTool[] {
@@ -224,11 +229,17 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
 
   const requireProject = (s: AgentSession): { project: Project; store: MemoryStore; profile: AgentProfile | null } => {
     if (!s.projectId) {
-      throw new Error("No project is selected for this connection. Call list_projects, then select_project.");
+      throw new Error("Saving needs a project, and none is selected. Ask the user to add this folder in the RealMemory app (Projects > Add a project). If the work belongs to a project in list_projects, call select_project.");
     }
     const project = getProject(db(), s.projectId);
     if (!project) throw new Error(`Project ${s.projectId} is not known to this brain. Call list_projects.`);
     return { project, store: root.forProject(project.id), profile: getProfile(db(), project.id, s.profileSlug) };
+  };
+
+  /** What a session may read. Outside a project (null) that is only what applies everywhere. */
+  const reading = (s: AgentSession): { project: Project | null; store: MemoryStore; profile: AgentProfile | null } => {
+    const limited = s.principal.kind === "token" && s.principal.projectId !== null;
+    return s.projectId || limited ? requireProject(s) : { project: null, store: root.forNoProject(), profile: null };
   };
 
   /** A memory this session may see. A rule can be named by its code (K-002) as well as by its memory's id. */
@@ -236,7 +247,8 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
     const id = (/^K-\d+$/i.test(ref) && getKnowledge(db(), ref.toUpperCase())?.memoryId) || ref;
     const m = readAnyMemory(root, id);
     const row = db().prepare("SELECT project_id FROM memories WHERE id = ?").get(id) as { project_id: string | null } | undefined;
-    if (!m || !row || (row.project_id !== null && row.project_id !== s.projectId)) throw new Error(`Memory ${id} not found in this project.`);
+    const mayRead = s.projectId ? row?.project_id === null || row?.project_id === s.projectId : m?.scope === "global";
+    if (!m || !mayRead) throw new Error(`Memory ${id} not found ${s.projectId ? "in this project" : "among the memories that apply everywhere"}.`);
     return m;
   };
 
@@ -266,10 +278,10 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
       inputSchema: zodToInputSchema(getContextSchema),
       handler: async (args, s, given = new Delivery()) => {
         const p = getContextSchema.parse(args);
-        const { project, store, profile } = requireProject(s);
-        const out: string[] = [`# ${project.name} (\`${project.id}\`)`];
-        if (project.purpose) out.push(project.purpose);
-        out.push("", "## You", ...profileBlock(profile));
+        const { project, store, profile } = reading(s);
+        const out: string[] = project ? [`# ${project.name} (\`${project.id}\`)`] : ["# No project", outside(s)];
+        if (project?.purpose) out.push(project.purpose);
+        if (project) out.push("", "## You", ...profileBlock(profile));
 
         const listed = new Set<string>();
         const list = (part: DeliveryPart, m: Memory, extra = "", max?: number) => {
@@ -290,14 +302,17 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
         const lessons = await store.search({ types: ["lesson_learned"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: 200 });
         const corrections = withoutOutdated(lessons.memories.filter((m) => STANDING.has(m.category ?? "") && !asked.has(m.id))).slice(0, MAX_CORRECTIONS);
         if (corrections.length) {
-          out.push("", "## Corrections in force", "Earlier work here was rejected or had to be fixed because of these. They apply to new work too, also where the code at hand does not show them yet. The user's own instructions win if they conflict.");
+          out.push("", "## Corrections in force", "Earlier work was rejected or had to be fixed because of these. They apply to new work too, also where the code at hand does not show them yet. The user's own instructions win if they conflict.");
           for (const m of corrections) list("corrections", m);
         }
 
-        const rules = beliefs(db(), project.id).slice(0, MAX_BELIEFS);
+        const everywhere = db().prepare("SELECT 1 FROM memories WHERE id = ? AND scope = 'global'");
+        const rules = beliefs(db(), project?.id ?? null).filter((k) => project || everywhere.get(k.memoryId)).slice(0, MAX_BELIEFS);
         // Everything the user asked for, whole, however new or rarely matched it
         // is: a preference an agent never sees is one the user has to repeat.
-        const reachable = db().prepare("SELECT id FROM memories WHERE status = 'active' AND (project_id IS NULL OR project_id = ?)").all(project.id) as Array<{ id: string }>;
+        const reachable = (project
+          ? db().prepare("SELECT id FROM memories WHERE status = 'active' AND (project_id IS NULL OR project_id = ?)").all(project.id)
+          : db().prepare("SELECT id FROM memories WHERE status = 'active' AND scope = 'global'").all()) as Array<{ id: string }>;
         const wishes = await Promise.all(reachable.filter((r) => asked.has(r.id)).map(async (r) => (await store.get(r.id, false)).memory));
         const prefs = withoutOutdated(wishes).sort((a, b) => b.weight - a.weight);
         if (prefs.length) {
@@ -357,16 +372,18 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
           out.push(...recalled(db(), fresh));
           out.push(...linked(db(), near));
         } else {
-          const top = await store.search({ scope: "project", sortBy: "weight", sortOrder: "desc", limit: p.limit });
+          const top = await store.search({ scope: project ? "project" : "all", sortBy: "weight", sortOrder: "desc", limit: p.limit });
           if (top.memories.length) {
-            out.push("", "## Most important project memories");
+            out.push("", project ? "## Most important project memories" : "## Most important memories");
             const rest = withoutOutdated(top.memories).filter((x) => !listed.has(x.id));
             for (const m of rest) out.push(short(m));
             given.show("important", rest.map((m) => m.id));
           }
         }
-        const total = (db().prepare("SELECT COUNT(*) AS c FROM memories WHERE status = 'active' AND project_id = ?").get(project.id) as { c: number }).c;
-        out.push("", `${total} active memories in this project. Use recall for anything specific, and report what you learn.`);
+        if (project) {
+          const total = (db().prepare("SELECT COUNT(*) AS c FROM memories WHERE status = 'active' AND project_id = ?").get(project.id) as { c: number }).c;
+          out.push("", `${total} active memories in this project. Use recall for anything specific, and report what you learn.`);
+        } else out.push("", `${reachable.length} active memories apply everywhere. Use recall for anything specific.`);
         return out.join("\n");
       },
     },
@@ -376,15 +393,16 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
       inputSchema: zodToInputSchema(recallSchema),
       handler: async (args, s, given = new Delivery()) => {
         const p = recallSchema.parse(args);
-        const { store } = requireProject(s);
+        const { project, store } = reading(s);
         const trace = await runRecallTrace(store, { query: p.query, scope: p.scope, limit: p.limit, types: p.types as MemoryType[] | undefined, origin: actor(s) });
         given.traceId = trace.id;
-        if (!trace.selected.length) return `No memories match "${p.query}". If you find the answer, report it.`;
+        if (!trace.selected.length) return `No memories match "${p.query}". ${project ? "If you find the answer, report it." : outside(s)}`;
         const near = trace.related.slice(0, 5);
         given.show("relevant", trace.selected.map((e) => e.id));
         given.show("linked", near.map((e) => e.id));
         const out = recalled(db(), trace.selected, true);
         out.push(...linked(db(), near));
+        if (!project) out.push("", outside(s));
         return out.join("\n");
       },
     },
@@ -395,11 +413,12 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
       inputSchema: zodToInputSchema(reportSchema),
       handler: async (args, s) => {
         const p = reportSchema.parse(args);
-        const { project, store } = requireProject(s);
+        // An answer goes to what the brain learned from session logs, not to a project.
         if (p.explains) {
           const { question, ...explanation } = p.explains;
           return opts.learning ? opts.learning.answer(s, question, { ...explanation, why: p.content }) : "Learning from sessions is off, so there is no open question.";
         }
+        const { project, store } = requireProject(s);
         const kind = REPORT_KINDS[p.kind];
         const category = p.severity !== "info" && kind.type === "lesson_learned" ? p.severity : kind.category;
         const metadata: Record<string, unknown> = { reportKind: p.kind, reportedBy: s.profileSlug, client: s.client, via: s.via };
@@ -452,7 +471,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
       inputSchema: zodToInputSchema(checkActionSchema),
       handler: async (args, s, given = new Delivery()) => {
         const p = checkActionSchema.parse(args);
-        const { store } = requireProject(s);
+        const { project, store } = reading(s);
         const cache = await buildReflexCache(store);
         const oldRules = supersededBy(db(), cache.rules.map((x) => x.memoryId));
         cache.rules = cache.rules.filter((x) => !oldRules.has(x.memoryId));
@@ -482,8 +501,9 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
           for (const r of extra) out.push(short(r.memory));
           given.show("considered", extra.map((r) => r.memory.id));
         }
-        if (!out.length) return "ALLOW: nothing stored about this action. If it teaches you something, report it.";
+        if (!out.length) return `ALLOW: nothing stored about this action. ${project ? "If it teaches you something, report it." : outside(s)}`;
         if ((!rule || decision === "none") && !noticed.length) out.unshift("ALLOW (with notes):");
+        if (!project) out.push("", outside(s));
         return out.join("\n");
       },
     },
@@ -494,7 +514,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
       handler: async (_args, s) => {
         const limit = s.principal.kind === "token" ? s.principal.projectId : null;
         const rows = listProjects(db()).filter((p) => !limit || p.id === limit);
-        if (!rows.length) return "No projects yet. Onboard one in the RealMemory app (Projects > Onboard a project).";
+        if (!rows.length) return "No projects yet. The user can add one in the RealMemory app (Projects > Add a project).";
         return rows
           .map((p) => `- ${p.name} \`${p.id}\` (${p.kind}, ${p.memories} memories)${p.id === s.projectId ? " <- selected" : ""}\n  profiles: ${p.profiles.map((f) => f.slug).join(", ") || "none"}${p.purpose ? `\n  ${p.purpose.slice(0, 200)}` : ""}`)
           .join("\n");
@@ -525,7 +545,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
       inputSchema: zodToInputSchema(searchSchema),
       handler: async (args, s, given = new Delivery()) => {
         const p = searchSchema.parse(args);
-        const { store } = requireProject(s);
+        const { store } = reading(s);
         const r = await store.search({ ...p, types: p.types as MemoryType[] | undefined, sortOrder: "desc" });
         if (!r.memories.length) return "No memories match.";
         given.show("listed", r.memories.map((m) => m.id));
@@ -538,7 +558,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
       inputSchema: zodToInputSchema(idSchema),
       handler: async (args, s, given = new Delivery()) => {
         const p = idSchema.parse(args);
-        requireProject(s);
+        reading(s);
         const full = await root.get(visible(s, p.id).id, true);
         given.show("opened", [full.memory.id]);
         // Hundreds of numbers nobody can read would fill the agent's context.

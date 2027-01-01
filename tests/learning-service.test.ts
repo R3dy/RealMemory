@@ -286,9 +286,9 @@ describe("the brain and connected agents", () => {
   let server: Server;
   let url: string;
   const text = (r: unknown) => (r as { content: { text: string }[] }).content.map((x) => x.text).join("\n");
-  const connect = async (name = "claude-code") => {
+  const connect = async (name = "claude-code", where = `/${shopId}?path=${encodeURIComponent(shop)}`) => {
     const c = new Client({ name, version: "1.0.0" });
-    await c.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp/${shopId}?path=${encodeURIComponent(shop)}`), { requestInit: { headers: { Authorization: `Bearer ${localToken()}` } } }));
+    await c.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp${where}`), { requestInit: { headers: { Authorization: `Bearer ${localToken()}` } } }));
     return c;
   };
   const serve = async () => {
@@ -322,6 +322,30 @@ describe("the brain and connected agents", () => {
     expect(text(await c.callTool({ name: "check_action", arguments: { action: "list orders", command: "acme order list" } }))).not.toContain("WARN");
     expect(text(await c.callTool({ name: "get_context", arguments: {} }))).toContain("## Mistakes earlier sessions kept making");
     expect(brain.status().live.told).toBe(1);
+    await c.close();
+  });
+
+  it("warns outside a project of what goes wrong everywhere, not of what only goes wrong in another project", async () => {
+    const depot = join(dir, "depot");
+    mkdirSync(join(depot, ".git"), { recursive: true });
+    for (const s of ["a", "b"]) {
+      everyday(s);
+      ran(s, "acme order view 1 --json shipDate", NO_FIELD);
+      ran(s, "tidy --fast src", "tidy: unknown option --fast", s === "a" ? shop : depot);
+      ran(s, "tidy src", "", s === "a" ? shop : depot);
+    }
+    await serve();
+    expect(learned().map((m) => m.project).sort()).toEqual([shopId, null].sort());
+    const drop = join(dir, "drop");
+    mkdirSync(drop);
+    const c = await connect("codex", `?path=${encodeURIComponent(drop)}`);
+    expect(text(await c.callTool({ name: "check_action", arguments: { action: "tidy up", command: "tidy --fast lib" } }))).toMatch(/^WARN, learned from earlier failures: .*`fast`/);
+    const shops = text(await c.callTool({ name: "check_action", arguments: { action: "look up when an order shipped", command: "acme order view 9 --json shipDate" } }));
+    expect(shops).toMatch(/^ALLOW/);
+    expect(shops).not.toContain("shipDate");
+    const context = text(await c.callTool({ name: "get_context", arguments: {} }));
+    expect(context).toContain("`fast`");
+    expect(context).not.toContain("shipDate");
     await c.close();
   });
 
