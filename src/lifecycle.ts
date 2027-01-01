@@ -422,6 +422,7 @@ export function purgeReach(store: MemoryStore, id: string): PurgeReach {
     limits: [
       "Backups or copies of the database file made outside RealMemory are not touched.",
       `The brain-event telemetry tape keeps this id (never its content) until it rotates out (last ${retention} events).`,
+      ...(count("SELECT COUNT(*) AS c FROM deliveries WHERE memories LIKE ?", `%${id}%`) ? ["The record of which agents were shown this memory keeps its id, never its content."] : []),
       "SQLite may keep freed pages on disk until the database is vacuumed.",
       ...(row?.metadata.learnedBy === "brain" ? ["The brain keeps the masked commands it learned this from until you delete them on the Learning page. It will not bring this lesson back."] : []),
     ],

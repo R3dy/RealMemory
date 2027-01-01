@@ -628,8 +628,8 @@ export class LearningService {
 
   // ------------------------------------------------------- talking to agents
 
-  /** What experience says about an action an agent asks about. */
-  async check(session: AgentSession, action: { tool: string; command?: string; filePath?: string }): Promise<string[]> {
+  /** What experience says about an action an agent asks about, and the memory that holds each lesson. */
+  async check(session: AgentSession, action: { tool: string; command?: string; filePath?: string }): Promise<Array<{ text: string; memoryId?: string }>> {
     if (this.state !== "watching" || !session.projectId) return [];
     const key = session.folder ? this.keyOf(session.folder) : this.keyFor(session.projectId);
     const warnings = this.learner
@@ -640,7 +640,7 @@ export class LearningService {
     await this.root.insertBrainEvents(
       warnings.map((w) => ({ kind: "reflex.fire", payload: { memoryId: this.links.get(w.lessonId)?.memoryId, tool: programOf(action), note: w.text, action: "warn" }, emittedAt: new Date(this.now()).toISOString(), sessionId: session.id })),
     );
-    return warnings.map((w) => w.text);
+    return warnings.map((w) => ({ text: w.text, memoryId: this.links.get(w.lessonId)?.memoryId }));
   }
 
   private keyFor(projectId: string): string | null {

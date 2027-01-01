@@ -12,13 +12,13 @@ import {
   settleKnowledge,
   startBrowserServer,
   startMcpServer
-} from "./chunk-2G4G7HXT.js";
+} from "./chunk-JCEC3OOT.js";
 import {
   buildReflexCache,
   decideAction,
   matchCall,
   printDoctorTable
-} from "./chunk-5ZKX2SXT.js";
+} from "./chunk-DLTVPXVO.js";
 import {
   resetAffect
 } from "./chunk-MQIYNO7I.js";
@@ -29,7 +29,7 @@ import {
   loadConfig,
   parseSummarizationResponse,
   scrubSecrets
-} from "./chunk-EOWHHAUQ.js";
+} from "./chunk-UCEAZW2O.js";
 import "./chunk-B5S5KXU7.js";
 import "./chunk-BKNYWHYV.js";
 import {
@@ -62,7 +62,7 @@ import {
   updateProject,
   upsertProfile,
   writeMarker
-} from "./chunk-DFEFG2KP.js";
+} from "./chunk-QT2M7JWQ.js";
 import "./chunk-X2BYRLBS.js";
 
 // src/service/cli.ts
@@ -934,6 +934,39 @@ import { CallToolRequestSchema, ListToolsRequestSchema, isInitializeRequest } fr
 
 // src/service/agent-tools.ts
 import { z } from "zod";
+
+// src/service/deliveries.ts
+var DELIVERING_TOOLS = /* @__PURE__ */ new Set(["get_context", "recall", "check_action", "search", "get_memory"]);
+var Delivery = class {
+  /** Memory ids by part, in the order the agent read them. */
+  memories = {};
+  /** The saved recall behind the answer, with the question and the scores. */
+  traceId = null;
+  /** Note memories whose text is in the answer. */
+  show(part, ids) {
+    for (const id of ids) (this.memories[part] ??= []).push(id);
+  }
+};
+function recordDelivery(db, tool, session, callId, given) {
+  db.prepare(
+    `INSERT INTO deliveries (id, tool, session_id, run, call_id, project_id, profile_slug, client, trace_id, memories, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    generateUlid(),
+    tool,
+    session.id,
+    session.run ?? null,
+    callId,
+    session.projectId,
+    session.profileSlug,
+    session.client,
+    given.traceId,
+    JSON.stringify(given.memories),
+    (/* @__PURE__ */ new Date()).toISOString()
+  );
+}
+
+// src/service/agent-tools.ts
 var SERVER_INSTRUCTIONS = `RealMemory is the long-term memory for this project, shared by every agent that works on it.
 Workflow:
 1. At the start of each task call get_context with a one-line description of the task. It returns the project, your role, the rules in force and the memories relevant to the task.
@@ -1103,15 +1136,16 @@ function createAgentTools(root, opts = {}) {
       name: "get_context",
       description: "Start here. Returns this project's summary, your role and working preferences, the rules in force, recent decisions and checkpoints, and the memories relevant to your task.",
       inputSchema: zodToInputSchema(getContextSchema),
-      handler: async (args, s) => {
+      handler: async (args, s, given = new Delivery()) => {
         const p = getContextSchema.parse(args);
         const { project, store, profile } = requireProject(s);
         const out = [`# ${project.name} (\`${project.id}\`)`];
         if (project.purpose) out.push(project.purpose);
         out.push("", "## You", ...profileBlock(profile));
         const listed = /* @__PURE__ */ new Set();
-        const list = (m, extra = "", max) => {
+        const list = (part, m, extra = "", max) => {
           listed.add(m.id);
+          given.show(part, [m.id]);
           out.push(short(m, extra, max));
         };
         const withoutOutdated = (ms) => {
@@ -1123,7 +1157,7 @@ function createAgentTools(root, opts = {}) {
         const corrections = withoutOutdated(lessons.memories.filter((m) => STANDING.has(m.category ?? "") && !asked.has(m.id))).slice(0, MAX_CORRECTIONS);
         if (corrections.length) {
           out.push("", "## Corrections in force", "Earlier work here was rejected or had to be fixed because of these. They apply to new work too, also where the code at hand does not show them yet. The user's own instructions win if they conflict.");
-          for (const m of corrections) list(m);
+          for (const m of corrections) list("corrections", m);
         }
         const rules = beliefs(db(), project.id).slice(0, MAX_BELIEFS);
         const reachable = db().prepare("SELECT id FROM memories WHERE status = 'active' AND (project_id IS NULL OR project_id = ?)").all(project.id);
@@ -1137,7 +1171,7 @@ function createAgentTools(root, opts = {}) {
             if (m.content.length > room) left++;
             else {
               room -= m.content.length;
-              list(m, "", PREFERENCES_ROOM);
+              list("preferences", m, "", PREFERENCES_ROOM);
             }
           }
           if (left) out.push(`- ${left} more did not fit here. Read them with search, types ["user_preference"].`);
@@ -1149,35 +1183,43 @@ function createAgentTools(root, opts = {}) {
           out.push("", "## Rules and ways of working");
           for (const k of rules) {
             listed.add(k.memoryId);
+            given.show("rules", [k.memoryId]);
             const seen = k.standing.sessions >= k.standing.needed ? `seen in ${k.standing.sessions} sessions` : "confirmed by the user";
             out.push(short({ id: k.memoryId, type: "task_pattern", content: ruleText(k), weight: 1, scope: k.projectId ? "project" : "global" }, `, rule ${k.code}, ${seen}`, 700));
           }
-          for (const m of patterns) list(m);
+          for (const m of patterns) list("ways", m);
         }
         const learned = withoutOutdated((await store.search({ category: "learned", scope: "all", sortBy: "weight", sortOrder: "desc", limit: MAX_LEARNED })).memories);
         if (learned.length) {
           out.push("", "## Mistakes earlier sessions kept making", "The brain noticed these by itself. check_action knows more of them.");
           for (const m of learned) out.push(short(m, "", 320));
+          given.show("mistakes", learned.map((m) => m.id));
         }
         store.markUsed([...listed]);
         const recent = await store.search({ types: ["session_summary", "codebase_fact"], scope: "project", sortBy: "created", sortOrder: "desc", limit: 12 });
         const notable = withoutOutdated(recent.memories).filter((m) => m.type === "session_summary" || m.category === "decision" || m.category === "correction").slice(0, 5);
         if (notable.length) {
           out.push("", "## Recent decisions and checkpoints");
-          for (const m of notable) list(m, `, ${m.createdAt.slice(0, 10)}`);
+          for (const m of notable) list("recent", m, `, ${m.createdAt.slice(0, 10)}`);
         }
         if (p.task && p.task.trim()) {
           const trace = await runRecallTrace(store, { query: p.task, scope: "all", limit: p.limit + listed.size, origin: actor(s) });
           const fresh = trace.selected.filter((e) => !listed.has(e.id)).slice(0, p.limit);
+          const near = trace.related.filter((x) => !listed.has(x.id)).slice(0, 4);
+          given.traceId = trace.id;
+          given.show("relevant", fresh.map((e) => e.id));
+          given.show("linked", near.map((e) => e.id));
           out.push("", `## Relevant to: ${p.task.trim()}`);
           if (fresh.length === 0) out.push(listed.size ? "Nothing beyond the memories above." : "Nothing stored matches this task yet.");
           out.push(...recalled(db(), fresh));
-          out.push(...linked(db(), trace.related.filter((x) => !listed.has(x.id)).slice(0, 4)));
+          out.push(...linked(db(), near));
         } else {
           const top = await store.search({ scope: "project", sortBy: "weight", sortOrder: "desc", limit: p.limit });
           if (top.memories.length) {
             out.push("", "## Most important project memories");
-            for (const m of withoutOutdated(top.memories).filter((x) => !listed.has(x.id))) out.push(short(m));
+            const rest = withoutOutdated(top.memories).filter((x) => !listed.has(x.id));
+            for (const m of rest) out.push(short(m));
+            given.show("important", rest.map((m) => m.id));
           }
         }
         const total = db().prepare("SELECT COUNT(*) AS c FROM memories WHERE status = 'active' AND project_id = ?").get(project.id).c;
@@ -1189,13 +1231,17 @@ function createAgentTools(root, opts = {}) {
       name: "recall",
       description: "Search this project's memory (and global memories) for anything relevant to a question. Semantic plus keyword, follows links between memories.",
       inputSchema: zodToInputSchema(recallSchema),
-      handler: async (args, s) => {
+      handler: async (args, s, given = new Delivery()) => {
         const p = recallSchema.parse(args);
         const { store } = requireProject(s);
         const trace = await runRecallTrace(store, { query: p.query, scope: p.scope, limit: p.limit, types: p.types, origin: actor(s) });
+        given.traceId = trace.id;
         if (!trace.selected.length) return `No memories match "${p.query}". If you find the answer, report it.`;
+        const near = trace.related.slice(0, 5);
+        given.show("relevant", trace.selected.map((e) => e.id));
+        given.show("linked", near.map((e) => e.id));
         const out = recalled(db(), trace.selected, true);
-        out.push(...linked(db(), trace.related.slice(0, 5)));
+        out.push(...linked(db(), near));
         return out.join("\n");
       }
     },
@@ -1257,7 +1303,7 @@ function createAgentTools(root, opts = {}) {
       name: "check_action",
       description: "Before a risky or irreversible action, ask whether stored lessons, corrections or preferences say anything about it. Returns allow, warn or block with the memories behind it.",
       inputSchema: zodToInputSchema(checkActionSchema),
-      handler: async (args, s) => {
+      handler: async (args, s, given = new Delivery()) => {
         const p = checkActionSchema.parse(args);
         const { store } = requireProject(s);
         const cache = await buildReflexCache(store);
@@ -1272,10 +1318,12 @@ function createAgentTools(root, opts = {}) {
         const out = [];
         if (rule && decision !== "none") {
           out.push(`${decision === "block" ? "BLOCK" : "WARN"}: [${rule.memoryId}] ${rule.note}`);
+          given.show("warned", [rule.memoryId]);
           if (decision === "block") out.push("Do not run this as written. Tell the user what memory blocked it; they can override.");
         }
         const noticed = await opts.learning?.check(s, { tool: p.tool, command: p.command, filePath: p.filePath }) ?? [];
-        for (const w of noticed) out.push(`WARN, learned from earlier failures: ${w}`);
+        for (const w of noticed) out.push(`WARN, learned from earlier failures: ${w.text}`);
+        given.show("warned", noticed.flatMap((w) => w.memoryId ?? []));
         const query = [p.action, p.command, p.filePath].filter(Boolean).join(" ");
         const related = await store.recall({ query, scope: "all", limit: 2, types: ["lesson_learned", "user_preference", "task_pattern"], withoutCategory: "learned", rankBy: "relevance", traverse: false });
         const oldRelated = supersededBy(db(), related.map((x) => x.memory.id));
@@ -1283,6 +1331,7 @@ function createAgentTools(root, opts = {}) {
         if (extra.length) {
           out.push(rule || noticed.length ? "Also consider:" : "No hard rule matched. Related lessons and preferences:");
           for (const r of extra) out.push(short(r.memory));
+          given.show("considered", extra.map((r) => r.memory.id));
         }
         if (!out.length) return "ALLOW: nothing stored about this action. If it teaches you something, report it.";
         if ((!rule || decision === "none") && !noticed.length) out.unshift("ALLOW (with notes):");
@@ -1325,11 +1374,12 @@ function createAgentTools(root, opts = {}) {
       name: "search",
       description: "Filtered listing of memories (by type, tags, category, date order) when you need a deterministic list rather than relevance.",
       inputSchema: zodToInputSchema(searchSchema),
-      handler: async (args, s) => {
+      handler: async (args, s, given = new Delivery()) => {
         const p = searchSchema.parse(args);
         const { store } = requireProject(s);
         const r = await store.search({ ...p, types: p.types, sortOrder: "desc" });
         if (!r.memories.length) return "No memories match.";
+        given.show("listed", r.memories.map((m) => m.id));
         return [`${r.total} match; showing ${r.memories.length} from ${r.offset}.`, ...r.memories.map((m) => short(m, `, w ${m.weight.toFixed(2)}`))].join("\n");
       }
     },
@@ -1337,10 +1387,11 @@ function createAgentTools(root, opts = {}) {
       name: "get_memory",
       description: "Read one memory in full by id, with its links.",
       inputSchema: zodToInputSchema(idSchema),
-      handler: async (args, s) => {
+      handler: async (args, s, given = new Delivery()) => {
         const p = idSchema.parse(args);
         requireProject(s);
         const full = await root.get(visible(s, p.id).id, true);
+        given.show("opened", [full.memory.id]);
         return JSON.stringify(full, (key, value) => key === "embedding" ? void 0 : value, 2);
       }
     },
@@ -1578,8 +1629,16 @@ var McpHttpService = class {
       if (this.opts.unplugged?.().includes(agentKey(session.client))) return { content: [{ type: "text", text: UNPLUGGED_ANSWER }], isError: true };
       try {
         const input = request2.params.arguments ?? {};
-        const answer = await tool.handler(input, session);
-        const question = await this.opts.learning?.question(session, tool.name, callIdOf(request2.params._meta)).catch(() => null);
+        const callId = callIdOf(request2.params._meta);
+        const given = new Delivery();
+        const answer = await tool.handler(input, session, given);
+        if (DELIVERING_TOOLS.has(tool.name)) {
+          try {
+            recordDelivery(this.root.connection(), tool.name, session, callId, given);
+          } catch {
+          }
+        }
+        const question = await this.opts.learning?.question(session, tool.name, callId).catch(() => null);
         const text = question ? `${answer}
 
 ${question}` : answer;
@@ -4651,7 +4710,7 @@ var LearningService = class {
     return this.root.connection().prepare("SELECT action, actor FROM memory_events WHERE memory_id = ? AND action IN ('archive', 'restore') ORDER BY seq DESC LIMIT 1").get(memoryId);
   }
   // ------------------------------------------------------- talking to agents
-  /** What experience says about an action an agent asks about. */
+  /** What experience says about an action an agent asks about, and the memory that holds each lesson. */
   async check(session, action) {
     if (this.state !== "watching" || !session.projectId) return [];
     const key = session.folder ? this.keyOf(session.folder) : this.keyFor(session.projectId);
@@ -4661,7 +4720,7 @@ var LearningService = class {
     await this.root.insertBrainEvents(
       warnings.map((w) => ({ kind: "reflex.fire", payload: { memoryId: this.links.get(w.lessonId)?.memoryId, tool: programOf(action), note: w.text, action: "warn" }, emittedAt: new Date(this.now()).toISOString(), sessionId: session.id }))
     );
-    return warnings.map((w) => w.text);
+    return warnings.map((w) => ({ text: w.text, memoryId: this.links.get(w.lessonId)?.memoryId }));
   }
   keyFor(projectId) {
     for (const key of this.projects.keys()) if (this.projectOf(key)?.id === projectId) return key;
@@ -5400,7 +5459,7 @@ async function previewInstructionFiles(root, projectId, profileSlug, brain) {
   const project = getProject(db, projectId);
   if (!project) throw new Error("Project not found.");
   if (!project.rootHint) throw new Error("This project has no folder on this machine.");
-  const { getProfile: getProfile2 } = await import("./projects-XVPVPOG5.js");
+  const { getProfile: getProfile2 } = await import("./projects-KTOPJ6JA.js");
   const profile = getProfile2(db, project.id, profileSlug);
   const facts = await keyFacts(root.forProject(project.id));
   const dir = project.rootHint;

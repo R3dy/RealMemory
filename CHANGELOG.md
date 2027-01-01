@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **It now keeps which session was shown which memories.** Each answer of `get_context`, `recall`, `check_action`, `search` and `get_memory` leaves a row in the new `deliveries` table: the session, the ids of the memories in the answer, and why each was there. With Claude Code a row can be matched exactly with what that agent, or its subagent, did next. That is what it takes to measure whether a memory helped. Agents notice nothing, and a row never holds a memory's text. The older OpenCode plugin and stdio server don't write it.
 - **Every page has a picture that explains it, and that you use.** The Overview keeps the brain. Each other page has a different 3D picture, made of your own data:
   - **Memories** is the bank they are kept in: a drum of cards, one per memory, newest on top, in the colour of its kind. Turn it, pull a card out, tap it to read. It follows the search and filters.
   - **Learning** is a nerve cell. Each branch is a tool, each knot a mistake it learned from, each fibre into it a session that made the mistake.
