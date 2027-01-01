@@ -928,7 +928,8 @@ function createEvaluation(store, opts) {
     harness: "realmemory-paired-v1: same prompt, provider and budget; off = no memory context, on = MemoryStore.recall context",
     recall: { scope: "all", limit: opts.limit ?? 5, traverse: true },
     budget: { maxOutputChars: opts.maxOutputChars ?? 4e3, contextChars: 6e3 },
-    rubric: "deterministic: mustInclude all, mustNotInclude none; knownFailure regex; evidence = cited [mem:ID] retrieved, active, in scope, pre-snapshot"
+    rubric: "deterministic: mustInclude all, mustNotInclude none; knownFailure regex; evidence = cited [mem:ID] retrieved, active, in scope, pre-snapshot",
+    cases: opts.taskSet.cases.length
   };
   const snapshot = {
     takenAt: createdAt,
@@ -962,7 +963,7 @@ async function executeEvaluation(store, runId, snapshotPath, tmp, opts) {
       const r = sdb.prepare("SELECT status, project_id FROM memories WHERE id = ?").get(id2);
       if (!r) return "not in the snapshot";
       if (r.status !== "active") return "archived in the snapshot";
-      if (r.project_id && r.project_id !== store.projectId) return "belongs to another project";
+      if (r.project_id && !store.browsesAllProjects && r.project_id !== store.projectId) return "belongs to another project";
       return null;
     };
     const cap = (s) => s.slice(0, run.config.budget.maxOutputChars);
@@ -1062,6 +1063,7 @@ function summarize(cases, taskSet) {
   return s;
 }
 function rowToRun(r) {
+  const summary = j2(r.summary, null);
   return {
     id: String(r.id),
     status: r.status,
@@ -1069,7 +1071,7 @@ function rowToRun(r) {
     taskSetVersion: String(r.task_set_version),
     config: j2(r.config, {}),
     snapshot: j2(r.snapshot, {}),
-    summary: j2(r.summary, null),
+    summary: summary?.paired ? summary : null,
     error: r.error ?? null,
     createdAt: String(r.created_at),
     finishedAt: r.finished_at ?? null
