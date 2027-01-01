@@ -51,7 +51,7 @@ Workflow:
 1. At the start of each task call get_context with a one-line description of the task. It returns the project, your role, the rules in force and the memories relevant to the task.
 2. Call recall before you rely on an assumption about this project (how to build, deploy, test, who decided what).
 3. Call check_action before risky or irreversible commands (deploys, deletes, migrations, force pushes).
-4. Call report as things happen: kind=discovery (a fact about the project), correction (you or the user fixed a wrong belief; pass supersedes with the old memory id), decision, preference (how the user wants things done), lesson (what worked or failed), procedure (how to do a recurring task). Call report with kind=checkpoint before you finish or hand off.
+4. Call report as things happen: kind=discovery (a fact about the project), correction (you or the user fixed a wrong belief; pass supersedes with the id of the old memory, or of every one that says the old thing), decision, preference (how the user wants things done), lesson (what worked or failed), procedure (how to do a recurring task). Call report with kind=checkpoint before you finish or hand off.
 Write each report as a self-contained sentence someone else could act on. Never include secrets, tokens or passwords.
 In a folder that is not a project here you get only the memories that apply everywhere. If the work belongs to a project in list_projects, call select_project.`;
 
@@ -90,6 +90,9 @@ const MAX_CORRECTIONS = 15;
 const PREFERENCES_ROOM = 12_000;
 /** Most learned ways of working get_context lists, strongest first. */
 const MAX_PATTERNS = 5;
+/** How many memories close to a corrected one the agent is asked about, and how much of each it reads: the old claim can stand far into a text. */
+const COPIES_SHOWN = 5;
+const COPY_CHARS = 1000;
 /** Most rules get_context lists, the ones most sessions showed first. */
 const MAX_BELIEFS = 6;
 /** Most mistakes the brain noticed that get_context lists. check_action knows them all. */
@@ -110,7 +113,10 @@ const reportSchema = z.object({
   content: z.string().min(3).describe("A self-contained statement someone else could act on. If it applies beyond this one file, state the general rule first, then the example."),
   tags: z.array(z.string()).optional().default([]),
   ref: z.string().optional().describe("Where it came from: a file path, PR, issue, commit or URL."),
-  supersedes: z.string().optional().describe("Id of a memory this corrects or replaces. It is weakened and linked as contradicted."),
+  supersedes: z
+    .union([z.string(), z.array(z.string()).max(20)])
+    .optional()
+    .describe("Id of the memory this corrects or replaces, or a list of ids when several say the old thing. Each is weakened and linked as contradicted."),
   command: z.string().optional().describe("For lessons/corrections about a shell command: the command substring check_action should match."),
   filePath: z.string().optional().describe("For lessons/corrections about a file: the path substring check_action should match."),
   severity: z.enum(["info", "safety", "cost"]).optional().default("info").describe("safety or cost lets check_action block the matching command."),
@@ -418,7 +424,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
       description:
         "Record what you learned so future agents know it: discovery, decision, correction (pass supersedes), preference, lesson, procedure, or checkpoint (a short summary of where the work stands before you stop). Duplicates reinforce the existing memory.",
       inputSchema: zodToInputSchema(reportSchema),
-      handler: async (args, s, _given, callId) => {
+      handler: async (args, s, given = new Delivery(), callId) => {
         const p = reportSchema.parse(args);
         // An answer goes to what the brain learned from session logs, not to a project.
         if (p.explains) {
@@ -431,8 +437,9 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
         const metadata: Record<string, unknown> = { reportKind: p.kind, reportedBy: s.profileSlug, client: s.client, via: s.via };
         if (p.command) metadata.command = p.command;
         if (p.filePath) metadata.filePath = p.filePath;
-        let superseded: Memory | null = null;
-        if (p.supersedes) superseded = visible(s, p.supersedes);
+        // Some agents send a list as text. All are looked up first: with a wrong id nothing is saved.
+        const ids = [p.supersedes ?? []].flat().flatMap((x) => x.match(/[\w-]+/g) ?? []);
+        const superseded = [...new Map(ids.map((id) => visible(s, id)).map((m) => [m.id, m])).values()];
         const refType = p.ref ? (/^https?:/.test(p.ref) ? "url" : /^#?\d+$/.test(p.ref) ? "pr" : /^[0-9a-f]{7,40}$/.test(p.ref) ? "commit" : "file") : undefined;
         const by = await witnessOf(s, callId);
         const before = new Set((db().prepare("SELECT id FROM memories").all() as Array<{ id: string }>).map((x) => x.id));
@@ -452,22 +459,42 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
           actor(s),
         );
         const lines = [`${before.has(m.id) ? "Already known, so reinforced instead of adding" : "Recorded"} ${p.kind} as [${m.id}] (${m.type}) in ${project.name}.`];
-        if (superseded && superseded.id !== m.id) {
+        const old = superseded.filter((x) => x.id !== m.id);
+        const askedBefore = db().prepare("SELECT 1 FROM relationships WHERE source_id = ? AND type = 'contradicts'").get(m.id) !== undefined;
+        for (const x of old) {
+          if (x.status !== "active") {
+            lines.push(`The superseded memory [${x.id}] was already out of use.`);
+            continue;
+          }
           // Weaken it first: correcting a rule takes its memory out of use.
-          if (superseded.status === "active") {
-            await deweightMemory(store, superseded.id, `superseded by ${m.id}`, actor(s));
-            try {
-              await relateMemories(store, m.id, superseded.id, "contradicts", `correction by ${actor(s)}`, actor(s));
-            } catch {
-              // already linked
-            }
-            lines.push(`Weakened the superseded memory [${superseded.id}] and linked it as contradicted.`);
-          } else lines.push(`The superseded memory [${superseded.id}] was already out of use.`);
+          await deweightMemory(store, x.id, `superseded by ${m.id}`, actor(s));
+          try {
+            await relateMemories(store, m.id, x.id, "contradicts", `correction by ${actor(s)}`, actor(s));
+          } catch {
+            // already linked
+          }
+          lines.push(`Weakened the superseded memory [${x.id}] and linked it as contradicted.`);
         }
-        if (superseded && superseded.id === m.id) {
-          lines.push("Nothing was corrected: the new text states the same thing as the memory it should replace. Report again and say what is different.");
+        if (old.length < superseded.length) {
+          lines.push(
+            old.length
+              ? `[${m.id}] itself was left as it is: the new text states the same thing.`
+              : "Nothing was corrected: the new text states the same thing as the memory it should replace. Report again and say what is different.",
+          );
         }
         lines.push(...(await settled(s, by)));
+        // The old claim may stand in more memories. Ask once: the answer to this question is a correction too.
+        const near = old.length && !askedBefore ? store.nearest(old.map((x) => x.id), COPIES_SHOWN, [m.id]) : [];
+        if (near.length) {
+          given.show("nearest", near.map((x) => x.id));
+          const rules = ruleCodes(db(), near.map((x) => x.id));
+          lines.push(
+            "",
+            "Does any of these still say the old thing? Correct it too.",
+            ...near.map((x) => short(x, rules.has(x.id) ? `, rule ${rules.get(x.id)}` : "", COPY_CHARS)),
+            "If so, call report again with the same content and its id in supersedes; several ids are fine. If one is only partly wrong, correct it on its own and repeat what is still true in it. Leave the rest as they are.",
+          );
+        }
         if (p.command || p.filePath) lines.push("check_action will now surface this when a matching action comes up.");
         return lines.join("\n");
       },

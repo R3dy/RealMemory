@@ -213,7 +213,7 @@ project. `get_context` returns them; SOUL.md is generated from them.
 |---|---|
 | `get_context` | Project, profile, rules (preferences, rules the brain believes), and the memories most relevant to the task. Call first. |
 | `recall` | Ranked recall for a question, saved as a recall trace. |
-| `report` | Record what was learned. `kind`: discovery, decision, correction (`supersedes` links and deweights the old memory), preference, lesson (optional `command`/`filePath` for check_action), procedure, checkpoint. Duplicates reinforce. |
+| `report` | Record what was learned. `kind`: discovery, decision, correction (`supersedes`, one id or a list, links and deweights each old memory; the answer then shows the five memories nearest to the old one (`MemoryStore.nearest`) and asks once whether they still say it), preference, lesson (optional `command`/`filePath` for check_action), procedure, checkpoint. Duplicates reinforce. |
 | `check_action` | allow, warn or block for a planned command or file edit, from stored lessons (the old reflex layer). |
 | `list_projects`, `select_project` | Find and bind a project for an unscoped session. |
 | `search`, `get_memory`, `relate`, `reinforce`, `archive` | Structured search and curation. |
