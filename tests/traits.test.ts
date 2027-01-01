@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { DEFAULT_DECAY_DAYS } from "../src/config";
 import { MemoryStore } from "../src/store";
 import {
   TRAIT_NAMES,
@@ -181,18 +182,18 @@ describe("traits (synthetic-self Phase 10)", () => {
       expect(shiftInBand(0.15, band)).toBeCloseTo(expected, 5);
     });
 
-    it("tenacity shifts decayHalfLifeDays within [20, 40]", () => {
+    it("tenacity shifts decayHalfLifeDays within [60, 120]", () => {
       const band = TRAIT_BANDS.tenacity!.decayHalfLifeDays;
-      expect(shiftInBand(0.5, band)).toBe(30);
-      expect(shiftInBand(0.85, band)).toBe(40);
-      expect(shiftInBand(0.15, band)).toBe(20);
+      expect(shiftInBand(0.5, band)).toBe(DEFAULT_DECAY_DAYS);
+      expect(shiftInBand(0.85, band)).toBe(120);
+      expect(shiftInBand(0.15, band)).toBe(60);
     });
 
     it("applyTraits shifts defaults for known constants", () => {
       const traits: TraitVector = { ...BASELINE_TRAITS, caution: 0.85 };
-      const out = applyTraits(traits, { BLOCK_SALIENCE_FLOOR: 0.8, decayHalfLifeDays: 30 });
+      const out = applyTraits(traits, { BLOCK_SALIENCE_FLOOR: 0.8, decayHalfLifeDays: 90 });
       expect(out.BLOCK_SALIENCE_FLOOR).toBeCloseTo(0.9, 5); // 0.8 + 0.1
-      expect(out.decayHalfLifeDays).toBe(30); // tenacity at baseline
+      expect(out.decayHalfLifeDays).toBe(90); // tenacity at baseline
     });
 
     it("applyTraits never moves user-overridden values", () => {
@@ -207,7 +208,7 @@ describe("traits (synthetic-self Phase 10)", () => {
 
     it("applyTraits ignores constants not in defaults", () => {
       const traits: TraitVector = { ...BASELINE_TRAITS, caution: 0.85 };
-      const out = applyTraits(traits, { decayHalfLifeDays: 30 });
+      const out = applyTraits(traits, { decayHalfLifeDays: 90 });
       expect(out).not.toHaveProperty("BLOCK_SALIENCE_FLOOR");
     });
   });

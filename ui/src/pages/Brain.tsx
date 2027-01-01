@@ -63,7 +63,7 @@ const KINDS: { label: string; of: string[]; color: string }[] = [
   { label: 'Saved', of: ['store'], color: '#ffb23e' },
   { label: 'Confirmed', of: ['reinforce'], color: '#f4f2ee' },
   { label: 'Weakened', of: ['deweight'], color: '#c4384f' },
-  { label: 'Archived', of: ['archive', 'purge'], color: '#97a3ab' },
+  { label: 'Archived', of: ['archive', 'fade', 'purge'], color: '#97a3ab' },
   { label: 'Changed', of: ['update', 'relate', 'restore', 'knowledge'], color: '#5db6e6' },
 ];
 
@@ -295,7 +295,7 @@ function ActivityRow({ item, fresh, onReplay }: { item: ActivityItem; fresh: boo
   const project = projectOfItem(item);
   const single = item.count === 1 && item.kind !== 'recall' ? mems[0] : undefined;
   const isRecall = item.kind === 'recall';
-  const meta = [whoDid(item.actor), project, item.kind === 'deweight' ? d.text : item.kind === 'archive' ? item.text : d.detail && !single ? d.text : null].filter(Boolean).join(' · ');
+  const meta = [whoDid(item.actor), project, item.kind === 'deweight' ? d.text : item.kind === 'archive' || (item.kind === 'fade' && item.count === 1) ? item.text : d.detail && !single ? d.text : null].filter(Boolean).join(' · ');
   return (
     <li className={fresh ? 'is-fresh' : ''} style={{ '--tone': KINDS.find((k) => k.of.includes(item.kind))?.color } as CSSProperties}>
       <div className="ac-top">

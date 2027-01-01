@@ -206,7 +206,7 @@ accumulating duplicates.
 
 ### Phase 10 — The trait vector
 
-Temperament is currently `BLOCK_SALIENCE_FLOOR = 0.8`, `decayHalfLifeDays: 30`,
+Temperament is currently `BLOCK_SALIENCE_FLOOR = 0.8`, `decayHalfLifeDays: 90`,
 `AROUSAL_WEIGHT_CORRECTION = 1.0` — constants, identical everywhere, forever. Personality *is* those
 numbers. Make them per-install state that drifts with experience and you have organic personality
 almost for free.
@@ -237,7 +237,7 @@ plus a slow pull toward 0.5 with no supporting evidence, so traits fade rather t
 point: this should feel like a personality forming over months, not a slider.
 
 **Wiring rule — traits shift constants within a clamped band, never replace them.** `caution` moves
-`BLOCK_SALIENCE_FLOOR` within `0.8 ± 0.1`; `tenacity` moves `decayHalfLifeDays` within `30 ± 10`.
+`BLOCK_SALIENCE_FLOOR` within `0.8 ± 0.1`; `tenacity` moves `decayHalfLifeDays` within `90 ± 30`.
 The constants stay the center of the band.
 
 **Hard rule, mirroring the existing arousal rule:** a trait may never move a value the user set

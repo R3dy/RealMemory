@@ -4,6 +4,7 @@ import { dirname, join, normalize, extname } from "node:path";
 import { readFileSync, existsSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import type { MemoryStore } from "../store";
+import { DEFAULT_DECAY_DAYS } from "../config";
 import { DEFAULT_ALLOWED_HOSTS, handleCommand, handleStudioRead, hostAllowed, injectToken } from "./local-api";
 import type { Memory, Relationship, MemoryType } from "../types";
 import { VERSION } from "../version";
@@ -520,7 +521,7 @@ async function handleGraph(
     (store.connection().prepare("SELECT id, project_id FROM memories").all() as Array<{ id: string; project_id: string | null }>).map((r) => [r.id, r.project_id]),
   );
   const slim = nodes.map((n) => ({ ...n, embedding: undefined, projectId: projectIds.get(n.id) ?? null }));
-  const decay = { days: store.settings.decayHalfLifeDays ?? 30, archiveBelow: store.settings.archiveThreshold ?? 0.05, ageless: [...store.askedFor()] };
+  const decay = { days: store.settings.decayHalfLifeDays ?? DEFAULT_DECAY_DAYS, archiveBelow: store.settings.archiveThreshold ?? 0.05, ageless: [...store.askedFor()] };
   sendJson(res, 200, { nodes: slim, edges, total, decay });
 }
 

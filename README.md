@@ -217,7 +217,7 @@ project:
 {
   "storagePath": "~/.opencode/realmemory/data.db",
   "embeddingModel": "Xenova/all-MiniLM-L6-v2",
-  "decayHalfLifeDays": 30,
+  "decayHalfLifeDays": 90,
   "maxRecallResults": 5,
   "autoStartBrowser": true
 }

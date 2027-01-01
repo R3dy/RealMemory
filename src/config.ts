@@ -3,6 +3,14 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import type { MemoryStoreConfig } from "./types";
 
+/**
+ * How slowly an unused memory fades, in days: it keeps exp(-days / 90) of its
+ * weight, so it halves every 62 days. The setting is called
+ * `decayHalfLifeDays`, but it is this time constant, not the half-life.
+ * At 30, a project left alone for three months had lost all it had learned.
+ */
+export const DEFAULT_DECAY_DAYS = 90;
+
 const DEFAULTS: Required<
   Pick<
     MemoryStoreConfig,
@@ -28,7 +36,7 @@ const DEFAULTS: Required<
 > = {
   storagePath: "~/.opencode/realmemory/data.db",
   embeddingModel: "Xenova/all-MiniLM-L6-v2",
-  decayHalfLifeDays: 30,
+  decayHalfLifeDays: DEFAULT_DECAY_DAYS,
   decayIntervalHours: 24,
   recallThreshold: 0.3,
   duplicateSimilarityThreshold: 0.92,

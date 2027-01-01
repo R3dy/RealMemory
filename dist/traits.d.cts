@@ -1,4 +1,4 @@
-import { M as MemoryStore } from './store-_0FpuR7Y.cjs';
+import { M as MemoryStore } from './store-VjRKBdi0.cjs';
 import './types.cjs';
 
 /**
@@ -18,7 +18,7 @@ import './types.cjs';
  *   a trait needs ~50 consistent sessions to move meaningfully.
  * - Traits shift existing constants within a clamped band, never replace them.
  *   `caution` moves `BLOCK_SALIENCE_FLOOR` within `0.8 +/- 0.1`; `tenacity`
- *   moves `decayHalfLifeDays` within `30 +/- 10`. The constants stay the
+ *   moves `decayHalfLifeDays` within `90 +/- 30`. The constants stay the
  *   center of the band.
  * - A trait may never move a value the user set explicitly in config. Only
  *   defaults drift (mirrors the existing arousal rule).

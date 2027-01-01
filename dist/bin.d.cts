@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { parseResetScope } from './traits.cjs';
-import './store-_0FpuR7Y.cjs';
+import './store-VjRKBdi0.cjs';
 import './types.cjs';
 
 /**

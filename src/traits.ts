@@ -15,7 +15,7 @@
  *   a trait needs ~50 consistent sessions to move meaningfully.
  * - Traits shift existing constants within a clamped band, never replace them.
  *   `caution` moves `BLOCK_SALIENCE_FLOOR` within `0.8 +/- 0.1`; `tenacity`
- *   moves `decayHalfLifeDays` within `30 +/- 10`. The constants stay the
+ *   moves `decayHalfLifeDays` within `90 +/- 30`. The constants stay the
  *   center of the band.
  * - A trait may never move a value the user set explicitly in config. Only
  *   defaults drift (mirrors the existing arousal rule).
@@ -29,6 +29,7 @@
  * See `docs/architecture/synthetic-self.md` §4 Phase 10.
  */
 
+import { DEFAULT_DECAY_DAYS } from "./config";
 import type { MemoryStore } from "./store";
 
 /** The six traits, each `0..1` with baseline `0.5`. */
@@ -188,7 +189,7 @@ export const TRAIT_BANDS: Partial<Record<TraitName, Record<string, TraitBand>>> 
     BLOCK_SALIENCE_FLOOR: { center: 0.8, band: 0.1, min: 0.5, max: 0.95 },
   },
   tenacity: {
-    decayHalfLifeDays: { center: 30, band: 10, min: 5, max: 90 },
+    decayHalfLifeDays: { center: DEFAULT_DECAY_DAYS, band: 30, min: 15, max: 270 },
   },
 };
 
