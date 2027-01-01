@@ -31,7 +31,9 @@ import { loadTraits, saveTraits, updateTraits, BASELINE_TRAITS } from "../../dis
  * @returns {Promise<object>}     metric snapshot + final trait vector
  */
 export async function replayStream({ dbPath, config, stream }) {
-  const store = new MemoryStore({ ...config, dbPath });
+  // The setting is `storagePath`. An unknown name is ignored, and the store then
+  // opens the default one: the user's own memories.
+  const store = new MemoryStore({ ...config, storagePath: dbPath });
   await store.init();
 
   let correctionRetention = 0;

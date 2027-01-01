@@ -2451,6 +2451,40 @@ var MemoryStore = class _MemoryStore {
     return rowToMemory(updated);
   }
   /**
+   * Give every active memory without an embedding one, and return how many got
+   * it. A memory has none when it was stored while no model was available:
+   * keyword-only mode, a model that could not be downloaded, an embedding API
+   * that was down. Recall by meaning cannot judge such a memory, so this runs
+   * in the background on every install. If the model itself failed to load, that
+   * is tried again first. Does nothing in keyword-only mode. Stops after three
+   * failures in a row. Throws when some are left, so the caller can say why.
+   */
+  async embedMissing() {
+    const db = this.requireDb();
+    const missing = "status = 'active' AND (embedding IS NULL OR length(embedding) = 0)";
+    const rows = db.prepare(`SELECT id, content FROM memories WHERE ${missing}`).all();
+    if (rows.length === 0) return 0;
+    this.embeddingProvider ??= await createEmbeddingProvider(this.config);
+    if (!this.embeddingProvider) return 0;
+    let done = 0;
+    let failedInARow = 0;
+    let problem = null;
+    for (const row of rows) {
+      let vec;
+      try {
+        vec = await this.embeddingProvider.embed(row.content);
+      } catch (err) {
+        problem = err instanceof Error ? err.message : String(err);
+        if (++failedInARow === 3) break;
+        continue;
+      }
+      failedInARow = 0;
+      done += Number(db.prepare(`UPDATE memories SET embedding = ? WHERE id = ? AND content = ? AND ${missing}`).run(embeddingToBuffer(vec), row.id, row.content).changes);
+    }
+    if (problem !== null) throw new MemoryStoreError(`memories left without an embedding: ${problem}`);
+    return done;
+  }
+  /**
    * Read a key from the durable `meta` key-value table. Returns `null` when
    * the key has never been set. Used for rate-limiting and persisted settings
    * that must survive process restarts (e.g. `decay:lastRun`).
@@ -5272,6 +5306,7 @@ async function startMcpServer(config, opts) {
   });
   const transport = new import_stdio.StdioServerTransport();
   await server.connect(transport);
+  void store.embedMissing().catch((e) => console.error(`[realmemory] embedding repair failed: ${e instanceof Error ? e.message : String(e)}`));
   let browserServer;
   if (mergedConfig.autoStartBrowser !== false) {
     try {

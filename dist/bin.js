@@ -12,13 +12,13 @@ import {
   settleKnowledge,
   startBrowserServer,
   startMcpServer
-} from "./chunk-BFVNGCQT.js";
+} from "./chunk-XQEXZDR7.js";
 import {
   buildReflexCache,
   decideAction,
   matchCall,
   printDoctorTable
-} from "./chunk-4WKFBIAC.js";
+} from "./chunk-QYV4CDEO.js";
 import {
   resetAffect
 } from "./chunk-RZ67X5IQ.js";
@@ -28,7 +28,7 @@ import {
   generateUlid,
   parseSummarizationResponse,
   scrubSecrets
-} from "./chunk-WZWCAC27.js";
+} from "./chunk-LZA25L5H.js";
 import "./chunk-B5S5KXU7.js";
 import "./chunk-KPO2CCMU.js";
 import {
@@ -4879,10 +4879,16 @@ var MAINTENANCE_META_KEY = "service:maintenance:last";
 async function runMaintenance(root, opts = {}) {
   const startedAt = (/* @__PURE__ */ new Date()).toISOString();
   const errors = [];
+  let embedded = 0;
   let decayed = false;
   let duplicatesMerged = 0;
   let rulesFormed = 0;
   let telemetryTrimmed = 0;
+  try {
+    embedded = await root.embedMissing();
+  } catch (e) {
+    errors.push(`embeddings: ${e instanceof Error ? e.message : String(e)}`);
+  }
   try {
     await root.decay();
     decayed = true;
@@ -4915,6 +4921,7 @@ async function runMaintenance(root, opts = {}) {
   const report = {
     startedAt,
     finishedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    embedded,
     decayed,
     duplicatesMerged,
     rulesFormed,
@@ -4930,7 +4937,7 @@ async function runMaintenance(root, opts = {}) {
 }
 function scheduleFirstMaintenance(root, enabled, { useModel = () => false, delayMs = 3e4 } = {}) {
   const timer = setTimeout(() => {
-    if (enabled()) void runMaintenance(root, { useModel: useModel() }).catch(() => void 0);
+    void (enabled() ? runMaintenance(root, { useModel: useModel() }) : root.embedMissing()).catch(() => void 0);
   }, delayMs);
   timer.unref();
   return timer;

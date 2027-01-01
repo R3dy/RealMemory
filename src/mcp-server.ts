@@ -427,6 +427,10 @@ export async function startMcpServer(
   const transport = new StdioServerTransport();
   await server.connect(transport);
 
+  // This server has no clean-up timer, so memories stored while no model was
+  // available get their embedding once per start, in the background.
+  void store.embedMissing().catch((e: unknown) => console.error(`[realmemory] embedding repair failed: ${e instanceof Error ? e.message : String(e)}`));
+
   // New in v0.3.0 (ADR-007): auto-start the read-only graph browser as a
   // side channel in THIS process, sharing the single MemoryStore instance.
   // stdio stays reserved for the MCP JSON-RPC transport (the browser logs to

@@ -977,8 +977,8 @@ export class MemoryStore {
         if (sim < threshold) continue;
         scored.push({ row, relevance: sim, matchedBy: "semantic" });
       } else if (keywordIds.has(row.id)) {
-        // No embedding but keyword-matched — baseline relevance below the
-        // semantic threshold so semantic hits always rank higher.
+        // No embedding yet (see embedMissing), but it shares words with the
+        // question: the lowest relevance a match by meaning can have.
         const rel = 0.3;
         if (rel < threshold) continue;
         scored.push({ row, relevance: rel, matchedBy: "keyword" });
@@ -1785,6 +1785,42 @@ export class MemoryStore {
       throw new MemoryStoreError(`Failed to read back updated memory: ${id}`);
     }
     return rowToMemory(updated);
+  }
+
+  /**
+   * Give every active memory without an embedding one, and return how many got
+   * it. A memory has none when it was stored while no model was available:
+   * keyword-only mode, a model that could not be downloaded, an embedding API
+   * that was down. Recall by meaning cannot judge such a memory, so this runs
+   * in the background on every install. If the model itself failed to load, that
+   * is tried again first. Does nothing in keyword-only mode. Stops after three
+   * failures in a row. Throws when some are left, so the caller can say why.
+   */
+  async embedMissing(): Promise<number> {
+    const db = this.requireDb();
+    const missing = "status = 'active' AND (embedding IS NULL OR length(embedding) = 0)";
+    const rows = db.prepare(`SELECT id, content FROM memories WHERE ${missing}`).all() as Array<{ id: string; content: string }>;
+    if (rows.length === 0) return 0;
+    this.embeddingProvider ??= await createEmbeddingProvider(this.config);
+    if (!this.embeddingProvider) return 0;
+    let done = 0;
+    let failedInARow = 0;
+    let problem: string | null = null;
+    for (const row of rows) {
+      let vec: Float32Array;
+      try {
+        vec = await this.embeddingProvider.embed(row.content);
+      } catch (err) {
+        problem = err instanceof Error ? err.message : String(err);
+        if (++failedInARow === 3) break;
+        continue;
+      }
+      failedInARow = 0;
+      // The text may have changed, or another process may have been faster.
+      done += Number(db.prepare(`UPDATE memories SET embedding = ? WHERE id = ? AND content = ? AND ${missing}`).run(embeddingToBuffer(vec), row.id, row.content).changes);
+    }
+    if (problem !== null) throw new MemoryStoreError(`memories left without an embedding: ${problem}`);
+    return done;
   }
 
   /**

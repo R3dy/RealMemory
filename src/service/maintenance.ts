@@ -6,6 +6,8 @@ import { listProjects } from "./projects";
 export interface MaintenanceReport {
   startedAt: string;
   finishedAt: string;
+  /** Memories that had no embedding and got one. */
+  embedded: number;
   decayed: boolean;
   duplicatesMerged: number;
   rulesFormed: number;
@@ -18,7 +20,8 @@ export const MAINTENANCE_META_KEY = "service:maintenance:last";
 
 /**
  * The background work the OpenCode plugin used to do on `session.compacting`
- * and `session.created`: decay weights and archive what faded, merge near
+ * and `session.created`: give memories stored without an embedding one, decay
+ * weights and archive what faded, merge near
  * duplicates, form rules from what several sessions went through (per project, so a
  * rule never mixes two projects; `useModel` lets it ask the processing model), bring rules in line with their evidence, and trim
  * the telemetry tape. Runs inside the
@@ -27,10 +30,16 @@ export const MAINTENANCE_META_KEY = "service:maintenance:last";
 export async function runMaintenance(root: MemoryStore, opts: { useModel?: boolean } = {}): Promise<MaintenanceReport> {
   const startedAt = new Date().toISOString();
   const errors: string[] = [];
+  let embedded = 0;
   let decayed = false;
   let duplicatesMerged = 0;
   let rulesFormed = 0;
   let telemetryTrimmed = 0;
+  try {
+    embedded = await root.embedMissing();
+  } catch (e) {
+    errors.push(`embeddings: ${e instanceof Error ? e.message : String(e)}`);
+  }
   try {
     await root.decay();
     decayed = true;
@@ -63,6 +72,7 @@ export async function runMaintenance(root: MemoryStore, opts: { useModel?: boole
   const report: MaintenanceReport = {
     startedAt,
     finishedAt: new Date().toISOString(),
+    embedded,
     decayed,
     duplicatesMerged,
     rulesFormed,
@@ -81,11 +91,12 @@ export async function runMaintenance(root: MemoryStore, opts: { useModel?: boole
 /**
  * One pass shortly after the service starts (the work `session.created` used to
  * do). `enabled` is asked when the pass is due, so switching the clean-up off
- * in Settings stops this one too, not only the ones on the timer.
+ * in Settings stops this one too, not only the ones on the timer. Memories
+ * without an embedding get one either way: that is a repair, not a clean-up.
  */
 export function scheduleFirstMaintenance(root: MemoryStore, enabled: () => boolean, { useModel = () => false, delayMs = 30_000 }: { useModel?: () => boolean; delayMs?: number } = {}): NodeJS.Timeout {
   const timer = setTimeout(() => {
-    if (enabled()) void runMaintenance(root, { useModel: useModel() }).catch(() => undefined);
+    void (enabled() ? runMaintenance(root, { useModel: useModel() }) : root.embedMissing()).catch(() => undefined);
   }, delayMs);
   timer.unref();
   return timer;

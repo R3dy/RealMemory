@@ -5,7 +5,7 @@ import {
   formatRecallResults,
   generateUlid,
   providerName
-} from "./chunk-WZWCAC27.js";
+} from "./chunk-LZA25L5H.js";
 import {
   embeddingFromBuffer
 } from "./chunk-B5S5KXU7.js";
@@ -2241,6 +2241,7 @@ async function startMcpServer(config, opts) {
   });
   const transport = new StdioServerTransport();
   await server.connect(transport);
+  void store.embedMissing().catch((e) => console.error(`[realmemory] embedding repair failed: ${e instanceof Error ? e.message : String(e)}`));
   let browserServer;
   if (mergedConfig.autoStartBrowser !== false) {
     try {
