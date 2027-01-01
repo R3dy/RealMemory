@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **Memories fade three times more slowly.** An unused memory now halves in about 62 days, not 21, so a project you leave for a few months still knows what it learned. Before, what a resting project had learned was gone after two to three months. It is the default of `decayHalfLifeDays` (30, now 90); a value you set yourself is kept. The docs called that number a half-life, which it never was. When a memory does fade, its history and the Activity page now say so.
 - **It now keeps which session was shown which memories.** Each answer of `get_context`, `recall`, `check_action`, `search` and `get_memory` leaves a row in the new `deliveries` table: the session, the ids of the memories in the answer, and why each was there. With Claude Code a row can be matched exactly with what that agent, or its subagent, did next. That is what it takes to measure whether a memory helped. Agents notice nothing, and a row never holds a memory's text. The older OpenCode plugin and stdio server don't write it.
 - **Every page has a picture that explains it, and that you use.** The Overview keeps the brain. Each other page has a different 3D picture, made of your own data:
   - **Memories** is the bank they are kept in: a drum of cards, one per memory, newest on top, in the colour of its kind. Turn it, pull a card out, tap it to read. It follows the search and filters.
@@ -19,7 +20,7 @@
   - Agents go by the names people know. Codex and Cursor used to show up as `codex-mcp-client` and `cursor-vscode`.
   - Lists on Memories show each one's kind by colour and its strength as a bar.
 - **More colour, less flashing.** What happened is blue, what is true is gold, how to do things is white, on every page. Red is for what an agent just recalled and for what needs you. Lights no longer blink in a loop. Something flashes only when it really happens.
-  - Graphs draw themselves and gauges fill, once, from your own data: a heartbeat in Settings that beats once per answer from the service and goes flat when it stops, every recall and save as a signal under Activity, how your memories fade over the next 90 days under Memory health.
+  - Graphs draw themselves and gauges fill, once, from your own data: a heartbeat in Settings that beats once per answer from the service and goes flat when it stops, every recall and save as a signal under Activity, how your memories would fade if nobody used them under Memory health.
   - The Map is new. Memories are nerve cells grouped by project. Zoom until you can read them, search, colour by what is recent or by kind, or play back how the brain grew. When an agent gets a memory, a red wave leaves its cell. It no longer needs 3D graphics.
   - Each memory has its own nerve cell, drawn from its links, strength and recalls.
   - A recall shows up in the app within 5 seconds, not 10.
@@ -41,7 +42,7 @@
   - "Trace a recall" is now "Test a recall": pick a project and get what an agent there would get. "Project only" used to search only memories without a project.
   - Drafting rules works per project; it failed on every memory that belonged to one. The dialog names the service that receives the text, by its real name.
   - History credits an agent's changes to that agent, not to "you, in this app", older entries included.
-  - Archive dates were 44% too late: an unused memory halves in about 21 days, not 30. What the store does has not changed.
+  - Archive dates were 44% too late: they took the fade setting for a half-life.
   - Archived memories can be found and restored again; the app never loaded them. Project counts agree between pages, and dates use your time zone.
 - **Switching the background clean-up off switches it off.** It still ran 30 seconds after every start.
 - **For API readers.** `/api/graph` gains `total`, `decay`, `projectId` on each memory and `status=all`. New `/api/activity`. `trace` and `consolidate` accept `projectId`. Events on `/api/stream` carry `recordedAt`.

@@ -30,6 +30,7 @@ export type LifecycleAction =
   | "reinforce"
   | "deweight"
   | "archive"
+  | "fade"
   | "restore"
   | "purge"
   | "update"
@@ -291,6 +292,19 @@ export function restoreMemory(store: MemoryStore, id: string, reason: string, ac
     db.prepare("UPDATE knowledge SET status = 'candidate', updated_at = ? WHERE memory_id = ? AND status IN ('rejected', 'retired')").run(nowIso(), id);
   });
   return readAnyMemory(store, id)!;
+}
+
+/**
+ * Archive a memory that nobody used for so long that its weight fell below the
+ * line. It is logged as `fade`, never as `archive`: that one means somebody took
+ * the memory back, which puts the rules built on it in doubt. What wore off
+ * still happened, so those rules stand.
+ */
+export function fadeMemory(db: DbConnection, id: string, weight: number, why: { unusedDays: number; decayDays: number; archiveThreshold: number }): void {
+  transaction(db, () => {
+    db.prepare("UPDATE memories SET status = 'archived', weight = ? WHERE id = ?").run(weight, id);
+    recordEvent(db, id, "fade", `Not used for ${why.unusedDays} ${why.unusedDays === 1 ? "day" : "days"}`, { ...why, weight: Number(weight.toFixed(4)) }, "system");
+  });
 }
 
 /** Every rule built on this memory, and the rule this memory states, if it states one. */

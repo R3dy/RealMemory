@@ -1,6 +1,6 @@
 import { MemoryStoreConfig, Memory, RecallQuery, RecallResult } from './types.js';
 export { ForgetResult, ListQuery, ListResult, MemoryCategory, MemoryMetadata, MemoryScope, MemorySource, MemoryType, MemoryWithRelations, RecallCandidateTrace, RecallTraceCollector, Relationship, RelationshipEdge, RelationshipInput, RelationshipType, SearchQuery, SearchResult, StoreInput, SummaryProviderConfig, UpdatePatch } from './types.js';
-import { M as MemoryStore } from './store-mSysMP0c.js';
+import { M as MemoryStore } from './store-CrA7GTpy.js';
 export { McpToolHandler, createMcpTools, startMcpServer } from './mcp-server.js';
 import '@modelcontextprotocol/sdk/types.js';
 
@@ -87,15 +87,16 @@ declare function computeWeight(memory: Pick<Memory, "createdAt" | "accessCount" 
 }): number;
 /**
  * Recency factor using exponential decay.
- * recencyFactor = exp(-ageDays / halfLifeDays)
+ * recencyFactor = exp(-ageDays / decayDays)
  * A 0-day-old memory -> factor = 1.0
- * A memory aged halfLifeDays -> factor = exp(-1) ~= 0.368
- * A memory aged 2*halfLifeDays -> factor = exp(-2) ~= 0.135
+ * A memory aged decayDays -> factor = exp(-1) ~= 0.368
+ * It halves every decayDays * ln 2 days: 62 for the default of 90. The setting
+ * is called `decayHalfLifeDays`, but it is the time constant, not the half-life.
  *
  * @param now Optional reference time (defaults to Date.now()). Injected by
  *            callers that need deterministic decay (e.g. affect decay tests).
  */
-declare function computeRecencyFactor(createdAt: string, halfLifeDays: number, now?: Date): number;
+declare function computeRecencyFactor(createdAt: string, decayDays: number, now?: Date): number;
 /**
  * Frequency factor using logarithmic scaling (diminishing returns) with a 0.5 baseline.
  * frequencyFactor = 0.5 + 0.5 * (log(1 + accessCount + reinforcementCount) / log(1 + maxExpected))

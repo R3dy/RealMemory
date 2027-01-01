@@ -253,6 +253,12 @@ function restoreMemory(store, id2, reason, actor = "ui") {
   });
   return readAnyMemory(store, id2);
 }
+function fadeMemory(db, id2, weight, why) {
+  transaction(db, () => {
+    db.prepare("UPDATE memories SET status = 'archived', weight = ? WHERE id = ?").run(weight, id2);
+    recordEvent(db, id2, "fade", `Not used for ${why.unusedDays} ${why.unusedDays === 1 ? "day" : "days"}`, { ...why, weight: Number(weight.toFixed(4)) }, "system");
+  });
+}
 function knowledgeCiting(db, id2) {
   return db.prepare("SELECT id, code, title, status, source_ids, evidence, issues, memory_id FROM knowledge WHERE source_ids LIKE ? OR memory_id = ?").all(`%"${id2}"%`, id2).filter((k) => {
     if (k.memory_id === id2) return true;
@@ -1249,10 +1255,10 @@ function computeWeight(memory, relevanceScore, config) {
 function recallScore(relevance, weight) {
   return clamp01(relevance) * clamp01(weight) ** 0.3;
 }
-function computeRecencyFactor(createdAt, halfLifeDays, now4 = /* @__PURE__ */ new Date()) {
+function computeRecencyFactor(createdAt, decayDays, now4 = /* @__PURE__ */ new Date()) {
   const ageMs = now4.getTime() - new Date(createdAt).getTime();
   const ageDays = ageMs / (1e3 * 60 * 60 * 24);
-  return Math.exp(-ageDays / halfLifeDays);
+  return Math.exp(-ageDays / decayDays);
 }
 function computeFrequencyFactor(accessCount, reinforcementCount) {
   const maxExpected = 100;
@@ -1302,14 +1308,18 @@ function containsStatement(outer, inner) {
   return false;
 }
 
+// src/store.ts
+init_lifecycle();
+
 // src/config.ts
 var import_node_fs = require("fs");
 var import_node_path = require("path");
 var import_node_os = require("os");
+var DEFAULT_DECAY_DAYS = 90;
 var DEFAULTS = {
   storagePath: "~/.opencode/realmemory/data.db",
   embeddingModel: "Xenova/all-MiniLM-L6-v2",
-  decayHalfLifeDays: 30,
+  decayHalfLifeDays: DEFAULT_DECAY_DAYS,
   decayIntervalHours: 24,
   recallThreshold: 0.3,
   duplicateSimilarityThreshold: 0.92,
@@ -1676,13 +1686,13 @@ var MemoryStore = class _MemoryStore {
     const loaded = config ?? loadConfig();
     validateConfig(loaded);
     this.config = {
-      decayHalfLifeDays: 30,
+      decayHalfLifeDays: DEFAULT_DECAY_DAYS,
       archiveThreshold: 0.05,
       ...loaded
     };
   }
   get decayHalfLifeDays() {
-    return this.config.decayHalfLifeDays ?? 30;
+    return this.config.decayHalfLifeDays ?? DEFAULT_DECAY_DAYS;
   }
   get archiveThreshold() {
     return this.config.archiveThreshold ?? 0.05;
@@ -2780,9 +2790,10 @@ var MemoryStore = class _MemoryStore {
    * weight has dropped below the configured `archiveThreshold`. Age counts from
    * the last use (recall or reinforcement), or from creation when a memory was
    * never used, so knowledge in regular use does not expire. What the user asked
-   * for ({@link askedFor}) has no age and is never archived here. Call this on a
-   * timer in a long-lived app to keep the store from accumulating stale,
-   * low-weight memories.
+   * for ({@link askedFor}) has no age and is never archived here. Each archiving
+   * is recorded in `memory_events` as `fade`. Call this on a timer in a
+   * long-lived app to keep the store from accumulating stale, low-weight
+   * memories.
    */
   async decay() {
     const db = this.requireDb();
@@ -2793,10 +2804,7 @@ var MemoryStore = class _MemoryStore {
     const asked = this.askedFor();
     const now4 = (/* @__PURE__ */ new Date()).toISOString();
     const archiveThreshold = this.archiveThreshold;
-    const halfLifeDays = this.decayHalfLifeDays;
-    const archiveStmt = db.prepare(
-      `UPDATE memories SET status = 'archived', weight = ? WHERE id = ?`
-    );
+    const decayDays = this.decayHalfLifeDays;
     const updateStmt = db.prepare(`UPDATE memories SET weight = ? WHERE id = ?`);
     for (const row of rows) {
       const ageless = asked.has(row.id);
@@ -2808,10 +2816,11 @@ var MemoryStore = class _MemoryStore {
           confidence: row.confidence
         },
         1,
-        { decayHalfLifeDays: halfLifeDays }
+        { decayHalfLifeDays: decayDays }
       );
       if (weight < archiveThreshold && !ageless) {
-        archiveStmt.run(weight, row.id);
+        const unusedDays = Math.floor((Date.parse(now4) - Date.parse(row.last_used_at ?? row.created_at)) / 864e5);
+        fadeMemory(db, row.id, weight, { unusedDays, decayDays, archiveThreshold });
       } else {
         updateStmt.run(weight, row.id);
       }
@@ -5162,7 +5171,7 @@ async function handleGraph(url, res, store) {
     store.connection().prepare("SELECT id, project_id FROM memories").all().map((r) => [r.id, r.project_id])
   );
   const slim = nodes.map((n) => ({ ...n, embedding: void 0, projectId: projectIds.get(n.id) ?? null }));
-  const decay = { days: store.settings.decayHalfLifeDays ?? 30, archiveBelow: store.settings.archiveThreshold ?? 0.05, ageless: [...store.askedFor()] };
+  const decay = { days: store.settings.decayHalfLifeDays ?? DEFAULT_DECAY_DAYS, archiveBelow: store.settings.archiveThreshold ?? 0.05, ageless: [...store.askedFor()] };
   sendJson(res, 200, { nodes: slim, edges, total, decay });
 }
 function applyStructuralFilters(nodes, f) {

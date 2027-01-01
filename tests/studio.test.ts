@@ -250,9 +250,13 @@ describe("what the brain believes", () => {
 
   it("doubts a rule whose source is archived on purpose, but not one whose source faded", async () => {
     const { a, b, k } = await twice("s1", "s2");
-    s.connection().prepare("UPDATE memories SET status = 'archived' WHERE id = ?").run(b.id); // what decay does
+    s.connection().prepare("UPDATE memories SET created_at = ?, last_used_at = NULL WHERE id = ?").run(new Date(Date.now() - 400 * 86_400_000).toISOString(), b.id);
+    await s.decay();
+    expect(readAnyMemory(s, b.id)?.status).toBe("archived");
+    expect(listEvents(s.connection(), b.id)[0]).toMatchObject({ action: "fade", actor: "system", reason: "Not used for 400 days" });
     await settleKnowledge(s);
     expect(now(k.id).status).toBe("active");
+    expect(weigh(s.connection(), now(k.id))).toMatchObject({ stand: "belief", sessions: 2 });
     archiveMemory(s, a.id, "Not how it works");
     expect(now(k.id).status).toBe("needs_review");
     restoreMemory(s, a.id, "It is after all");

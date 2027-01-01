@@ -114,10 +114,10 @@ describe("the map", () => {
 });
 
 describe("forecasts", () => {
-  afterEach(() => setDecay({ days: 30, archiveBelow: 0.05 }));
+  afterEach(() => setDecay({ days: 90, archiveBelow: 0.05 }));
 
   it("fade a memory the way the store does", () => {
-    for (const setting of [30, 60]) {
+    for (const setting of [30, 90]) {
       setDecay({ days: setting, archiveBelow: 0.05 });
       for (const days of [1, 21, 30, 90]) {
         const now = new Date("2026-06-01T00:00:00.000Z");
@@ -157,6 +157,12 @@ describe("activity", () => {
     expect(clientName(null)).toBe("An agent");
   });
 
+  it("says that a memory wore off, and never that somebody archived it", () => {
+    const faded = describeActivity(item({ kind: "fade", actor: "system", count: 3, text: "Not used for 200 days" }), () => undefined);
+    expect(faded).toEqual({ verb: "Faded", text: "Archived 3 memories nobody used", detail: null });
+    expect(whoDid("system")).toBe("RealMemory");
+  });
+
   it("says when a recall found nothing", () => {
     expect(describeActivity(item({ kind: "recall", count: 0, text: "how do we deploy" }), () => undefined)).toEqual({ verb: "Recalled", text: "Found nothing that matched", detail: "how do we deploy" });
   });
@@ -188,7 +194,7 @@ describe("a live store", () => {
     // more are stored than were loaded, and the forecast uses the store's own settings
     expect(getDataSourceInfo().total).toBe(2500);
     expect(archiveLine()).toBe(0.1);
-    setDecay({ days: 30, archiveBelow: 0.05 });
+    setDecay({ days: 90, archiveBelow: 0.05 });
   });
 
   it("stays live when it is empty", async () => {

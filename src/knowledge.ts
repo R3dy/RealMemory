@@ -426,7 +426,7 @@ export function sessionsBehind(db: DbConnection, memoryId: string): Set<string> 
   return new Set(rows.map((x) => x.s).filter((x): x is string => !!x));
 }
 
-/** The last thing done on purpose to switch this memory on or off. Fading and merging leave no such event. */
+/** The last thing done on purpose to switch this memory on or off. Fading is logged as `fade` and merging not at all, so neither counts. */
 function lastSwitch(db: DbConnection, memoryId: string): string | undefined {
   return (db.prepare("SELECT action FROM memory_events WHERE memory_id = ? AND action IN ('archive', 'restore') ORDER BY seq DESC LIMIT 1").get(memoryId) as { action: string } | undefined)?.action;
 }

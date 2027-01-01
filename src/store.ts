@@ -29,7 +29,8 @@ import { generateUlid } from "./db/ulid";
 import { scrubSecrets } from "./scrub";
 import { computeWeight, recallScore } from "./weighting";
 import { addsNothing, containsStatement } from "./lexical";
-import { loadConfig, validateConfig } from "./config";
+import { fadeMemory } from "./lifecycle";
+import { DEFAULT_DECAY_DAYS, loadConfig, validateConfig } from "./config";
 import { createEmbeddingProvider } from "./embeddings";
 import type { EmbeddingProvider } from "./embeddings";
 import { cosineSimilarity, embeddingFromBuffer, embeddingToBuffer } from "./similarity";
@@ -253,14 +254,14 @@ export class MemoryStore {
     const loaded = config ?? loadConfig();
     validateConfig(loaded);
     this.config = {
-      decayHalfLifeDays: 30,
+      decayHalfLifeDays: DEFAULT_DECAY_DAYS,
       archiveThreshold: 0.05,
       ...loaded,
     };
   }
 
   private get decayHalfLifeDays(): number {
-    return this.config.decayHalfLifeDays ?? 30;
+    return this.config.decayHalfLifeDays ?? DEFAULT_DECAY_DAYS;
   }
 
   private get archiveThreshold(): number {
@@ -1815,9 +1816,10 @@ export class MemoryStore {
    * weight has dropped below the configured `archiveThreshold`. Age counts from
    * the last use (recall or reinforcement), or from creation when a memory was
    * never used, so knowledge in regular use does not expire. What the user asked
-   * for ({@link askedFor}) has no age and is never archived here. Call this on a
-   * timer in a long-lived app to keep the store from accumulating stale,
-   * low-weight memories.
+   * for ({@link askedFor}) has no age and is never archived here. Each archiving
+   * is recorded in `memory_events` as `fade`. Call this on a timer in a
+   * long-lived app to keep the store from accumulating stale, low-weight
+   * memories.
    */
   async decay(): Promise<void> {
     const db = this.requireDb();
@@ -1839,10 +1841,7 @@ export class MemoryStore {
     const asked = this.askedFor();
     const now = new Date().toISOString();
     const archiveThreshold = this.archiveThreshold;
-    const halfLifeDays = this.decayHalfLifeDays;
-    const archiveStmt = db.prepare(
-      `UPDATE memories SET status = 'archived', weight = ? WHERE id = ?`,
-    );
+    const decayDays = this.decayHalfLifeDays;
     const updateStmt = db.prepare(`UPDATE memories SET weight = ? WHERE id = ?`);
 
     for (const row of rows) {
@@ -1855,10 +1854,11 @@ export class MemoryStore {
           confidence: row.confidence,
         },
         1.0,
-        { decayHalfLifeDays: halfLifeDays },
+        { decayHalfLifeDays: decayDays },
       );
       if (weight < archiveThreshold && !ageless) {
-        archiveStmt.run(weight, row.id);
+        const unusedDays = Math.floor((Date.parse(now) - Date.parse(row.last_used_at ?? row.created_at)) / 86_400_000);
+        fadeMemory(db, row.id, weight, { unusedDays, decayDays, archiveThreshold });
       } else {
         updateStmt.run(weight, row.id);
       }

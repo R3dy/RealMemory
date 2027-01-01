@@ -3,7 +3,7 @@
  *
  * Shows how to override every default by passing a MemoryStoreConfig directly
  * to the constructor (config files are skipped entirely when a config object
- * is provided). Covers decay half-life, embedding model, recall threshold, and
+ * is provided). Covers decay, embedding model, recall threshold, and
  * archive threshold.
  *
  * Run:  npx tsx examples/custom-config.ts
@@ -21,8 +21,8 @@ async function main(): Promise<void> {
     // to use a remote OpenAI-compatible /embeddings endpoint.
     embeddingModel: null,
 
-    // Decay half-life: 7 days instead of the default 30. A memory a week old
-    // has recencyFactor ≈ 0.368; two weeks old ≈ 0.135.
+    // Fade faster: 7 instead of the default 90. Unused, a memory keeps
+    // exp(-days / 7) of its weight: ≈ 0.368 after a week, ≈ 0.135 after two.
     decayHalfLifeDays: 7,
 
     // Only return memories scoring above 0.5 (stricter than the default 0.3).

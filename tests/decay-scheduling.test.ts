@@ -9,7 +9,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { DEFAULT_DECAY_DAYS } from "../src/config";
 import { MemoryStore } from "../src/store";
+import { computeRecencyFactor } from "../src/weighting";
 import realmemoryPlugin, { type OpenCodePluginContext } from "../src/plugin";
 import { deriveProjectId } from "../src/project-id";
 import { generateUlid } from "../src/db/ulid";
@@ -169,6 +171,33 @@ describe("MemoryStore.maybeDecay rate-limiting", () => {
     const ran2 = await store2.maybeDecay("decay:lastRun", 24);
     expect(ran2).toBe(false);
     await store2.close();
+  });
+});
+
+describe("how long an unused memory lasts", () => {
+  it("keeps a project that rests for four months, and archives it in the end", async () => {
+    const store = new MemoryStore({ storagePath: uniqueDbPath(), embeddingModel: null });
+    await store.init();
+    const mem = await store.store({ content: "The worker retries three times", type: "codebase_fact", confidence: 0.6 });
+    const events = () => store.connection().prepare("SELECT action, reason FROM memory_events WHERE memory_id = ?").all(mem.id);
+
+    forceAge(store, mem.id, 120); // gone after 54 days with the old setting
+    await store.decay();
+    expect(readRow(store, mem.id).status).toBe("active");
+    expect(events()).toEqual([]);
+
+    forceAge(store, mem.id, 200);
+    await store.decay();
+    await store.decay(); // archived once, so logged once
+    expect(readRow(store, mem.id).status).toBe("archived");
+    expect(events()).toEqual([{ action: "fade", reason: "Not used for 200 days" }]);
+    await store.close();
+  });
+
+  it("halves in 62 days with the default setting", () => {
+    const saved = new Date("2026-01-01T00:00:00.000Z");
+    const later = new Date(saved.getTime() + 62.4 * 86_400_000);
+    expect(computeRecencyFactor(saved.toISOString(), DEFAULT_DECAY_DAYS, later)).toBeCloseTo(0.5, 2);
   });
 });
 

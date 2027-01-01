@@ -227,11 +227,11 @@ describe("MemoryStore decay()", () => {
       type: "lesson_learned",
       confidence: 0.8,
     });
-    // Force the created_at back 90 days to simulate age.
+    // Force the created_at back 270 days to simulate age.
     const db = (store as unknown as { db: { prepare: (s: string) => { run: (...p: unknown[]) => void } } }).db;
-    db.prepare("UPDATE memories SET created_at = ? WHERE id = ?").run(daysAgoIso(90), mem.id);
+    db.prepare("UPDATE memories SET created_at = ? WHERE id = ?").run(daysAgoIso(270), mem.id);
     await store.decay();
-    // 90 days / 30 half-life => recencyFactor ≈ exp(-3) ≈ 0.05
+    // 270 days at the default of 90 => recencyFactor ≈ exp(-3) ≈ 0.05
     // weight ≈ 0.05 * 1.0 * 0.5 * 0.8 ≈ 0.02 < archiveThreshold (0.05) → archived.
     const row = readRow(store, mem.id);
     expect(row.status).toBe("archived");

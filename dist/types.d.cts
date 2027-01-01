@@ -311,6 +311,11 @@ interface MemoryStoreConfig {
     embeddingModel?: string | null;
     embeddingApiUrl?: string;
     embeddingApiKey?: string;
+    /**
+     * How slowly an unused memory fades, in days: it keeps exp(-days / this) of
+     * its weight. Despite the name it is not the half-life, which is about 0.69
+     * times this. Defaults to 90, so a memory halves every 62 days.
+     */
     decayHalfLifeDays?: number;
     /**
      * How often (in hours) automatic decay scheduling runs. A session.created

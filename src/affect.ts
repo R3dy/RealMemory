@@ -25,7 +25,7 @@ import { computeRecencyFactor } from "./weighting";
 /** Meta key under which the affect state is persisted. */
 export const AFFECT_META_KEY = "affect:v1";
 
-/** Half-life (days) for affect decay toward neutral. Matches decayHalfLifeDays default. */
+/** Time constant (days) for affect decay toward neutral. Its own number: memories fade more slowly (`DEFAULT_DECAY_DAYS`). */
 const AFFECT_DECAY_HALFLIFE_DAYS = 30;
 
 /** The per-domain affect record. */

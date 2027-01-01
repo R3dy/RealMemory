@@ -12,58 +12,61 @@ import {
   settleKnowledge,
   startBrowserServer,
   startMcpServer
-} from "./chunk-JCEC3OOT.js";
+} from "./chunk-BFVNGCQT.js";
 import {
   buildReflexCache,
   decideAction,
   matchCall,
   printDoctorTable
-} from "./chunk-DLTVPXVO.js";
+} from "./chunk-4WKFBIAC.js";
 import {
   resetAffect
-} from "./chunk-MQIYNO7I.js";
+} from "./chunk-RZ67X5IQ.js";
 import {
   MemoryStore,
   callSummaryProvider,
   generateUlid,
-  loadConfig,
   parseSummarizationResponse,
   scrubSecrets
-} from "./chunk-UCEAZW2O.js";
+} from "./chunk-WZWCAC27.js";
 import "./chunk-B5S5KXU7.js";
-import "./chunk-BKNYWHYV.js";
+import "./chunk-KPO2CCMU.js";
 import {
   TRAITS_META_KEY,
   parseResetScope,
   resetTraits
-} from "./chunk-5H4UUIRU.js";
+} from "./chunk-R26D43TY.js";
+import {
+  loadConfig
+} from "./chunk-BSXQL6LY.js";
 import {
   addAlias,
-  archiveMemory,
   attachLegacyMemories,
   createProject,
   defaultProjectName,
   detectFolder,
-  deweightMemory,
   getProfile,
   getProject,
   listProfiles,
   listProjects,
   normalizeGitRemote,
-  readAnyMemory,
   readGitRemote,
   readMarker,
+  updateProject,
+  upsertProfile,
+  writeMarker
+} from "./chunk-P6S46IS2.js";
+import {
+  archiveMemory,
+  deweightMemory,
+  readAnyMemory,
   recordEvent,
   reinforceMemory,
   relateMemories,
   restoreMemory,
   ruleText,
-  storeMemory,
-  updateProject,
-  upsertProfile,
-  writeMarker
-} from "./chunk-QT2M7JWQ.js";
-import "./chunk-X2BYRLBS.js";
+  storeMemory
+} from "./chunk-PG23UL2O.js";
 
 // src/service/cli.ts
 import { spawn as spawn3 } from "child_process";
@@ -5459,7 +5462,7 @@ async function previewInstructionFiles(root, projectId, profileSlug, brain) {
   const project = getProject(db, projectId);
   if (!project) throw new Error("Project not found.");
   if (!project.rootHint) throw new Error("This project has no folder on this machine.");
-  const { getProfile: getProfile2 } = await import("./projects-KTOPJ6JA.js");
+  const { getProfile: getProfile2 } = await import("./projects-7OMEJACQ.js");
   const profile = getProfile2(db, project.id, profileSlug);
   const facts = await keyFacts(root.forProject(project.id));
   const dir = project.rootHint;

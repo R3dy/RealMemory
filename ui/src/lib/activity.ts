@@ -71,6 +71,8 @@ export function describeActivity(a: ActivityItem, lookup: (id: string) => Memory
       return { verb: 'Linked', text: 'Linked two memories', detail: about };
     case 'archive':
       return { verb: 'Archived', text: `Archived ${what}`, detail: about ?? a.text };
+    case 'fade':
+      return { verb: 'Faded', text: `Archived ${what} nobody used`, detail: about };
     case 'restore':
       return { verb: 'Restored', text: `Restored ${what}`, detail: about };
     case 'purge':

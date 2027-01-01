@@ -3,12 +3,12 @@
  * plain-language labels. Pure functions, no React.
  *
  * Decay mirrors the store (`src/weighting.ts`): unused, a memory keeps
- * exp(-days / 30) of its weight, so it halves about every 21 days, and below
+ * exp(-days / 90) of its weight, so it halves about every 62 days, and below
  * 0.05 it is archived. `tests/decay-model.test.ts` holds the two together.
  */
 import type { EdgeType, Memory, MemoryType } from './data';
 
-let decayDays = 30;
+let decayDays = 90;
 let archiveBelow = 0.05;
 /** Ids the store never archives for age. Until it says which, every preference. */
 let ageless: ReadonlySet<string> | null = null;

@@ -44,6 +44,14 @@ __export(traits_exports, {
   updateTraits: () => updateTraits
 });
 module.exports = __toCommonJS(traits_exports);
+
+// src/config.ts
+var import_node_fs = require("fs");
+var import_node_path = require("path");
+var import_node_os = require("os");
+var DEFAULT_DECAY_DAYS = 90;
+
+// src/traits.ts
 var TRAIT_NAMES = [
   "caution",
   "curiosity",
@@ -114,7 +122,7 @@ var TRAIT_BANDS = {
     BLOCK_SALIENCE_FLOOR: { center: 0.8, band: 0.1, min: 0.5, max: 0.95 }
   },
   tenacity: {
-    decayHalfLifeDays: { center: 30, band: 10, min: 5, max: 90 }
+    decayHalfLifeDays: { center: DEFAULT_DECAY_DAYS, band: 30, min: 15, max: 270 }
   }
 };
 function shiftInBand(traitValue, band) {

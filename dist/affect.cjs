@@ -40,10 +40,10 @@ __export(affect_exports, {
 module.exports = __toCommonJS(affect_exports);
 
 // src/weighting.ts
-function computeRecencyFactor(createdAt, halfLifeDays, now = /* @__PURE__ */ new Date()) {
+function computeRecencyFactor(createdAt, decayDays, now = /* @__PURE__ */ new Date()) {
   const ageMs = now.getTime() - new Date(createdAt).getTime();
   const ageDays = ageMs / (1e3 * 60 * 60 * 24);
-  return Math.exp(-ageDays / halfLifeDays);
+  return Math.exp(-ageDays / decayDays);
 }
 
 // src/affect.ts

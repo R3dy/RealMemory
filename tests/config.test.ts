@@ -29,7 +29,7 @@ describe("loadConfig()", () => {
     const cfg = loadConfig(tempDir);
     expect(cfg.storagePath).toBe("~/.opencode/realmemory/data.db");
     expect(cfg.embeddingModel).toBe("Xenova/all-MiniLM-L6-v2");
-    expect(cfg.decayHalfLifeDays).toBe(30);
+    expect(cfg.decayHalfLifeDays).toBe(90);
     expect(cfg.recallThreshold).toBe(0.3);
     expect(cfg.maxRecallResults).toBe(5);
     expect(cfg.crossProjectPromotionThreshold).toBe(2);
@@ -91,7 +91,7 @@ describe("loadConfig()", () => {
     );
     const cfg = loadConfig(tempDir);
     // Defaults applied despite broken file.
-    expect(cfg.decayHalfLifeDays).toBe(30);
+    expect(cfg.decayHalfLifeDays).toBe(90);
     expect(cfg.recallThreshold).toBe(0.3);
   });
 

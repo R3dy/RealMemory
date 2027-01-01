@@ -283,7 +283,7 @@ run alongside the service (SQLite WAL). Their config is
 
 
 - **Storage** — a local SQLite database holds every memory as a typed record with content, tags, scope, confidence, weight, timestamps, and an optional vector embedding. Full-text search (FTS5) and the embedding column are indexed alongside the row table.
-- **Weighting** — every memory carries a composite weight in `[0, 1]`, computed as `recencyFactor × relevanceFactor × frequencyFactor × confidenceFactor`. Recency decays exponentially (half-life configurable), counted from the last use (`last_used_at`: recalled, reinforced, or listed by `get_context`) or from creation if never used; frequency scales logarithmically with a 0.5 baseline so fresh memories are never zero-weighted; confidence is adjusted up by `reinforces` edges and down by `contradicts` edges. Memories below the archive threshold are auto-archived by `decay()`. What the user asked for is exempt (`askedFor()`: preferences, and whatever replaced one): it has no age, is never archived for age, and `get_context` lists all of it in full. The product's promise is that people never have to say something twice, so don't trade that away for shorter output.
+- **Weighting** — every memory carries a composite weight in `[0, 1]`, computed as `recencyFactor × relevanceFactor × frequencyFactor × confidenceFactor`. Recency decays exponentially (`decayHalfLifeDays`, which is the time constant in `exp(-days / 90)`, not the half-life: an unused memory halves every 62 days), counted from the last use (`last_used_at`: recalled, reinforced, or listed by `get_context`) or from creation if never used; frequency scales logarithmically with a 0.5 baseline so fresh memories are never zero-weighted; confidence is adjusted up by `reinforces` edges and down by `contradicts` edges. Memories below the archive threshold are auto-archived by `decay()` and logged in `memory_events` as `fade`. Never log that as `archive`: `archive` means somebody took the memory back, and puts the rules built on it in doubt. What the user asked for is exempt (`askedFor()`: preferences, and whatever replaced one): it has no age, is never archived for age, and `get_context` lists all of it in full. The product's promise is that people never have to say something twice, so don't trade that away for shorter output.
 - **Relationships** — a directed graph of typed edges between memories (`reinforces`, `contradicts`, `extends`, `exception_to`, `derived_from`). `reinforces` boosts the source's confidence; `contradicts` decays the target's. Recall traverses one hop in both directions to surface structurally-related context that pure similarity search would miss.
 - **Recall** — hybrid. When an embedding provider is configured, the query is embedded and scored by cosine similarity against every matching memory's vector; memories without embeddings fall back to FTS5 keyword matching. When no provider is configured (or it failed to load), recall is keyword-only via FTS5 bm25. Results are ranked by `recallScore` in `src/weighting.ts` (`relevance × weight^0.3`: what fits comes first, use only breaks near-ties), a memory that was corrected gives its place to its correction, then related memories are added. Multiplying by the full weight let a few often-used memories crowd out the answer.
 - **Synthetic brain** — four cognitive subsystems on top of the store: a **reflex layer** that blocks/rewrites/warns on tool calls based on stored rules, **prediction-error** tracking that records surprise when bash/read outcomes diverge from expectation, a **working-memory window** that injects a rolling view of recent memories into every turn, and **offline consolidation** that clusters episodic memories and promotes repeated patterns into durable `task_pattern` rules.
@@ -317,9 +317,10 @@ Files may use JSONC (`//` comments are stripped). Missing files and invalid JSON
   "embeddingApiUrl": null,
   "embeddingApiKey": null,
 
-  // Recency decay half-life, in days. A memory aged halfLifeDays has recencyFactor ≈ 0.368.
-  // Default: 30
-  "decayHalfLifeDays": 30,
+  // How slowly an unused memory fades, in days: it keeps exp(-days / this) of its
+  // weight. Despite the name this is not the half-life: at 90 it halves every 62 days.
+  // Default: 90
+  "decayHalfLifeDays": 90,
 
   // Minimum relevance score for a memory to be recalled, in [0, 1].
   // Default: 0.3

@@ -32,22 +32,23 @@ export function recallScore(relevance: number, weight: number): number {
 
 /**
  * Recency factor using exponential decay.
- * recencyFactor = exp(-ageDays / halfLifeDays)
+ * recencyFactor = exp(-ageDays / decayDays)
  * A 0-day-old memory -> factor = 1.0
- * A memory aged halfLifeDays -> factor = exp(-1) ~= 0.368
- * A memory aged 2*halfLifeDays -> factor = exp(-2) ~= 0.135
+ * A memory aged decayDays -> factor = exp(-1) ~= 0.368
+ * It halves every decayDays * ln 2 days: 62 for the default of 90. The setting
+ * is called `decayHalfLifeDays`, but it is the time constant, not the half-life.
  *
  * @param now Optional reference time (defaults to Date.now()). Injected by
  *            callers that need deterministic decay (e.g. affect decay tests).
  */
 export function computeRecencyFactor(
   createdAt: string,
-  halfLifeDays: number,
+  decayDays: number,
   now: Date = new Date(),
 ): number {
   const ageMs = now.getTime() - new Date(createdAt).getTime();
   const ageDays = ageMs / (1000 * 60 * 60 * 24);
-  return Math.exp(-ageDays / halfLifeDays);
+  return Math.exp(-ageDays / decayDays);
 }
 
 /**
