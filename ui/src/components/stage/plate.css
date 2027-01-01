@@ -1,0 +1,39 @@
+/*
+ * One material for every panel: dark glass that stands in the same studio as
+ * the 3D pictures. A cold lamp catches its top left edge, a red one its bottom
+ * right, and it lights up softly under the mouse. `--tone` colours the edge
+ * with what the panel is about.
+ */
+.rm-studio.rm-studio :is(.plate, .pg-glass, .ui-card, .lr-list > li, .ui-step.current, .ov-panel, .ac-reel, .ui-finish) {
+  --edge: var(--tone, #dcefff);
+  position: relative;
+  border: 1px solid transparent;
+  border-radius: 20px;
+  background:
+    radial-gradient(260px circle at var(--mx, -400px) var(--my, -400px), color-mix(in srgb, var(--edge) 9%, transparent), transparent 70%) padding-box,
+    radial-gradient(110% 130% at -6% -20%, color-mix(in srgb, var(--edge) 13%, transparent), transparent 52%) padding-box,
+    radial-gradient(80% 120% at 108% 118%, #fa2f4c1f, transparent 58%) padding-box,
+    linear-gradient(180deg, #121920, #0a0f14) padding-box,
+    linear-gradient(128deg, color-mix(in srgb, var(--edge) 62%, transparent), #cdd7dc24 26%, #cdd7dc14 66%, #fa2f4c8c) border-box;
+  box-shadow: inset 0 1px 0 #ffffff12, 0 26px 50px -28px #000;
+}
+.rm-studio.rm-studio .plate.is-red { --tone: #fa2f4c; }
+.rm-studio.rm-studio .plate.is-gold { --tone: #ffb23e; }
+.rm-studio.rm-studio .plate.is-ice { --tone: #5db6e6; }
+.rm-studio.rm-studio .plate.is-green { --tone: #22c55e; }
+/* A choice is a key: raised, and lit from inside when it is the one. */
+.rm-studio.rm-studio .ui-choice {
+  border: 1px solid transparent;
+  background: linear-gradient(180deg, #161e26, #0c1116) padding-box, linear-gradient(160deg, #cdd7dc4d, #cdd7dc14 45%, #cdd7dc0d) border-box;
+  box-shadow: inset 0 1px 0 #ffffff12, 0 12px 24px -16px #000;
+}
+.rm-studio.rm-studio .ui-choice:hover { background: linear-gradient(180deg, #1b242d, #10161c) padding-box, linear-gradient(160deg, #cdd7dc80, #cdd7dc24 45%, #cdd7dc14) border-box; }
+.rm-studio.rm-studio .ui-choice:has(input:checked) {
+  border-color: transparent;
+  background: radial-gradient(120% 140% at 0 0, #fa2f4c33, transparent 60%) padding-box, linear-gradient(180deg, #1a1a20, #0e1116) padding-box, linear-gradient(140deg, #ff8b9b, #fa2f4c 40%, #ab2b4166) border-box;
+  box-shadow: 0 0 34px #fa2f4c26, inset 0 1px 0 #ffffff1f;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .plate-in > * { animation: pg-in .5s both cubic-bezier(.2, .8, .2, 1); }
+  .plate-in > :nth-child(2) { animation-delay: 50ms; } .plate-in > :nth-child(3) { animation-delay: 100ms; } .plate-in > :nth-child(n + 4) { animation-delay: 150ms; }
+}

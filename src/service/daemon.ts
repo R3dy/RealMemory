@@ -13,6 +13,7 @@ import { McpHttpService } from "./mcp-http";
 import { loadOrInitSettings, saveSettings, storeConfigFrom, publicSettings, applySettingsPatch, processingProvider, type ServiceSettings } from "./settings";
 import { writeState, clearState, readState, pidAlive, ping } from "./control";
 import { LearningService } from "./learning";
+import { listAgents } from "./agents";
 import { runMaintenance, lastMaintenance, scheduleFirstMaintenance } from "./maintenance";
 import { autostartStatus, enableAutostart, disableAutostart } from "./autostart";
 import { createAccessToken, listAccessTokens, revokeAccessToken, localToken } from "./auth";
@@ -72,7 +73,7 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
 
   const inhibition = (): InhibitionLevel => (root.settings.brain?.inhibition as InhibitionLevel | undefined) ?? "block";
   const learning = new LearningService(root);
-  const mcp = new McpHttpService(root, { inhibition, learning });
+  const mcp = new McpHttpService(root, { inhibition, learning, unplugged: () => settings.unpluggedAgents });
   const startedAt = new Date().toISOString();
   let restartRequired: string[] = [];
   let remoteServer: Server | null = null;
@@ -245,6 +246,10 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
       sendJson(res, 200, { sessions: db.prepare("SELECT * FROM agent_sessions ORDER BY last_seen_at DESC LIMIT 50").all(), open: mcp.openSessions });
       return true;
     }
+    if (pathname === "/api/service/agents") {
+      sendJson(res, 200, { agents: listAgents(db, mcp.openByAgent(), settings.unpluggedAgents) });
+      return true;
+    }
     if (pathname === "/api/service/connect") {
       const projectId = url.searchParams.get("project") ?? "";
       const project = projectId ? getProject(db, projectId) : null;
@@ -344,6 +349,14 @@ export async function runService(opts: RunServiceOptions = {}): Promise<void> {
         const t0 = Date.now();
         const text = await callSummaryProvider(provider, 'Reply with exactly this JSON and nothing else: {"ok": true}');
         return { ok: true, ms: Date.now() - t0, sample: text.slice(0, 200), model: provider.model };
+      }
+      case "service-agent-plug": {
+        const key = str(b.agent).trim().toLowerCase();
+        if (!key || key.length > 80) throw new Error("Name the agent.");
+        const others = settings.unpluggedAgents.filter((k) => k !== key);
+        settings = { ...settings, unpluggedAgents: b.plugged === false ? [...others, key] : others };
+        saveSettings(settings);
+        return { agent: key, plugged: b.plugged !== false };
       }
       case "service-token-create": {
         const projectId = str(b.projectId) || null;

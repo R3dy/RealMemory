@@ -9,13 +9,15 @@ import type { GraphEdge, Memory } from "../ui/src/lib/data";
 import { EDGES, MEMORIES, getDataSourceInfo, getMetrics, getProjectName, initDataSource, normalizeMemory, resetToDemo } from "../ui/src/lib/data";
 import { NO_PROJECT, ProjectNames, countProjects, projectLabel, projectOf, reachOf } from "../ui/src/lib/projects";
 import { mapScope } from "../ui/src/lib/map-groups";
-import { layoutCortex } from "../ui/src/lib/cortex-layout";
-import { layoutField } from "../ui/src/lib/field-layout";
-import { claim, slideClear, type LabelBox } from "../ui/src/lib/label-boxes";
+import { layoutTissue } from "../ui/src/lib/tissue-layout";
+import { claim, type LabelBox } from "../ui/src/lib/label-boxes";
 import { dotAt, layoutKnowledge } from "../ui/src/lib/knowledge-layout";
 import { demoRules } from "../ui/src/studio/demo";
 import { clientName, describeActivity, whoDid, type ActivityItem } from "../ui/src/lib/activity";
 import { archiveLine, daysUntilArchive, halfLifeDays, projectedWeight, setDecay, strengthOf } from "../ui/src/lib/memory-model";
+import { splitLesson } from "../ui/src/lib/lesson";
+import { writeLesson } from "../src/learning/wording";
+import { sayPlace } from "../src/learning/places";
 import { computeRecencyFactor } from "../src/weighting";
 
 const SHOP = "prj_0123456789ab";
@@ -99,9 +101,7 @@ describe("the map", () => {
 
   it("puts the number of active memories on a label, as the picker does", () => {
     const { groupOf } = mapScope({ memories: messy, edges }, null);
-    const count = (groups: { name: string; count: number }[]) => groups.find((g) => g.name === "billing")?.count;
-    expect(count(layoutCortex(messy, groupOf).lobes)).toBe(1);
-    expect(count(layoutField(messy, groupOf).islands)).toBe(1);
+    expect(layoutTissue(messy, groupOf).colonies.find((c) => c.name === "billing")?.count).toBe(1);
   });
 
   it("draws a label only where no other one sits", () => {
@@ -110,14 +110,6 @@ describe("the map", () => {
     expect(claim(taken, { x: 90, y: 10, w: 100, h: 20 })).toBe(false);
     expect(claim(taken, { x: 0, y: 40, w: 100, h: 20 })).toBe(true);
     expect(taken).toHaveLength(2);
-  });
-
-  it("slides a label out from under the controls, but never far from its group", () => {
-    const controls = [{ x: 0, y: 100, w: 200, h: 30 }, { x: 0, y: 135, w: 80, h: 30 }];
-    expect(slideClear(controls, { x: 300, y: 100, w: 50, h: 20 })).toBe(0);
-    expect(slideClear(controls, { x: 100, y: 110, w: 50, h: 20 })).toBe(23);
-    expect(slideClear(controls, { x: 10, y: 110, w: 50, h: 20 })).toBe(58);
-    expect(slideClear(controls, { x: 10, y: 110, w: 50, h: 20 }, 40)).toBeNull();
   });
 });
 
@@ -158,7 +150,9 @@ describe("activity", () => {
 
   it("names who did it", () => {
     expect(whoDid("ui")).toBe("You, in this app");
-    expect(whoDid("agent:maintainer@claude-code 2.1.4")).toBe("claude-code");
+    expect(whoDid("agent:maintainer@claude-code 2.1.4")).toBe("Claude Code");
+    // What Codex, Cursor and an agent nobody has heard of send.
+    expect(["codex-mcp-client 0.177.4", "cursor-vscode 1.0.0", "my-tool v3"].map(clientName)).toEqual(["Codex", "Cursor", "my-tool"]);
     expect(whoDid("agent")).toBe("An agent");
     expect(clientName(null)).toBe("An agent");
   });
@@ -272,5 +266,47 @@ describe("the demo's rules", () => {
       expect(k.standing?.sessions).toBe(sessions);
       expect(k.standing?.against.length ?? 0).toBe(k.standing?.stand === "doubt" ? 1 : 0);
     }
+  });
+});
+
+describe("a lesson taken apart", () => {
+  // The learner writes the sentences, so a change of wording there fails here.
+  const NAMES = ["cmd:deploy app", "option:--force"];
+  const exp = { factName: (id: number) => NAMES[id] } as unknown as Parameters<typeof writeLesson>[1];
+  const lesson = (fix: { kind: string; facts?: string[]; sessions?: number }, more: Record<string, unknown> = {}) =>
+    splitLesson(
+      writeLesson(
+        { causes: ['no "target" given'], subject: null, project: null, why: null, sessions: 3, evidence: ["a", "b", "c", "d"], trigger: { run: 0, present: [1], absent: [] }, fix: { facts: [], sessions: 0, ...fix }, ...more } as unknown as Parameters<typeof writeLesson>[0],
+        exp,
+      ),
+    );
+
+  it("keeps the command, the error and the fix apart", () => {
+    expect(lesson({ kind: "first", facts: ["cmd:build app"], sessions: 2 })).toEqual({ what: "`deploy app` with `--force`", error: 'no "target" given', why: null, fix: "Run `build app` first, then repeat it.", proof: "worked", worked: 2 });
+    expect(lesson({ kind: "instead", facts: ["cmd:ship app"], sessions: 3 })).toMatchObject({ fix: "Use `ship app` instead of `deploy app`.", proof: "used", worked: 3 });
+  });
+
+  it("does not call advice proven", () => {
+    expect(lesson({ kind: "told", facts: ["name a target", "deploy app web"] })).toMatchObject({ fix: "Name a target. Example: `deploy app web`.", proof: "advice", worked: 0 });
+    expect(lesson({ kind: "told", facts: ["name a target"], sessions: 2 }, { why: "It has two targets" })).toMatchObject({ why: "It has two targets.", fix: "Name a target.", proof: "worked", worked: 2 });
+    expect(lesson({ kind: "advice", facts: ["Pass a target."] })).toMatchObject({ fix: "Pass a target", proof: "tool" });
+  });
+
+  it("says nobody knows the fix only when that is so", () => {
+    expect(lesson({ kind: "none" })).toMatchObject({ fix: null, proof: "none" });
+    // Here the error itself is the advice, so the learner writes it once.
+    const said = "Pass the target name with the deploy command";
+    expect(lesson({ kind: "advice", facts: [said] }, { causes: [said] })).toMatchObject({ error: said, fix: "Do what the error says", proof: "tool" });
+  });
+
+  it("takes a missing file apart too", () => {
+    const misses = [1, 2, 3].map((n) => ({ action: `a${n}`, session: `s${n}`, project: "p", at: n }));
+    const place = (foundAt: Map<string, Set<string>>) => splitLesson(sayPlace({ id: "x", path: "src/old.ts", misses, foundAt, right: 0 }));
+    expect(place(new Map([["src/new.ts", new Set(["s1", "s2"])]]))).toMatchObject({ what: "`src/old.ts`", error: "It is not there", fix: "It is at `src/new.ts`.", proof: "worked", worked: 2 });
+    expect(place(new Map())).toMatchObject({ fix: "Leave it out, or search for it by name first.", proof: "none" });
+  });
+
+  it("leaves a text in other words whole", () => {
+    expect(splitLesson("Always name a target.")).toMatchObject({ what: "Always name a target.", error: null, fix: null });
   });
 });

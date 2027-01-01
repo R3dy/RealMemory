@@ -133,14 +133,14 @@ export default function MemoryReader({
         <div className="rm-sheet-grab" aria-hidden />
         <div className="rm-reader-head">
           {full ? (
-            <button type="button" className="rm-btn rm-btn-quiet h-11 gap-1.5 px-2 text-[14px]" onClick={() => settle('peek')}>
-              <ChevronDown size={17} /> Show map
+            <button type="button" className="pg-link rm-reader-map" onClick={() => settle('peek')}>
+              <ChevronDown /> Show map
             </button>
           ) : (
-            <p className="rm-label">Memory</p>
+            <strong>Memory</strong>
           )}
-          <button type="button" onClick={onLibrary} className="rm-btn rm-btn-quiet ml-auto h-11 gap-1 px-2.5 text-[14px]">
-            Library <ArrowUpRight size={15} />
+          <button type="button" onClick={onLibrary} className="pg-link">
+            Open in Memories <ArrowUpRight />
           </button>
           <button type="button" onClick={() => settle('close')} className="rm-touch-btn" aria-label="Close memory">
             <X size={18} />
@@ -158,13 +158,13 @@ export default function MemoryReader({
         onPointerUp={full ? undefined : up}
         onPointerCancel={full ? undefined : up}
       >
-        <MemoryDossier memory={memory} onOpenMemory={onOpenMemory} dense foldDetails />
+        <MemoryDossier memory={memory} onOpenMemory={onOpenMemory} lead="text" foldDetails />
       </div>
 
       {!full && (
         <div className="rm-reader-fade" style={{ top: `calc(${peek}px - 88px - env(safe-area-inset-bottom))`, bottom: 'auto' }}>
-          <button type="button" onClick={() => settle('full')} className="rm-btn h-11 w-full justify-center gap-1.5 text-[15px]">
-            <ChevronUp size={16} /> Read full memory
+          <button type="button" onClick={() => settle('full')} className="ui-btn ui-btn-secondary ui-btn-lg">
+            <ChevronUp size={16} /> Read all of it
           </button>
         </div>
       )}

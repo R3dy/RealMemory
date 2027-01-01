@@ -1,0 +1,27 @@
+brain.bin
+
+The brain surface, the fibres and the regions in this file were derived from the
+MNI ICBM152 2009a nonlinear symmetric template (grey and white matter maps, files
+mni_icbm152_*_tal_nlin_sym_09a, as shipped with nilearn) by
+scripts/brain-asset/build.py in the RealMemory source.
+It is an illustration, not medical data. The fibres are simulated, not measured.
+
+The template is used under this license:
+
+Copyright (C) 1993-2004 Louis Collins, McConnell Brain Imaging Centre, Montreal
+Neurological Institute, McGill University. Permission to use, copy, modify, and
+distribute this software and its documentation for any purpose and without fee is
+hereby granted, provided that the above copyright notice appear in all copies.
+The authors and McGill University make no representations about the suitability of
+this software for any purpose. It is provided "as is" without express or implied
+warranty. The authors are not responsible for any data loss, equipment damage,
+property loss, or injury to subjects or patients resulting from the use or misuse
+of this software package.
+
+References:
+VS Fonov, AC Evans, K Botteron, CR Almli, RC McKinstry, DL Collins and BDCG,
+Unbiased average age-appropriate atlases for pediatric studies, NeuroImage 54(1),
+2011, doi:10.1016/j.neuroimage.2010.07.033
+VS Fonov, AC Evans, RC McKinstry, CR Almli and DL Collins, Unbiased nonlinear
+average age-appropriate brain templates from birth to adulthood, NeuroImage 47,
+Supplement 1, 2009, doi:10.1016/S1053-8119(09)70884-5

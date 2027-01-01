@@ -11,7 +11,7 @@ Long-term memory for AI coding agents. Open source, from RealHax.
 
 </div>
 
-<img src="./docs/screenshots/brain-studio.jpg" alt="Brain Studio, the RealMemory UI" width="100%"/>
+<img src="./docs/screenshots/brain-studio.jpg" alt="The Overview: a brain where every light is a stored memory (demo data)" width="100%"/>
 
 Every new agent session starts from zero. RealMemory gives your agents a
 shared, local memory of what they have learned about a project: your
@@ -89,7 +89,7 @@ settings file and are never sent to the browser.
 
 ## Connect an agent
 
-**Connect an agent** in the app shows the exact settings for your project. On
+The **Agents** page in the app shows the exact settings for your project. On
 the same machine every client uses the stdio bridge:
 
 ```bash
@@ -121,8 +121,8 @@ discoveries, decisions, corrections, lessons and checkpoints.
 
 ### From another machine
 
-Turn on **Settings > Remote access**, then in **Connect an agent** choose
-"Another machine" and create a connection token. The token is shown once, can
+Turn on **Settings > Remote access**, then on the **Agents** page choose
+"Another computer" and create a connection token. The token is shown once, can
 be limited to one project, and can be revoked at any time. On the other
 machine:
 
@@ -159,18 +159,27 @@ forward it to a network you trust.
 
 | | |
 |---|---|
-| **Brain Studio** shows your memory by kind: experiences, facts, how-tos and what's in the agent's context right now. Click **Trace a recall** to see exactly which memories a question would pull up, and why. | <img src="./docs/screenshots/recall-trace.jpg" width="100%"/> |
-| **Knowledge** is what RealMemory concludes from related experiences. It believes a rule once two separate sessions show it, and only then do agents get it. It doubts the rule the moment something behind it is corrected. You can say a rule is wrong at any time, but you never have to approve one. | <img src="./docs/screenshots/knowledge.jpg" width="100%"/> |
-| **Learning Lab** runs a set of test tasks twice, with memory off and with memory on, and shows what improved and what got worse. | <img src="./docs/screenshots/learning-lab.jpg" width="100%"/> |
+| The **Overview** is a brain where every light is one stored memory, placed by kind and project. Turn it, tap a light to read the memory, or ask a question to see which memories an agent would get, and why. Whatever an agent just recalled glows red. | <img src="./docs/screenshots/overview-kind.jpg" width="100%"/> |
+| **Memories** is the bank they are kept in, one card per memory, newest on top. Turn it, pull a card out and tap it to read. Below it you can search, sort and filter everything. | <img src="./docs/screenshots/memories.jpg" width="100%"/> |
+| **Projects** are planets: the more memories, the larger, with a ring once a project is set up. | <img src="./docs/screenshots/projects.jpg" width="100%"/> |
+| **Knowledge** is what RealMemory concludes from related experiences: a helix where every rung is a rule, with when it applies on one side and what to do on the other. It believes a rule once two separate sessions show it, and only then do agents get it. It doubts the rule the moment something behind it is corrected. You can say a rule is wrong at any time, but you never have to approve one. | <img src="./docs/screenshots/knowledge.jpg" width="100%"/> |
+| **Agents** shows who is connected. The plug is in the socket while an agent is connected, and out when it is not. Pull it to cut that agent off from the memory, plug it back in to let it in again. | <img src="./docs/screenshots/agents.jpg" width="100%"/> |
+| **Settings** is a switchboard, and its levers are the real switches. | <img src="./docs/screenshots/settings.jpg" width="100%"/> |
+| The **Map** shows every memory as a cell, grouped by project. Zoom in to read them, search them, or press play to watch the brain grow from its first memory. When an agent gets a memory, a red wave leaves its cell. | <img src="./docs/screenshots/map.jpg" width="100%"/> |
+| **Evaluations** run a set of test tasks twice, with memory off and with memory on, and show what improved and what got worse. The numbers in this picture are made up. | <img src="./docs/screenshots/learning-lab.jpg" width="100%"/> |
 | Open any memory to **reinforce, weaken, link, archive or delete** it. Before deleting, it shows everything the delete will touch. | <img src="./docs/screenshots/purge-reach.jpg" width="100%"/> |
 
-The older views are still there under Records: a searchable memory list, a 3D
-map of memories by topic, a live event feed and a health report.
+Every page has its own 3D picture, made of your own data, and you use the page
+through it. **Learning** is a nerve cell with a knot for each mistake it learned
+from. **Activity** has a lane for each thing agents do,
+and **Memory health** is an hourglass that shows which memories are forgotten
+first if nobody uses them. Every one of these also has ordinary buttons. Pictures
+respect "reduce motion", and without 3D graphics you get a still one.
 
 ### Running an evaluation
 
 Put a task file in `~/.config/realmemory/evals/`, then click **Run evaluation**
-in the Learning Lab:
+under Evaluations:
 
 ```json
 {

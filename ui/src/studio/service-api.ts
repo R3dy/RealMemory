@@ -114,6 +114,24 @@ export interface AgentSessionRow {
   last_tool?: string | null;
 }
 
+/** One agent program and what it did with this brain (src/service/agents.ts). */
+export interface AgentInfo {
+  key: string;
+  /** Sessions open right now. */
+  open: number;
+  sessions: number;
+  /** When each of those sessions began, in seconds since 1970. */
+  starts: number[];
+  calls: number;
+  firstSeen: string | null;
+  lastSeen: string | null;
+  lastTool: string | null;
+  projectIds: string[];
+  remote: boolean;
+  /** You pulled its plug: it gets no memories and saves none. */
+  unplugged: boolean;
+}
+
 export interface ServiceStatus {
   running: boolean;
   pid: number;
@@ -148,6 +166,7 @@ export interface PublicSettings {
   embedding: { mode: 'local' | 'remote' | 'off'; model: string; apiUrl?: string; apiKeySet: boolean; apiKeyHint: string | null };
   processing: { provider: 'none' | 'anthropic' | 'openai' | 'openrouter' | 'openai-compatible'; model: string; apiUrl?: string; apiKeySet: boolean; apiKeyHint: string | null };
   maintenance: { enabled: boolean; intervalHours: number; useModel: boolean };
+  learning: { readSessionLogs: boolean };
   bridgeAutoStart: boolean;
   importedFrom?: string;
 }

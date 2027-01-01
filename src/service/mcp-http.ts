@@ -10,6 +10,7 @@ import { createAgentTools, SERVER_INSTRUCTIONS, type AgentSession, type AgentToo
 import { getProfile, getProject } from "./projects";
 import type { InhibitionLevel } from "../reflex";
 import type { LearningService } from "./learning";
+import { agentKey, UNPLUGGED_ANSWER } from "./agents";
 
 const MAX_MCP_BODY = 1024 * 1024;
 
@@ -72,7 +73,7 @@ export class McpHttpService {
 
   constructor(
     private root: MemoryStore,
-    private opts: { inhibition?: () => InhibitionLevel; learning?: LearningService } = {},
+    private opts: { inhibition?: () => InhibitionLevel; learning?: LearningService; /** Agents the user unplugged, by `agentKey`. */ unplugged?: () => readonly string[] } = {},
   ) {
     this.tools = createAgentTools(root, opts);
   }
@@ -80,6 +81,16 @@ export class McpHttpService {
   /** Number of open MCP sessions. */
   get openSessions(): number {
     return this.sessions.size;
+  }
+
+  /** How many sessions each agent has open now, by `agentKey`. */
+  openByAgent(): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const { session } of this.sessions.values()) {
+      const key = agentKey(session.client);
+      out.set(key, (out.get(key) ?? 0) + 1);
+    }
+    return out;
   }
 
   /** True when the path is one this service answers. */
@@ -199,6 +210,8 @@ export class McpHttpService {
     server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const tool = this.tools.find((t) => t.name === request.params.name);
       if (!tool) return { content: [{ type: "text", text: `Unknown tool: ${request.params.name}` }], isError: true };
+      // Asked on every call, so pulling or pushing the plug counts at once, also for open sessions.
+      if (this.opts.unplugged?.().includes(agentKey(session.client))) return { content: [{ type: "text", text: UNPLUGGED_ANSWER }], isError: true };
       try {
         const input = (request.params.arguments ?? {}) as Record<string, unknown>;
         const answer = await tool.handler(input, session);

@@ -4889,6 +4889,7 @@ var MIME_TYPES = {
   ".ttf": "font/ttf",
   ".otf": "font/otf",
   ".wasm": "application/wasm",
+  ".bin": "application/octet-stream",
   ".map": "application/json; charset=utf-8"
 };
 function mimeFor(filename) {
@@ -5979,6 +5980,7 @@ function defaultSettings() {
     processing: sp ? { provider, model: sp.model, apiUrl: sp.apiUrl, apiKey: sp.apiKey } : { provider: "none", model: "" },
     maintenance: { enabled: true, intervalHours: legacy.compactingIntervalHours ?? 4, useModel: false },
     learning: { readSessionLogs: false },
+    unpluggedAgents: [],
     bridgeAutoStart: true,
     importedFrom: imported ? legacyGlobalPath() : void 0
   };
@@ -5997,6 +5999,7 @@ function loadSettings() {
       processing: { ...base.processing, ...raw.processing ?? {} },
       maintenance: { ...base.maintenance, ...raw.maintenance ?? {} },
       learning: { ...base.learning, ...raw.learning ?? {} },
+      unpluggedAgents: Array.isArray(raw.unpluggedAgents) ? raw.unpluggedAgents.map(String) : [],
       version: 1
     };
   } catch {
@@ -7383,6 +7386,37 @@ function createAgentTools(root, opts = {}) {
 
 // src/service/mcp-http.ts
 init_projects();
+
+// src/service/agents.ts
+var UNNAMED = "unnamed";
+function agentKey(client) {
+  return (client ?? "").replace(/\s+v?\d[\w.-]*$/, "").trim().toLowerCase() || UNNAMED;
+}
+function listAgents(db, open2, unplugged) {
+  const by = /* @__PURE__ */ new Map();
+  const of = (key) => {
+    let a = by.get(key);
+    if (!a) by.set(key, a = { key, open: open2.get(key) ?? 0, sessions: 0, starts: [], calls: 0, firstSeen: null, lastSeen: null, lastTool: null, projectIds: [], remote: false, unplugged: unplugged.includes(key) });
+    return a;
+  };
+  const rows = db.prepare("SELECT client, project_id, via, started_at, last_seen_at, calls, last_tool FROM agent_sessions ORDER BY last_seen_at DESC").all();
+  for (const r of rows) {
+    const a = of(agentKey(r.client));
+    a.sessions++;
+    a.starts.push(Math.floor(Date.parse(r.started_at) / 1e3));
+    a.calls += r.calls;
+    a.lastSeen ??= r.last_seen_at;
+    a.lastTool ??= r.last_tool;
+    if (!a.firstSeen || r.started_at < a.firstSeen) a.firstSeen = r.started_at;
+    if (r.project_id && !a.projectIds.includes(r.project_id)) a.projectIds.push(r.project_id);
+    if (r.via === "remote") a.remote = true;
+  }
+  for (const key of unplugged) of(key);
+  return [...by.values()];
+}
+var UNPLUGGED_ANSWER = "RealMemory is unplugged for this agent: the user disconnected it in the RealMemory app. Nothing was read and nothing was saved. Carry on without memory. Try again when the next task starts, or when the user says it is plugged back in.";
+
+// src/service/mcp-http.ts
 var MAX_MCP_BODY = 1024 * 1024;
 function sendJson2(res, status, body, extra = {}) {
   const json = JSON.stringify(body);
@@ -7430,6 +7464,15 @@ var McpHttpService = class {
   /** Number of open MCP sessions. */
   get openSessions() {
     return this.sessions.size;
+  }
+  /** How many sessions each agent has open now, by `agentKey`. */
+  openByAgent() {
+    const out = /* @__PURE__ */ new Map();
+    for (const { session } of this.sessions.values()) {
+      const key = agentKey(session.client);
+      out.set(key, (out.get(key) ?? 0) + 1);
+    }
+    return out;
   }
   /** True when the path is one this service answers. */
   static matches(pathname) {
@@ -7536,6 +7579,7 @@ var McpHttpService = class {
     server.setRequestHandler(import_types2.CallToolRequestSchema, async (request2) => {
       const tool = this.tools.find((t) => t.name === request2.params.name);
       if (!tool) return { content: [{ type: "text", text: `Unknown tool: ${request2.params.name}` }], isError: true };
+      if (this.opts.unplugged?.().includes(agentKey(session.client))) return { content: [{ type: "text", text: UNPLUGGED_ANSWER }], isError: true };
       try {
         const input = request2.params.arguments ?? {};
         const answer = await tool.handler(input, session);
@@ -11482,7 +11526,7 @@ async function runService(opts = {}) {
   localToken();
   const inhibition = () => root.settings.brain?.inhibition ?? "block";
   const learning = new LearningService(root);
-  const mcp = new McpHttpService(root, { inhibition, learning });
+  const mcp = new McpHttpService(root, { inhibition, learning, unplugged: () => settings.unpluggedAgents });
   const startedAt = (/* @__PURE__ */ new Date()).toISOString();
   let restartRequired = [];
   let remoteServer = null;
@@ -11636,6 +11680,10 @@ async function runService(opts = {}) {
       sendJson3(res, 200, { sessions: db.prepare("SELECT * FROM agent_sessions ORDER BY last_seen_at DESC LIMIT 50").all(), open: mcp.openSessions });
       return true;
     }
+    if (pathname === "/api/service/agents") {
+      sendJson3(res, 200, { agents: listAgents(db, mcp.openByAgent(), settings.unpluggedAgents) });
+      return true;
+    }
     if (pathname === "/api/service/connect") {
       const projectId = url.searchParams.get("project") ?? "";
       const project = projectId ? getProject(db, projectId) : null;
@@ -11729,6 +11777,14 @@ async function runService(opts = {}) {
         const t0 = Date.now();
         const text = await callSummaryProvider(provider, 'Reply with exactly this JSON and nothing else: {"ok": true}');
         return { ok: true, ms: Date.now() - t0, sample: text.slice(0, 200), model: provider.model };
+      }
+      case "service-agent-plug": {
+        const key = str2(b.agent).trim().toLowerCase();
+        if (!key || key.length > 80) throw new Error("Name the agent.");
+        const others = settings.unpluggedAgents.filter((k) => k !== key);
+        settings = { ...settings, unpluggedAgents: b.plugged === false ? [...others, key] : others };
+        saveSettings(settings);
+        return { agent: key, plugged: b.plugged !== false };
       }
       case "service-token-create": {
         const projectId = str2(b.projectId) || null;

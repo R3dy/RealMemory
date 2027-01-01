@@ -104,18 +104,18 @@ export const TYPE_HINT: Record<MemoryType, string> = {
 };
 
 /**
- * Type colors from the RealHax palette only (no blue/purple/mint category
- * colors): a steel-to-bone ramp, with Signal Red reserved for lessons and
- * Ember for the self-model.
+ * One colour per type, in three families like `TONE_COLOR`: ice for what
+ * happened, gold for what is true, bone for how to do things. Red stays free
+ * for what just happened or needs attention. A name always stands next to it.
  */
 export const TYPE_COLOR: Record<MemoryType, string> = {
-  user_preference: '#dce8f8',
+  session_summary: '#5db6e6',
+  contextual_note: '#2b6794',
+  codebase_fact: '#ffb23e',
+  user_preference: '#ff6a35',
+  self_model: '#8a5420',
   task_pattern: '#f4f2ee',
-  codebase_fact: '#b8c3c8',
-  lesson_learned: '#fa2f4c',
-  session_summary: '#8c979a',
-  contextual_note: '#5f6870',
-  self_model: '#ab2b41',
+  lesson_learned: '#a9a19e',
 };
 
 export const TYPE_ORDER: MemoryType[] = [

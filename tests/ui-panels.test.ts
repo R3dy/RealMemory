@@ -12,7 +12,7 @@ function readFile(rel: string): string {
  * Synthetic-self Phase 8 — honesty assertions (§5.5).
  *
  * Nothing on screen may be driven by Math.random: the Live page and the
- * Field's live pings come from the real brain stream, and the demo replay is
+ * Map's live pings come from the real brain stream, and the demo replay is
  * a fixed script, not a simulation. The "Live Telemetry (Simulated)" string
  * must be ABSENT from the Live page (pages/Brain.tsx).
  */
@@ -22,11 +22,48 @@ describe("ui panels — Phase 8 honesty (no data-driving Math.random)", () => {
     "pages/Home.tsx",
     "pages/Health.tsx",
     "lib/live-events.ts",
-    "components/field/BasaltField.tsx",
-    "components/cortex/cortex-scene.ts",
-    "components/cortex/CortexView.tsx",
-    "components/cortex/LiveCortex.tsx",
-    "lib/cortex-layout.ts",
+    "components/tissue/Tissue.tsx",
+    "components/tissue/tissue-scene.ts",
+    "components/tissue/cell-art.ts",
+    "components/tissue/Growth.tsx",
+    "components/viz/Axon.tsx",
+    "components/viz/Cell.tsx",
+    "components/viz/Columns.tsx",
+    "components/viz/Curve.tsx",
+    "components/viz/Gauge.tsx",
+    "components/viz/Heartbeat.tsx",
+    "components/viz/Neuron.tsx",
+    "components/viz/Spikes.tsx",
+    "lib/hash.ts",
+    "lib/planets.ts",
+    "lib/tones.ts",
+    "lib/nerve-cell.ts",
+    "lib/pack.ts",
+    "lib/tissue-layout.ts",
+    "studio/LearningLab.tsx",
+    "studio/Settings.tsx",
+    "components/stage/PageHero.tsx",
+    "components/stage/StageView.tsx",
+    "components/stage/stage.ts",
+    "components/stage/kit.ts",
+    "components/stage/glsl.ts",
+    "components/stage/pieces/bank.ts",
+    "components/stage/pieces/beams.ts",
+    "components/stage/pieces/board.ts",
+    "components/stage/pieces/helix.ts",
+    "components/stage/pieces/hourglass.ts",
+    "components/stage/pieces/maze.ts",
+    "components/stage/pieces/nerve.ts",
+    "components/stage/pieces/planet-look.ts",
+    "components/stage/pieces/planets.ts",
+    "components/stage/pieces/plug.ts",
+    "components/stage/pieces/world.ts",
+    "studio/BrainStudio.tsx",
+    "components/brain/BrainView.tsx",
+    "components/brain/brain-scene.ts",
+    "components/brain/brain-shaders.ts",
+    "lib/brain-places.ts",
+    "lib/memory-timeline.ts",
   ];
 
   for (const file of DATA_DRIVING_FILES) {

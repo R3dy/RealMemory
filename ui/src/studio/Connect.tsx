@@ -1,12 +1,20 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
+import PageHero from '@/components/stage/PageHero';
+import Section from '@/components/stage/Section';
+import { Count } from '@/components/viz/Gauge';
+import { Spikes } from '@/components/viz/Spikes';
+import { clientName } from '@/lib/activity';
 import Icon from './Icon';
 import { command, useStudio } from './api';
-import { Badge, Button, ButtonLink, Choices, CodeBlock, Details, Field, Notice, NeedsService, PageHeader } from './kit';
+import { Badge, Button, ButtonLink, Choices, CodeBlock, ConfirmDialog, Details, Field, Notice } from './kit';
+import { NeedsService } from './NeedsService';
 import { useAction } from './use-action';
 import { useService } from './service-context';
-import type { AgentSessionRow, ClientSnippet, ConnectInfo, ProjectInfo } from './service-api';
+import type { AgentInfo, AgentSessionRow, ClientSnippet, ConnectInfo, ProjectInfo } from './service-api';
 import { ago } from './service-api';
+import { useNow } from '@/lib/use-now';
+import './connect.css';
 
 type AgentId = 'claude-code' | 'codex' | 'opencode' | 'cursor' | 'other';
 type Where = 'here' | 'remote';
@@ -31,20 +39,265 @@ const STEP_TITLE: Record<StepKey, string> = {
 
 const AGENT_KEY = 'rm.connect.agent';
 
+/** Where an agent's plug is. */
+type PlugState = 'on' | 'idle' | 'pulled' | 'new';
+const stateOf = (a: AgentInfo | null): PlugState => (!a ? 'new' : a.unplugged ? 'pulled' : a.open ? 'on' : 'idle');
+/** How deep the plug sits in each state; a new one comes closer with every step. */
+const REACH: Record<PlugState, number> = { on: 1, idle: 0, pulled: -0.07, new: 0 };
+/** The one you pick when there is none yet. */
+const NEW = '+';
+
+const sessionsText = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'session' : 'sessions'}`;
+
+function stateText(a: AgentInfo | null): string {
+  switch (stateOf(a)) {
+    case 'on':
+      return `Connected, ${sessionsText(a!.open)}`;
+    case 'idle':
+      return a!.lastSeen ? `Last here ${ago(a!.lastSeen)}` : 'Not connected';
+    case 'pulled':
+      return 'Unplugged by you';
+    default:
+      return 'Set up a new one';
+  }
+}
+
 /**
- * CONNECT AN AGENT: a short guided setup. Choose the agent, where it runs and
- * the project; follow the instructions for that combination; then watch the
- * service for the agent's session and its first memory call.
+ * AGENTS: every agent has a plug, and it shows the truth: in the socket while
+ * the agent is connected, out when it is not. Click it to unplug an agent or
+ * plug it back in. A new agent gets a short guided setup, and its plug comes
+ * closer with every step until the brain hears from it.
  */
 export default function Connect() {
   return (
-    <NeedsService title="Connect an agent">
-      <ConnectFlow />
+    <NeedsService title="Agents" piece="plug">
+      <Agents />
     </NeedsService>
   );
 }
 
-function ConnectFlow() {
+function Agents() {
+  const [params, setParams] = useSearchParams();
+  const { status, error } = useService();
+  const brain = status?.brain.brainName ?? 'this brain';
+  const { data, refresh } = useStudio<{ agents: AgentInfo[] }>('/api/service/agents', { pollMs: 3000 });
+  const agents = useMemo(() => {
+    const all = (data?.agents ?? []).map((a) => (error ? { ...a, open: 0 } : a));
+    const known = (a: AgentInfo) => Number(AGENTS.some((x) => x.title === nameOf(a.key)));
+    return all.sort((a, b) => Number(b.open > 0) - Number(a.open > 0) || known(b) - known(a) || b.calls - a.calls);
+  }, [data, error]);
+  // Links from a project go straight to the setup of a new agent.
+  const picked = params.get('agent') ?? (params.get('project') || params.get('where') ? NEW : null);
+  const key = picked === NEW || (picked && agents.some((a) => a.key === picked)) ? picked : data ? agents[0]?.key ?? NEW : null;
+  const agent = agents.find((a) => a.key === key) ?? null;
+  const setup = key === NEW;
+  const pick = (k: string) => {
+    const next = new URLSearchParams(params);
+    next.set('agent', k);
+    if (k !== NEW) for (const p of ['project', 'where', 'profile']) next.delete(p);
+    setParams(next, { replace: true });
+  };
+
+  /** What the setup below reports about the new agent. */
+  const [fresh, setFresh] = useState<{ name: string; reach: number; live: boolean }>({ name: 'New agent', reach: 0, live: false });
+  const [asking, setAsking] = useState(false);
+  const plugging = useAction();
+  const state = stateOf(agent);
+  const name = setup ? fresh.name : agent ? nameOf(agent.key) : '';
+  const setPlug = (plugged: boolean) =>
+    plugging.run(() => command('service-agent-plug', { agent: agent!.key, plugged }), { success: plugged ? `${name} is plugged back in.` : `${name} is unplugged.` }).then((r) => {
+      setAsking(false);
+      refresh();
+      return r;
+    });
+  const toSetup = () => {
+    if (!setup) pick(NEW);
+    requestAnimationFrame(() => document.getElementById('setup')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  };
+  const act = () => {
+    if (error) return;
+    if (state === 'pulled') void setPlug(true);
+    else if (state === 'new') toSetup();
+    else setAsking(true);
+  };
+
+  const on = agents.filter((a) => a.open && !a.unplugged);
+  const others = on.filter((a) => a.key !== key).map((a) => ({ id: `a:${a.key}` }));
+  const ids = others.map((o) => o.id).join();
+  const live = setup ? fresh.live : state === 'on';
+  // Asked whether to unplug it, the plug already comes loose.
+  const reach = setup ? fresh.reach : asking ? 0.72 : REACH[state];
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const plug = useMemo(() => ({ name, reach, live: live && !asking, others }), [name, reach, live, asking, ids]);
+  const hint = error ? 'The service is not responding' : { on: 'Click to unplug', idle: 'It plugs in when it starts', pulled: 'Click to plug it back in', new: fresh.live ? 'It called' : 'Follow the steps below' }[state];
+  const tags = key
+    ? [{ id: 'state', className: `cn-tag is-${live ? 'on' : state}`, onClick: act, node: <>{live ? 'Connected' : { on: 'Connected', idle: 'Not connected', pulled: 'Unplugged', new: 'Not connected yet' }[state]}<small>{hint}</small></> }]
+    : [];
+
+  return (
+    <>
+      <PageHero
+        title="Agents"
+        size="tall"
+        className="cn-hero"
+        figure={data && !error ? <Count value={on.length} /> : '–'}
+        unit={error ? 'The service is not responding, so nothing can connect' : <>{on.length === 1 ? 'agent is' : 'agents are'} connected to<br />{brain} right now</>}
+        piece="plug"
+        data={plug}
+        tags={tags}
+        nameOf={(id) => (id === 'plug' || id === 'state' ? null : <>{nameOf(id.slice(2))}<small>Connected</small></>)}
+        onPick={(id) => {
+          if (id === 'plug' || id === 'state') act();
+          else if (id?.startsWith('a:')) pick(id.slice(2));
+        }}
+        label={live ? `${name} is plugged into ${brain}.` : `The plug of ${name} is out of the socket of ${brain}: ${setup ? 'not connected yet' : stateText(agent)}.`}
+      >
+        <Ports agents={agents} current={key} onPick={(k) => (k === NEW ? toSetup() : pick(k))} />
+        <div className="cn-act">
+          {state === 'on' || state === 'idle' ? (
+            <Button variant="secondary" icon="power" onClick={act} disabled={!!error}>
+              Unplug {name}
+            </Button>
+          ) : state === 'pulled' ? (
+            <Button variant="primary" icon="link" busy={plugging.busy} onClick={act} disabled={!!error}>
+              Plug {name} back in
+            </Button>
+          ) : null}
+          <span className="cn-said" role="status">
+            {plugging.state === 'success' || plugging.state === 'error' ? plugging.message : state === 'pulled' ? 'It gets no memories and saves none.' : ''}
+          </span>
+        </div>
+      </PageHero>
+
+      <ConfirmDialog open={asking} title={`Unplug ${name}?`} confirmLabel="Unplug" danger busy={plugging.busy} onCancel={() => setAsking(false)} onConfirm={() => void setPlug(false)}>
+        <p>It gets no memories and saves none until you plug it back in. Its own settings stay as they are.</p>
+        {agent && agent.open > 0 && <p>{agent.open === 1 ? 'Its open session is' : `Its ${agent.open} open sessions are`} cut off at the next call.</p>}
+        <Details summary="What this does not stop" plain>
+          <p className="ui-hint">The older OpenCode plugin opens the memory file by itself. Reading Claude Code's session logs has its own switch on the Learning page.</p>
+        </Details>
+      </ConfirmDialog>
+
+      <div className="pg">
+        {agent && <AgentRecord key={agent.key} agent={agent} name={name} />}
+        {setup && <Setup onChange={setFresh} />}
+        {!setup && key && (
+          <button type="button" className="plate cn-more" onClick={toSetup}>
+            <Icon name="plus" />
+            <span>
+              <strong>Connect another agent</strong>
+              Or the same one on another computer
+            </span>
+            <Icon name="chevron" />
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+const PORTS = 4;
+
+/** The brain's ports: one per agent, lit while it is connected. */
+function Ports({ agents, current, onPick }: { agents: AgentInfo[]; current: string | null; onPick: (key: string) => void }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? agents : agents.filter((a, i) => i < PORTS || a.key === current);
+  return (
+    <ul className="cn-ports">
+      {shown.map((a) => (
+        <li key={a.key}>
+          <button type="button" className={`cn-port is-${stateOf(a)}`} aria-pressed={a.key === current} onClick={() => onPick(a.key)}>
+            <i aria-hidden="true" />
+            <strong>{nameOf(a.key)}</strong>
+            <span>{stateText(a)}</span>
+          </button>
+        </li>
+      ))}
+      {agents.length > shown.length && (
+        <li>
+          <button type="button" className="cn-port is-more" onClick={() => setAll(true)}>
+            <i aria-hidden="true" />
+            <strong>{agents.length - shown.length} more</strong>
+          </button>
+        </li>
+      )}
+      <li>
+        <button type="button" className="cn-port is-new" aria-pressed={current === NEW} onClick={() => onPick(NEW)}>
+          <i aria-hidden="true"><Icon name="plus" /></i>
+          <strong>New agent</strong>
+        </button>
+      </li>
+    </ul>
+  );
+}
+
+/** What one agent did with this brain so far. */
+function AgentRecord({ agent, name }: { agent: AgentInfo; name: string }) {
+  const projects = useStudio<{ projects: ProjectInfo[] }>('/api/service/projects');
+  const now = useNow(60_000);
+  const times = useMemo(() => agent.starts.map((s) => s * 1000), [agent.starts]);
+  const where = agent.projectIds.flatMap((id) => projects.data?.projects.find((p) => p.id === id) ?? []);
+  const from = times.reduce((a, b) => Math.min(a, b), now);
+  const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return (
+    <Section title={`What ${name} did here`} note={agent.firstSeen ? `Since ${day(Date.parse(agent.firstSeen))}.` : undefined}>
+      <div className="plate cn-record">
+        <dl className="cn-facts">
+          <div>
+            <dt>sessions</dt>
+            <dd><Count value={agent.sessions} /></dd>
+          </div>
+          <div>
+            <dt>calls to its memory</dt>
+            <dd><Count value={agent.calls} /></dd>
+          </div>
+          <div className="is-word">
+            <dt>last thing it did</dt>
+            <dd>{agent.lastTool ? TOOL_TEXT[agent.lastTool] ?? agent.lastTool : 'Nothing yet'}</dd>
+          </div>
+        </dl>
+        {times.length > 1 && (
+          <Spikes
+            rows={[{ key: agent.key, label: 'Sessions', times, color: '#5db6e6' }]}
+            from={from}
+            to={Math.max(now, from + 1)}
+            fromText={day(from)}
+            describe={(_, at) => `Started ${new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`}
+          />
+        )}
+        {where.length > 0 && (
+          <div className="cn-where">
+            <span>Works in</span>
+            {where.map((p) => (
+              <Link key={p.id} to={`/projects/${p.id}`} className="cn-chip">
+                {p.name}
+              </Link>
+            ))}
+            {agent.remote && <Badge>From another computer</Badge>}
+          </div>
+        )}
+      </div>
+    </Section>
+  );
+}
+
+const UNNAMED = 'unnamed';
+/** The tools in words. */
+const TOOL_TEXT: Record<string, string> = {
+  get_context: 'Read its context',
+  recall: 'Recalled',
+  report: 'Saved something',
+  check_action: 'Checked a command',
+  list_projects: 'Looked for a project',
+  select_project: 'Chose a project',
+  search: 'Searched',
+  get_memory: 'Opened a memory',
+  relate: 'Linked two memories',
+  reinforce: 'Confirmed a memory',
+  archive: 'Archived a memory',
+};
+
+/** The guided setup of a new agent. It tells the page above how close the plug is. */
+function Setup({ onChange }: { onChange: (s: { name: string; reach: number; live: boolean }) => void }) {
   const [params, setParams] = useSearchParams();
   const { host, status } = useService();
   const brain = status?.brain.brainName ?? 'this brain';
@@ -60,6 +313,8 @@ function ConnectFlow() {
   const [tokenState, setTokenState] = useState<{ key: string; token: string; remote: ClientSnippet[] | null } | null>(null);
   const [step, setStep] = useState<StepKey>('agent');
   const [startedAt, setStartedAt] = useState(() => Date.now());
+  /** What the last step sees of the agent. */
+  const [heard, setHeard] = useState(false);
 
   // Default project: the one in the address, else the most recently active.
   const recentId = useMemo(() => [...list].sort((a, b) => String(b.lastActivity ?? b.updatedAt).localeCompare(String(a.lastActivity ?? a.updatedAt)))[0]?.id ?? '', [list]);
@@ -108,16 +363,20 @@ function ConnectFlow() {
     check: '',
   };
 
+  const live = step === 'check' && heard;
+  const reach = live ? 1 : (currentIdx / (steps.length - 1)) * 0.7;
+  const short = a.value === 'other' ? 'New agent' : a.title;
+  useEffect(() => onChange({ name: short, reach, live }), [onChange, short, reach, live]);
+
   const reset = () => {
     setTokenState(null);
     setStartedAt((t) => t + 1); // remounts the check with a fresh start time
+    setHeard(false);
     go('agent');
   };
 
   return (
-    <div className="ui-page ui-narrow">
-      <PageHeader title="Connect an agent" lede={<>Give a coding agent access to {brain}. Pick the agent and where it runs, follow the setup for that combination, and RealMemory confirms when the agent reads its memory.</>} />
-
+    <Section title="Connect a new agent" id="setup">
       <ol className="ui-steps">
         {steps.map((k, i) => {
           const state = i < currentIdx ? 'done' : i === currentIdx ? 'current' : 'upcoming';
@@ -197,15 +456,20 @@ function ConnectFlow() {
 
                   {k === 'setup' && <SetupStep agent={a} where={where} machine={machine} host={host} projectId={project?.id ?? ''} profile={profileSlug} pin={pin} token={token} onContinue={next} />}
 
-                  {k === 'check' && <CheckStep key={startedAt} agent={a} where={where} machine={machine} project={project} pageStart={startedAt} brain={brain} onReset={reset} />}
+                  {k === 'check' && <CheckStep key={startedAt} agent={a} where={where} machine={machine} project={project} pageStart={startedAt} brain={brain} onReset={reset} onHeard={setHeard} />}
                 </div>
               )}
             </li>
           );
         })}
       </ol>
-    </div>
+    </Section>
   );
+}
+
+function nameOf(client: string | null): string {
+  if (!client || client === UNNAMED) return 'Unnamed client';
+  return clientName(client);
 }
 
 function ProjectStep({ list, loading, project, setProjectId, profileSlug, setProfile, where, host, pin, setPin, onContinue, onSkip }: {
@@ -436,7 +700,7 @@ function pickSession(rows: AgentSessionRow[], since: number, where: Where, proje
   return hits.find((s) => s.calls > 0 && s.project_id === projectId) ?? hits.find((s) => s.calls > 0) ?? hits[0] ?? null;
 }
 
-function CheckStep({ agent, where, machine, project, pageStart, brain, onReset }: { agent: (typeof AGENTS)[number]; where: Where; machine: string; project: ProjectInfo | null; pageStart: number; brain: string; onReset: () => void }) {
+function CheckStep({ agent, where, machine, project, pageStart, brain, onReset, onHeard }: { agent: (typeof AGENTS)[number]; where: Where; machine: string; project: ProjectInfo | null; pageStart: number; brain: string; onReset: () => void; onHeard: (yes: boolean) => void }) {
   // Sessions that started shortly before this page opened still count: the agent may already be running.
   const [since] = useState(() => Math.min(pageStart, Date.now()) - 120_000);
   const sessions = useStudio<{ sessions: AgentSessionRow[] }>('/api/service/sessions', { pollMs: 2000 });
@@ -450,7 +714,8 @@ function CheckStep({ agent, where, machine, project, pageStart, brain, onReset }
   const s = sessions.data ? pickSession(sessions.data.sessions, since, where, project?.id ?? null) : null;
   const connected = !!s;
   const used = !!s && s.calls > 0;
-  const who = s?.client ? s.client.replace(/\s+\d[\w.-]*$/, '') : null;
+  const who = s?.client ? nameOf(s.client) : null;
+  useEffect(() => onHeard(used || connected), [onHeard, used, connected]);
   const slow = !connected && waited > 90;
 
   if (used) {

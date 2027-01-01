@@ -58,6 +58,7 @@ Commit the rebuilt output with the source change.
 | `src/service/bridge.ts` | `realmemory mcp`: stdio relay to the service (auto-start, project detection, reconnect) |
 | `src/service/projects.ts`, `auth.ts` | stable project ids and aliases, profiles, local and connection tokens |
 | `src/service/learning.ts`, `session-logs.ts`, `journal.ts` | the brain at work: follows session logs, keeps what it lived through, saves lessons as memories, asks agents |
+| `src/service/agents.ts` | which agent programs connected, what they did, and which ones the user unplugged |
 | `src/service/onboarding.ts` | folder scan, ingestion jobs, AGENTS.md/SOUL.md/CLAUDE.md generation |
 | `src/service/settings.ts`, `paths.ts`, `control.ts`, `autostart.ts`, `client-config.ts`, `maintenance.ts` | settings, start/stop/status, login autostart per OS, client snippets, background maintenance |
 | `src/reflex.ts`, `predict.ts`, `working-memory.ts`, `consolidate.ts`, `self.ts`, `traits.ts`, `brain-events.ts` | the "synthetic brain" layers (see `docs/architecture/`) |
@@ -72,7 +73,13 @@ Commit the rebuilt output with the source change.
 | `src/evaluation.ts` | Learning Lab paired evaluation on a snapshot |
 | `src/browser/server.ts` | localhost HTTP server, static files, read API |
 | `src/browser/local-api.ts` | studio read endpoints and the guarded command path |
-| `ui/` | Vite + React 19 + Tailwind UI. `ui/src/studio/` is Brain Studio, Knowledge (the map in `KnowledgeMap.tsx`, placed by the pure `ui/src/lib/knowledge-layout.ts`), Lab and the service pages (`Onboard`, `Projects`, `Connect`, `Settings`); `ui/src/pages/` are the older record views |
+| `ui/` | Vite + React 19 + Tailwind UI. `ui/src/studio/` is Brain Studio, Knowledge (the map in `KnowledgeMap.tsx`, placed by the pure `ui/src/lib/knowledge-layout.ts`), Lab and the service pages (`Onboard`, `Projects`, `Connect`, `Settings`); `ui/src/pages/` are Memories, Map, Activity (`Brain.tsx`) and Memory health |
+| `ui/src/components/brain/` | the brain on the Overview, and only there. Every light is a stored memory; `lib/brain-places.ts` decides where it sits. Calm on purpose: nothing blinks in a loop, only a real recall lights up |
+| `ui/src/components/stage/` | the 3D picture at the top of every other page, a different one each (`pieces/`: bank = Memories, nerve = Learning, helix = Knowledge, maze = Evaluations, beams = Activity, planets and world = Projects, plug = Agents, board = Settings, hourglass = Memory health). `stage.ts` is the one shared WebGL canvas, `PageHero` puts a piece on a page, `kit.ts` and `glsl.ts` have the shared parts. A piece must explain the page and be the way to use it: it shows the page's own data and state (the plug is out when the agent is unplugged) and is operated through `spots()` (tap, hover, names; a tag with `checked` is a switch, `is-centre` sits on its spot). Decoration alone is not enough, and every action also needs a normal control. `plate.css` is the one material for panels; put sections on it with `<Section plate>`. It must work with reduced motion, free what it builds, and needs a still picture in `ui/public/studio/still/<piece>.webp` for devices without WebGL |
+| `ui/src/components/viz/` | the graphs (gauges, curves, spikes, heartbeat, nerve cells). They build up once and then rest. `motion.ts` has the shared timing and `useCanvas`; draw through it, because it resets the canvas every frame (some WebKit builds need that) |
+| `ui/src/pages/Home.tsx`, `ui/src/components/tissue/` | the Map: plain Canvas 2D, laid out by the pure `lib/tissue-layout.ts` |
+| `ui/src/studio/BrainStudio.tsx` | the Overview. `lib/memory-timeline.ts` counts its timeline |
+| `scripts/brain-asset/build.py` | rebuilds `ui/public/studio/brain.bin` (surface, fibres, places) from the MNI template; `brain-notice.txt` must ship beside it |
 | `skills/` | OpenCode skills shipped with the plugin |
 | `tests/` | vitest suite |
 
@@ -111,7 +118,11 @@ Commit the rebuilt output with the source change.
    ones in `server.ts` and give new file types a MIME type.
 10. **Brand**: RealHax palette (canvas `#131A20`, steel `#CDD7DC`, red
     `#FA2F4C`, ember `#AB2B41`, bone `#F4F2EE`), Bricolage Grotesque headings,
-    Inter, JetBrains Mono. No blue, purple or mint category colors.
+    Inter, JetBrains Mono. Memories have one colour per kind on every page
+    (`lib/tones.ts`, `TYPE_COLOR`): what happened is ice `#5DB6E6`, what is true
+    is gold `#FFB23E`, how to do things is bone. Red is kept for what was just
+    recalled and what needs a person. No purple, no mint. Write the name beside
+    the colour, never the colour alone.
 11. Keep TSDoc on exported symbols.
 12. **Words on screen must be true.** People act on them. Before you add or
     touch a label, option, number or sentence in the UI:
@@ -163,6 +174,15 @@ optional TLS) serves only `/mcp` and `/healthz`.
   project (and a default profile), and are checked on every request, so a
   revoke takes effect at once.
 - App commands use the existing guarded command path (`commandGuard`).
+
+**Unplugging.** The user can pull an agent's plug on the Agents page
+(`service-agent-plug {agent, plugged}`, stored as `unpluggedAgents` in the
+settings). `GET /api/service/agents` lists every agent program that ever
+connected. An unplugged agent gets an error on every tool call that says so and
+tells it to carry on without memory; it is checked on each call, so plugging
+back in works at once. The key is the client name without its version
+(`agentKey`). It is a switch, not a lock: the name is what the client says about
+itself. To shut someone out, revoke the token.
 
 **Projects.** A project has a stable id `prj_<12 hex>` stored in
 `projects` and written to `.realmemory/project.json` (safe to commit).

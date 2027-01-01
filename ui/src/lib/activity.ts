@@ -23,9 +23,20 @@ export interface Activity {
   activeNow: { client: string | null; projectId: string | null; lastSeenAt: string }[];
 }
 
-/** `claude-code 2.1` → `claude-code`. The version is noise in a sentence. */
+/** Agents introduce themselves with technical names. These are the names people know them by. */
+const KNOWN_AS: Record<string, string> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  'codex-mcp-client': 'Codex',
+  cursor: 'Cursor',
+  'cursor-vscode': 'Cursor',
+  opencode: 'OpenCode',
+};
+
+/** `codex-mcp-client 0.177` → `Codex`. The version is noise in a sentence. */
 export function clientName(client: string | null | undefined): string {
-  return client?.replace(/\s+v?\d[\w.-]*$/, '').trim() || 'An agent';
+  const name = client?.replace(/\s+v?\d[\w.-]*$/, '').trim();
+  return name ? (KNOWN_AS[name.toLowerCase()] ?? name) : 'An agent';
 }
 
 /** Who did it, in words. */

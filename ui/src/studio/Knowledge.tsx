@@ -1,21 +1,26 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
+import PageHero from '@/components/stage/PageHero';
 import { ActionSheet } from '@/components/mobile/ActionSheet';
+import { Count } from '@/components/viz/Gauge';
+import Icon from './Icon';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { getProjectName, type Memory } from '@/lib/data';
 import { NO_TOPIC, type Layer, type MapDot, type MapNode } from '@/lib/knowledge-layout';
+import { splitLesson } from '@/lib/lesson';
 import { headlineOf } from '@/lib/memory-model';
 import { useMemories } from '@/lib/use-memories';
 import { showResult } from '@/lib/utils';
 import { canCommand, command, useStudio, type Capabilities, type ConsolidationRun, type Knowledge as Rule, type KnowledgeDetail } from './api';
 import { demoRules } from './demo';
 import StudioDialog from './Dialog';
+import { TONE_COLOR } from '@/lib/tones';
 import KnowledgeMap, { Glyph, type Correction, type Selection } from './KnowledgeMap';
-import { Button, Card, Details, EmptyState, inCode, Notice, PageHeader, Segmented, Skeleton } from './kit';
+import { Button, Details, EmptyState, inCode, Notice, Segmented, Skeleton } from './kit';
 import MemoryDialog from './MemoryDialog';
 import { ProjectChoice } from './ProjectChoice';
 import { ago, type LearnedLesson, type LearningStatus, type PublicSettings, type ServiceStatus } from './service-api';
-import { fmtDate, fmtTime } from './systems';
+import { SYSTEM_COPY, SYSTEM_ORDER, fmtDate, fmtTime } from './systems';
 import { useProjectChoice } from './use-project-choice';
 import './knowledge.css';
 
@@ -108,55 +113,118 @@ export default function Knowledge() {
   ) : null;
   const loading = live && !list.data && !list.error;
 
+  // --- the helix: from hunches at one end to what it is most sure of at the other
+  const rungs = useMemo(() => {
+    const order: Layer[] = ['hunch', 'doubt', 'belief'];
+    return [...nodes]
+      .sort((a, b) => order.indexOf(a.layer) - order.indexOf(b.layer) || a.sessions - b.sessions)
+      .map((n) => ({ id: n.key, stage: ({ belief: 'believed', doubt: 'doubt', hunch: 'hunch' } as const)[n.layer], support: n.sessions, lesson: n.shape === 'lesson' }));
+  }, [nodes]);
+  const at = selection?.kind === 'node' ? selection.key : null;
+  const helix = useMemo(() => ({ rungs, at }), [rungs, at]);
+  const halves = lesson ? lessonHalves(lesson.text) : rule ? ruleHalves(rule) : null;
+  const tags = halves && at && rungs.some((r) => r.id === at) ? [{ id: 'when', className: 'is-half is-when', node: <><small>When</small>{inCode(clip(halves.when))}</> }, { id: 'then', className: 'is-half is-then', node: <><small>Then</small>{inCode(clip(halves.then))}</> }] : undefined;
+  const nameOf = useCallback((id: string) => nodes.find((n) => n.key === id)?.title, [nodes]);
+  const count = (l: Layer) => nodes.filter((n) => n.layer === l).length;
+  const believed = count('belief');
+
   return (
-    <div className="ui-page km-page">
-      <PageHeader
+    <>
+      <PageHero
         title="Knowledge"
-        lede="What RealMemory concludes from what your agents went through. It believes a rule once separate sessions show it, and doubts it the moment something behind it is corrected."
+        figure={loading ? '' : <Count value={believed} />}
+        unit={loading ? '' : believed === 1 ? 'thing it believes' : 'things it believes'}
+        note="Every agent gets them. Drag to go through, click one to read it."
+        size="tall"
+        piece="helix"
+        data={helix}
+        tags={tags}
+        label="A double helix that every agent inherits. Each pair of rods is a rule: one half is when it applies, the other what to do then. They are bonded when it is believed, apart when it is a hunch, broken and red when it is in doubt."
+        nameOf={nameOf}
+        onPick={(id) => select(id ? { kind: 'node', key: id } : null)}
         actions={live ? <Button icon="sparkles" onClick={() => setLooking(true)}>Look for rules now</Button> : undefined}
-      />
-      {list.error && <Notice tone="error" title="Couldn’t load the rules">{list.error}</Notice>}
-      <div className="km-grid">
-        <Card className="km-card">
-          <div className="km-bar">
-            <Segmented name="knowledge-view" label="Show as" value={view} onChange={setView} options={[{ value: 'map', label: 'Map' }, { value: 'list', label: 'List' }]} />
-            {view === 'map' && lessons.length > 0 && (
-              <ul className="km-legend" aria-label="What the marks mean">
-                <li><Glyph layer="belief" shape="rule" size={16} /> Rule</li>
-                <li><Glyph layer="belief" shape="lesson" size={16} /> Learned from failed commands, bigger with more sessions</li>
-              </ul>
-            )}
-          </div>
-          {loading ? (
-            <Skeleton lines={8} />
-          ) : view === 'map' ? (
-            <KnowledgeMap nodes={nodes} memories={dots} corrected={corrected} corrections={corrections} selection={selection} onSelect={select} textOf={(id) => (byId.get(id) ? headlineOf(byId.get(id)!) : '')} />
-          ) : (
-            <RuleList rules={rules} lessons={lessons} retired={retired} selected={key} onSelect={(k) => select({ kind: 'node', key: k })} />
-          )}
-          {live && <Upkeep />}
-          {!live && <p className="ui-small ui-muted">Made-up sample data. Connect to a running RealMemory to see what it makes of your own memories.</p>}
-        </Card>
-        {!phone && (
-          <aside className="km-side" aria-label="Details" aria-live="polite">
-            <Card className="km-panel">
-              {panel ?? (loading ? <Skeleton lines={5} /> : <EmptyState icon="layers" title="Nothing concluded yet">Rules appear here once two separate sessions show the same thing. Pick any dot to read a memory.</EmptyState>)}
-            </Card>
-          </aside>
+      >
+        {!loading && (
+          <dl className="km-counts">
+            <div>
+              <dt>In doubt</dt>
+              <dd className={count('doubt') ? 'is-red' : undefined}><Count value={count('doubt')} /></dd>
+            </div>
+            <div>
+              <dt>Hunches</dt>
+              <dd><Count value={count('hunch')} /></dd>
+            </div>
+            <div>
+              <dt>Memories behind them</dt>
+              <dd><Count value={new Set(nodes.flatMap((n) => n.rests)).size} /></dd>
+            </div>
+          </dl>
         )}
+      </PageHero>
+      <div className="pg km-page">
+        {list.error && <Notice tone="error" title="Couldn’t load the rules">{list.error}</Notice>}
+        <div className="km-grid">
+          <section className="km-main" aria-label="Rules">
+            <div className="km-bar">
+              <Segmented name="knowledge-view" label="Show as" value={view} onChange={setView} options={[{ value: 'map', label: 'Map' }, { value: 'list', label: 'List' }]} />
+              {view === 'map' && (
+                <ul className="km-legend" aria-label="What the marks mean">
+                  {lessons.length > 0 && (
+                    <>
+                      <li><Glyph layer="belief" shape="rule" size={16} /> Rule</li>
+                      <li><Glyph layer="belief" shape="lesson" size={16} /> Learned from failed commands, bigger with more sessions</li>
+                    </>
+                  )}
+                  {TONE_COLOR.map((c, i) => (
+                    <li key={c}><i style={{ background: c }} /> {SYSTEM_COPY[SYSTEM_ORDER[i]].small}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            {loading ? (
+              <Skeleton lines={8} />
+            ) : view === 'map' ? (
+              <KnowledgeMap nodes={nodes} memories={dots} byId={byId} corrected={corrected} corrections={corrections} selection={selection} onSelect={select} textOf={(id) => (byId.get(id) ? headlineOf(byId.get(id)!) : '')} />
+            ) : (
+              <RuleList rules={rules} lessons={lessons} retired={retired} selected={key} onSelect={(k) => select({ kind: 'node', key: k })} />
+            )}
+            {live && <Upkeep />}
+            {!live && <p className="pg-dim">Made-up sample data. Connect to a running RealMemory to see what it makes of your own memories.</p>}
+          </section>
+          {!phone && (
+            <aside className="km-side pg-glass" aria-label="Details" aria-live="polite">
+              <div className="km-panel" key={key ?? mParam ?? ''}>
+                {panel ?? (loading ? <Skeleton lines={5} /> : <EmptyState icon="layers" title="Nothing concluded yet">Rules appear here once two separate sessions show the same thing. Pick any dot to read a memory.</EmptyState>)}
+              </div>
+            </aside>
+          )}
+        </div>
       </div>
 
       {phone && (
         <ActionSheet open={!!panel} onClose={() => select(null)} title="Details">
-          <div className="rm-studio km-sheet"><div className="ui-page km-panel">{panel}</div></div>
+          <div className="rm-studio km-sheet"><div className="km-panel">{panel}</div></div>
         </ActionSheet>
       )}
       <LookDialog open={looking} onClose={() => setLooking(false)} onDone={(id) => id && select({ kind: 'node', key: id })} />
       {wrong && <WrongDialog k={wrong} onClose={() => setWrong(null)} />}
       <MemoryDialog id={inspect} onClose={() => setInspect(null)} />
-    </div>
+    </>
   );
 }
+
+/** A rule and a lesson have the same two halves: when it applies, and what to do then. */
+const ruleHalves = (k: Rule) => ({ when: k.when || k.title, then: k.then || k.title });
+function lessonHalves(text: string) {
+  const l = splitLesson(text);
+  return { when: l.error ? `You run ${l.what}` : l.what, then: l.fix ?? (l.error ? 'It fails, and nobody knows the fix yet' : l.what) };
+}
+/** Short enough for a label in the picture, without cutting a `code` mark in half. */
+const clip = (text: string, most = 96) => {
+  if (text.length <= most) return text;
+  const cut = text.slice(0, most);
+  return `${(cut.split('`').length % 2 ? cut : cut.slice(0, cut.lastIndexOf('`'))).trimEnd()}…`;
+};
 
 /** Lesson texts carry `code` marks, which a tooltip or a label cannot show. */
 const plain = (s: string) => s.replace(/`/g, '');
@@ -168,6 +236,28 @@ function Stand({ layer, label, shape = 'rule', children }: { layer: Layer | 'gon
       <strong>{label}</strong>
       {children}
     </p>
+  );
+}
+
+/** The two halves of a rule, and one bond for each session that holds them together. As in the picture. */
+function Halves({ layer, when, then, have, need, why }: { layer: Layer | 'gone'; when: ReactNode; then: ReactNode; have: number | null; need: number; why: string }) {
+  const MOST = 12;
+  const n = Math.min(have ?? 0, MOST);
+  return (
+    <div className={`km-pair is-${layer}`}>
+      {when && <div className="km-half is-when"><small>When</small><div>{when}</div></div>}
+      {have !== null && (
+        <div className="km-bond">
+          <span role="img" aria-label={plural(have, 'session', 'sessions')}>
+            {Array.from({ length: n }, (_, i) => <i key={i} />)}
+            {Array.from({ length: Math.max(0, need - n) }, (_, i) => <i key={`open${i}`} className="is-open" />)}
+            {have > MOST && <b>+{have - MOST}</b>}
+          </span>
+          <small>{why}</small>
+        </div>
+      )}
+      {then && <div className="km-half is-then"><small>{when ? 'Then' : 'Rule'}</small><div>{then}</div></div>}
+    </div>
   );
 }
 
@@ -187,19 +277,15 @@ function RulePanel({ k, versions, byId, onOpen, onVersion, onWrong }: { k: Rule;
         <span className="km-code">{k.code}{versions.length > 1 ? ` v${k.version}` : ''}</span>
       </Stand>
       <h2>{k.title}</h2>
-      {(k.when || says) && (
-        <dl className="km-rule">
-          {k.when && <div><dt>When</dt><dd>{k.when}</dd></div>}
-          {says && <div><dt>{k.when ? 'Then' : 'Rule'}</dt><dd>{k.then}</dd></div>}
-          {k.steps.length > 0 && <div><dt>Steps</dt><dd><ol>{k.steps.map((x, i) => <li key={i}>{x}</li>)}</ol></dd></div>}
-        </dl>
-      )}
-      {!gone && s && (
-        <div className="km-why">
-          <p>{s.why}{layer === 'hunch' ? ` It believes a rule at ${s.needed} sessions.` : ''}</p>
-          <p className="ui-muted">{layer === 'belief' ? `Given to ${reach(k.projectId)}.` : 'Not given to agents.'}</p>
-        </div>
-      )}
+      <Halves
+        layer={gone ? 'gone' : layer}
+        when={k.when ? inCode(k.when) : null}
+        then={says || k.steps.length ? <>{says && inCode(k.then)}{k.steps.length > 0 && <ol>{k.steps.map((x, i) => <li key={i}>{inCode(x)}</li>)}</ol>}</> : null}
+        have={gone || !s ? null : s.sessions}
+        need={s?.needed ?? 0}
+        why={s?.why ?? ''}
+      />
+      {!gone && s && <p className="km-reach">{layer === 'belief' ? <><Icon name="check" /> Given to {reach(k.projectId)}</> : <><Icon name="close" /> Not given to agents{layer === 'hunch' ? `. It takes ${s.needed} sessions` : ''}</>}</p>}
       {gone && k.issues.length > 0 && <p className="ui-muted">{k.issues[k.issues.length - 1]}</p>}
 
       {!!s?.against.length && !gone && (
@@ -248,14 +334,20 @@ function Source({ id, m, note, tone, onOpen }: { id: string; m?: Memory; note?: 
 
 function LessonPanel({ l }: { l: LearnedLesson }) {
   const judged = l.right + l.wrong;
+  const p = splitLesson(l.text);
   return (
     <>
       <Stand layer="belief" shape="lesson" label="Believed"><span className="km-code">Learned from failed commands</span></Stand>
-      <h2 className="km-lesson">{inCode(l.text)}</h2>
-      <div className="km-why">
-        <p>It went wrong {plural(l.times, 'time', 'times')} in {plural(l.sessions, 'session', 'sessions')}.{judged ? ` Its warning was right ${l.right} of ${judged} times.` : ''}</p>
-        <p className="ui-muted">Agents {l.project ? `in ${l.project.name}` : 'in every project'} are warned about it.</p>
-      </div>
+      <h2 className="km-lesson">{inCode(p.what)}</h2>
+      <Halves
+        layer="belief"
+        when={p.error ? <code className="km-error">{p.error}</code> : null}
+        then={p.fix ? inCode(p.fix) : p.error ? 'Nobody knows the fix yet.' : null}
+        have={l.sessions}
+        need={0}
+        why={`Went wrong ${plural(l.times, 'time', 'times')} in ${plural(l.sessions, 'session', 'sessions')}`}
+      />
+      <p className="km-reach"><Icon name="check" /> Agents {l.project ? `in ${l.project.name}` : 'in every project'} are warned{judged > 0 && `. Right ${l.right} of ${judged} times`}</p>
       <p><Link className="ui-link" to="/learning">See where it learned this</Link></p>
     </>
   );
@@ -333,8 +425,8 @@ function Upkeep() {
   if (!up || !cur) return null;
   const to = '/settings#maintenance';
   return (
-    <p className="ui-small ui-muted km-upkeep">
-      {up.enabled ? `Looks for new rules every ${plural(up.intervalHours, 'hour', 'hours')}${up.last ? `, last ${ago(up.last.finishedAt)}` : ''}. ` : <>Background maintenance is off, so new rules only form when you look for them. <Link className="ui-link" to={to}>Switch it on</Link>. </>}
+    <p className="pg-dim km-upkeep">
+      {up.enabled ? `Looks for new rules every ${plural(up.intervalHours, 'hour', 'hours')}${up.last ? `, last ${ago(up.last.finishedAt)}` : ''}. ` : <>Background clean-up is off, so new rules only form when you look for them. <Link className="ui-link" to={to}>Switch it on</Link>. </>}
       {up.enabled && !cur.maintenance.useModel && <>For now it only spots a rule when sessions put it in nearly the same words. <Link className="ui-link" to={to}>Let the processing model find the rest</Link>.</>}
     </p>
   );
