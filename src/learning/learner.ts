@@ -69,7 +69,7 @@ export interface Observation {
   causedBy: string[];
   /** Lessons it created or changed. */
   learned: string[];
-  /** A mistake that an earlier session made too. */
+  /** It looks like a failure from another session. Different mistakes can look the same. */
   repeat: boolean;
 }
 

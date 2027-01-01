@@ -354,7 +354,7 @@ const STAGES = [
   { key: 'Perceive', blurb: 'Reads what you asked for' },
   { key: 'Recall', blurb: 'Loads the memories that matter' },
   { key: 'Predict', blurb: 'Guesses how each step will go' },
-  { key: 'Reflex', blurb: 'Stops repeat mistakes' },
+  { key: 'Reflex', blurb: 'Checks it against past lessons' },
   { key: 'Learn', blurb: 'Stores what surprised it' },
   { key: 'Sleep', blurb: 'Merges, decays, tidies up' },
 ] as const;
