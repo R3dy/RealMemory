@@ -70,7 +70,7 @@ those systems yet.
 
 ## Onboard a project
 
-In the app, open **Projects > Onboard a project** and pick a folder: a
+In the app, open **Projects > Add a project** and pick a folder: a
 codebase, a docs folder or any directory. The wizard asks what it is for, what
 to learn first (README, docs, manifests, existing AGENTS.md or CLAUDE.md
 rules), and who the agent is there: its role and your working preferences.

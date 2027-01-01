@@ -193,8 +193,11 @@ ids. `MemoryStore.init()` resolves its `projectId` through aliases, so the old
 plugin writes into the stable project. A session's project comes from, in
 order: the `/mcp/<project>` path, `?project=`, the token's project,
 `?remote=<git url>`, then `?path=` (local only). The bridge detects it from the
-working folder. Unscoped sessions must `select_project`; a token limited to a
-project cannot switch.
+working folder. A session without a project (a folder nobody added) can read:
+`root.forNoProject()` gives it the memories with scope `global`, never "has no
+project_id", because a memory can be marked as a project's without anyone knowing
+which. Saving needs a project (`select_project`). A token limited to a project
+cannot switch, and gets nothing outside it.
 
 **Scoping.** Every tool reads and writes through `root.forProject(id)`, which
 shares the root's connection and embedder. Recall covers the project plus

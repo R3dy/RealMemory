@@ -630,10 +630,11 @@ export class LearningService {
 
   /** What experience says about an action an agent asks about, and the memory that holds each lesson. */
   async check(session: AgentSession, action: { tool: string; command?: string; filePath?: string }): Promise<Array<{ text: string; memoryId?: string }>> {
-    if (this.state !== "watching" || !session.projectId) return [];
-    const key = session.folder ? this.keyOf(session.folder) : this.keyFor(session.projectId);
+    if (this.state !== "watching") return [];
+    // In a folder that is no project, that folder's own lessons and the ones true everywhere still count.
+    const key = session.folder ? this.keyOf(session.folder) : session.projectId && this.keyFor(session.projectId);
     const warnings = this.learner
-      .check({ id: "check", tool: action.tool, command: action.command, filePath: action.filePath, folder: session.folder ?? null, session: `check:${session.id}`, project: key ?? "unknown", startedAt: this.now() })
+      .check({ id: "check", tool: action.tool, command: action.command, filePath: action.filePath, folder: session.folder ?? null, session: `check:${session.id}`, project: key || "unknown", startedAt: this.now() })
       .filter((w) => !this.isForgotten(w.lessonId));
     if (!warnings.length) return [];
     this.live.told += warnings.length;

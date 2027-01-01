@@ -1,4 +1,4 @@
-import { MemoryStoreConfig, StoreInput, Memory, MemoryWithRelations, ListQuery, ListResult, ForgetResult, MemoryType, RecallQuery, RecallResult, SearchQuery, SearchResult, RelationshipType, Relationship, UpdatePatch } from './types.cjs';
+import { MemoryStoreConfig, StoreInput, Memory, MemoryWithRelations, ListQuery, ListResult, ForgetResult, MemoryType, RecallQuery, RecallResult, SearchQuery, SearchResult, RelationshipType, Relationship, UpdatePatch } from './types.js';
 
 /**
  * Unified database connection interface — the common shape returned by
@@ -62,6 +62,7 @@ declare class MemoryStore {
     private embeddingProvider;
     /** True for a project view made by {@link MemoryStore.forProject}: it shares the parent's connection and never closes it. */
     private sharedView;
+    private globalOnly;
     constructor(config?: MemoryStoreConfig);
     private get decayHalfLifeDays();
     private get archiveThreshold();
@@ -190,6 +191,8 @@ declare class MemoryStore {
      * and one-hop related memories are attached when `traverse` is true (default). Applies scope/type/tag filters and a relevance threshold.
      */
     recall(query: RecallQuery): Promise<RecallResult[]>;
+    /** Keep a query within its scope: this store's project, what applies everywhere, or both (the default). */
+    private addScope;
     /**
      * Build the WHERE clause + params for the structured filters shared by
      * recall paths: status, scope, types, tags. Does NOT include the FTS MATCH.
@@ -491,6 +494,11 @@ declare class MemoryStore {
      * Closing a view does nothing; close the parent instead.
      */
     forProject(projectId: string | null): MemoryStore;
+    /**
+     * A view like {@link forProject} for work outside any project: it reads only
+     * what applies everywhere (scope `global`).
+     */
+    forNoProject(): MemoryStore;
     /** Close the database handle. Safe to call multiple times; no-op if already closed. */
     close(): Promise<void>;
     /**
