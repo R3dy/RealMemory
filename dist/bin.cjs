@@ -189,7 +189,7 @@ async function storeMemory(store, input, reason, actor = "ui") {
     type: memory.type,
     scope: memory.scope,
     after: snapshot(memory),
-    ...input.source?.session ? { session: input.source.session } : {}
+    ...witness(input.source)
   }, actor);
   return memory;
 }
@@ -202,7 +202,7 @@ async function relateMemories(store, sourceId, targetId, type, reason, actor = "
   if (type === "contradicts") transaction(db, () => doubtKnowledge(db, targetId, "corrected"));
   return rel;
 }
-async function reinforceMemory(store, id2, reason, actor = "ui", session) {
+async function reinforceMemory(store, id2, reason, actor = "ui", by) {
   const why = requireReason(reason);
   const prev = readAnyMemory(store, id2);
   if (!prev || prev.status !== "active") throw new MemoryNotFoundError(id2);
@@ -211,7 +211,7 @@ async function reinforceMemory(store, id2, reason, actor = "ui", session) {
     reinforce: true,
     metadata: { reinforced: [...history, { date: nowIso(), context: why }] }
   });
-  recordEvent(store.connection(), id2, "reinforce", why, { before: snapshot(prev), after: snapshot(next), ...session ? { session } : {} }, actor);
+  recordEvent(store.connection(), id2, "reinforce", why, { before: snapshot(prev), after: snapshot(next), ...witness(by) }, actor);
   return next;
 }
 async function deweightMemory(store, id2, reason, actor = "ui") {
@@ -310,7 +310,8 @@ function doubtKnowledge(db, id2, what, reason, purgedContent) {
   return rows.length;
 }
 function withdrawRule(db, memoryId, why, knowledgeId, actor = "brain") {
-  const { changes } = db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ? AND status = 'active'").run(nowIso(), memoryId);
+  const own = actor === "ui" ? "" : " AND CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.knowledgeId') END IS NOT NULL";
+  const { changes } = db.prepare(`UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ? AND status = 'active'${own}`).run(nowIso(), memoryId);
   if (changes) recordEvent(db, memoryId, "archive", why, { knowledgeId }, actor);
 }
 function derivedFrom(field, purged) {
@@ -405,13 +406,18 @@ function redactTraces(db, id2, purged) {
     );
   }
 }
-var DEWEIGHT_FACTOR, MIN_CONFIDENCE, DOUBT_WHY, OPEN, REMOVED;
+var DEWEIGHT_FACTOR, MIN_CONFIDENCE, witness, DOUBT_WHY, OPEN, REMOVED;
 var init_lifecycle = __esm({
   "src/lifecycle.ts"() {
     "use strict";
     init_errors();
     DEWEIGHT_FACTOR = 0.6;
     MIN_CONFIDENCE = 0.05;
+    witness = (w = {}) => ({
+      ...w.session ? { session: w.session } : {},
+      ...w.call ? { call: w.call } : {},
+      ...w.conversation ? { conversation: w.conversation } : {}
+    });
     DOUBT_WHY = {
       corrected: "a memory behind it was corrected",
       archived: "a memory behind it was archived",
@@ -2590,7 +2596,8 @@ var MemoryStore = class _MemoryStore {
                 this.db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run((/* @__PURE__ */ new Date()).toISOString(), lower.id);
                 this.db.prepare(
                   `INSERT INTO memory_events (memory_id, action, reason, actor, detail, recorded_at)
-                     SELECT ?, 'reinforce', 'Another memory said the same', 'system', json_object('mergedFrom', id, 'session', CASE WHEN json_valid(source) THEN json_extract(source, '$.session') END), ? FROM memories WHERE id = ?`
+                     SELECT ?, 'reinforce', 'Another memory said the same', 'system', json_object('mergedFrom', id, 'session', json_extract(source, '$.session'), 'call', json_extract(source, '$.call'), 'conversation', json_extract(source, '$.conversation')), ?
+                     FROM (SELECT id, CASE WHEN json_valid(source) THEN source ELSE '{}' END AS source FROM memories) WHERE id = ?`
                 ).run(higher.id, (/* @__PURE__ */ new Date()).toISOString(), lower.id);
                 merged.add(lower.id);
                 merges++;
@@ -3870,16 +3877,18 @@ ${list}`;
 function pointingAt(db, ids, type) {
   if (ids.length === 0) return [];
   const rows = db.prepare(
-    `SELECT DISTINCT m.id, m.content FROM relationships r JOIN memories m ON m.id = r.source_id AND m.status = 'active'
+    `SELECT DISTINCT m.id, m.content, m.status FROM relationships r JOIN memories m ON m.id = r.source_id
        WHERE r.type = ? AND r.target_id IN (${ids.map(() => "?").join(",")})`
   ).all(type, ...ids);
-  return rows.map((m) => ({ memoryId: m.id, role: type === "contradicts" ? "counterexample" : "exception", note: firstSentence(m.content, 160) }));
+  const counts = (m) => m.status === "active" || type === "contradicts" && lastSwitch(db, m.id) !== "archive";
+  return rows.filter(counts).map((m) => ({ memoryId: m.id, role: type === "contradicts" ? "counterexample" : "exception", note: firstSentence(m.content, 160) }));
 }
 function sessionsBehind(db, memoryId) {
+  const who = (json) => `COALESCE(json_extract(${json}, '$.conversation'), json_extract(${json}, '$.session'))`;
   const rows = db.prepare(
-    `SELECT CASE WHEN json_valid(source) THEN json_extract(source, '$.session') END AS s FROM memories WHERE id = ?
+    `SELECT CASE WHEN json_valid(source) THEN ${who("source")} END AS s FROM memories WHERE id = ?
        UNION
-       SELECT json_extract(detail, '$.session') FROM memory_events WHERE memory_id = ? AND action = 'reinforce'`
+       SELECT ${who("detail")} FROM memory_events WHERE memory_id = ? AND action = 'reinforce'`
   ).all(memoryId, memoryId);
   return new Set(rows.map((x) => x.s).filter((x) => !!x));
 }
@@ -7183,10 +7192,14 @@ function createAgentTools(root, opts = {}) {
     if (!m || !mayRead) throw new Error(`Memory ${id2} not found ${s.projectId ? "in this project" : "among the memories that apply everywhere"}.`);
     return m;
   };
-  const evidenceSession = (s) => s.run ?? s.id;
+  const witnessOf = async (s, callId) => {
+    const conversation = callId ? await opts.learning?.conversationOf(s) : null;
+    return { session: s.run ?? s.id, ...callId ? { call: callId } : {}, ...conversation ? { conversation } : {} };
+  };
   const actor = (s) => `agent:${s.profileSlug ?? "agent"}${s.client ? `@${s.client}` : ""}`;
-  const settled = async () => {
+  const settled = async (s, by) => {
     try {
+      if (by?.call && !by.conversation && opts.learning?.places(s)) return [];
       const { believed } = await settleKnowledge(root);
       return believed.length ? [`Enough separate sessions now show ${believed.join(", ")}, so agents get it as a rule.`] : [];
     } catch {
@@ -7315,7 +7328,7 @@ function createAgentTools(root, opts = {}) {
       name: "report",
       description: "Record what you learned so future agents know it: discovery, decision, correction (pass supersedes), preference, lesson, procedure, or checkpoint (a short summary of where the work stands before you stop). Duplicates reinforce the existing memory.",
       inputSchema: zodToInputSchema2(reportSchema),
-      handler: async (args, s) => {
+      handler: async (args, s, _given, callId) => {
         const p = reportSchema.parse(args);
         if (p.explains) {
           const { question, ...explanation } = p.explains;
@@ -7330,6 +7343,7 @@ function createAgentTools(root, opts = {}) {
         let superseded = null;
         if (p.supersedes) superseded = visible(s, p.supersedes);
         const refType = p.ref ? /^https?:/.test(p.ref) ? "url" : /^#?\d+$/.test(p.ref) ? "pr" : /^[0-9a-f]{7,40}$/.test(p.ref) ? "commit" : "file" : void 0;
+        const by = await witnessOf(s, callId);
         const before = new Set(db().prepare("SELECT id FROM memories").all().map((x) => x.id));
         const m = await storeMemory(
           store,
@@ -7340,7 +7354,7 @@ function createAgentTools(root, opts = {}) {
             category,
             tags: [.../* @__PURE__ */ new Set([...p.tags.map(String), `report:${p.kind}`])].slice(0, 20),
             confidence: kind.confidence,
-            source: { project: project.id, session: evidenceSession(s), ...p.ref ? { ref: p.ref, refType } : {} },
+            source: { project: project.id, ...by, ...p.ref ? { ref: p.ref, refType } : {} },
             metadata
           },
           `report:${p.kind}`,
@@ -7360,7 +7374,7 @@ function createAgentTools(root, opts = {}) {
         if (superseded && superseded.id === m.id) {
           lines.push("Nothing was corrected: the new text states the same thing as the memory it should replace. Report again and say what is different.");
         }
-        lines.push(...await settled());
+        lines.push(...await settled(s, by));
         if (p.command || p.filePath) lines.push("check_action will now surface this when a matching action comes up.");
         return lines.join("\n");
       }
@@ -7472,18 +7486,19 @@ function createAgentTools(root, opts = {}) {
         const source = visible(s, p.sourceId).id;
         const target = visible(s, p.targetId).id;
         await relateMemories(store, source, target, p.type, p.reason ?? `linked by ${actor(s)}`, actor(s));
-        return [`Linked [${source}] ${p.type} [${target}].`, ...await settled()].join("\n");
+        return [`Linked [${source}] ${p.type} [${target}].`, ...await settled(s)].join("\n");
       }
     },
     {
       name: "reinforce",
       description: "Confirm a memory proved right again (raises its weight). Use instead of reporting the same thing twice.",
       inputSchema: zodToInputSchema2(reinforceSchema),
-      handler: async (args, s) => {
+      handler: async (args, s, _given, callId) => {
         const p = reinforceSchema.parse(args);
         const { store } = requireProject(s);
-        const m = await reinforceMemory(store, visible(s, p.id).id, p.reason ?? `confirmed by ${actor(s)}`, actor(s), evidenceSession(s));
-        return [`Reinforced [${m.id}]; weight is now ${m.weight.toFixed(2)}.`, ...await settled()].join("\n");
+        const by = await witnessOf(s, callId);
+        const m = await reinforceMemory(store, visible(s, p.id).id, p.reason ?? `confirmed by ${actor(s)}`, actor(s), by);
+        return [`Reinforced [${m.id}]; weight is now ${m.weight.toFixed(2)}.`, ...await settled(s, by)].join("\n");
       }
     },
     {
@@ -7495,7 +7510,7 @@ function createAgentTools(root, opts = {}) {
         const { store } = requireProject(s);
         const { id: id2 } = visible(s, p.id);
         archiveMemory(store, id2, p.reason, actor(s));
-        return [`Archived [${id2}]. It can be restored in the RealMemory app.`, ...await settled()].join("\n");
+        return [`Archived [${id2}]. It can be restored in the RealMemory app.`, ...await settled(s)].join("\n");
       }
     }
   ];
@@ -7701,7 +7716,7 @@ var McpHttpService = class {
         const input = request2.params.arguments ?? {};
         const callId = callIdOf(request2.params._meta);
         const given = new Delivery();
-        const answer = await tool.handler(input, session, given);
+        const answer = await tool.handler(input, session, given, callId);
         if (DELIVERING_TOOLS.has(tool.name)) {
           try {
             recordDelivery(this.root.connection(), tool.name, session, callId, given);
@@ -10327,6 +10342,8 @@ var DAY3 = 864e5;
 var KEEP_DAYS = 90;
 var TOGETHER_MS = 5 * 6e4;
 var ACTOR = "brain";
+var WITNESSING = /^mcp__.*__(report|reinforce)$/;
+var SLACK_MS = 50;
 var COUNTS = / (?:Seen|Looked for) \d+ times in \d+ sessions\.$/;
 var LearningService = class {
   constructor(root, options = {}) {
@@ -10365,6 +10382,8 @@ var LearningService = class {
   connections = /* @__PURE__ */ new Map();
   /** When each conversation, and each subagent in it, last did something. */
   active = /* @__PURE__ */ new Map();
+  /** Reports and confirmations in the logs, by the id of the call. */
+  witnessed = /* @__PURE__ */ new Map();
   /** Calls by agents whose session it reads, and how many it could place in their conversation. */
   calls = { all: 0, placed: 0 };
   answered = 0;
@@ -10421,7 +10440,7 @@ var LearningService = class {
     this.reader = this.newReader();
     this.logs = new SessionLogs(this.logs.dir);
     Object.assign(this.live, { actions: 0, mistakes: 0, repeats: 0, caught: 0, right: 0, wrong: 0, told: 0 });
-    for (const c of [this.known, this.sessions, this.projects, this.folders, this.traces, this.confirmedAt, this.links, this.questions, this.connections, this.active]) c.clear();
+    for (const c of [this.known, this.sessions, this.projects, this.folders, this.traces, this.confirmedAt, this.links, this.questions, this.connections, this.active, this.witnessed]) c.clear();
     this.forgotten.length = 0;
     this.reported.length = 0;
     this.answered = 0;
@@ -10458,6 +10477,7 @@ var LearningService = class {
     this.findLinks();
     this.retire();
     await this.save();
+    await this.placeEvidence();
     if (isFirst) {
       this.liveSince = this.now();
       this.journal.saveState({ offsets: this.logs.offsets, liveSince: this.liveSince });
@@ -10510,6 +10530,7 @@ var LearningService = class {
   goThrough(a) {
     this.known.add(a.id);
     this.sessions.add(a.session);
+    if (WITNESSING.test(a.tool)) this.witnessed.set(a.id, { session: a.session, startedAt: a.startedAt, endedAt: a.endedAt });
     if (!this.projects.has(a.project)) this.projects.set(a.project, nameOf(a.project));
     const ready = this.learner.advise(a).filter((w) => !this.isForgotten(w.lessonId) && (this.confirmedAt.get(w.lessonId) ?? Infinity) < a.startedAt);
     const seen = this.learner.observe(a);
@@ -10571,6 +10592,54 @@ var LearningService = class {
     await this.root.insertBrainEvents(events);
     if (found.length) await this.save();
     else this.letGo();
+    if (found.some((a) => WITNESSING.test(a.tool))) await this.placeEvidence();
+  }
+  // ------------------------------------------------- whose word a memory is
+  /**
+   * Note with each report and confirmation which conversation it came from. An
+   * agent that reconnects looks like another session to us, and two of those
+   * must not pass for two witnesses. New ones are found by the id of the call.
+   * Ones from before that was kept are placed by time, when exactly one
+   * conversation was reporting at that moment.
+   */
+  async placeEvidence() {
+    const db = this.root.connection();
+    const rows = db.prepare(
+      `SELECT 'memory' AS kind, id AS key, created_at AS at, json_extract(source, '$.call') AS call, json_extract(source, '$.conversation') AS conversation,
+                CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.client') END AS client
+           FROM memories WHERE CASE WHEN json_valid(source) THEN json_extract(source, '$.session') END IS NOT NULL
+         UNION ALL
+         SELECT 'event', seq, recorded_at, json_extract(detail, '$.call'), json_extract(detail, '$.conversation'), substr(actor, instr(actor, '@') + 1)
+           FROM memory_events WHERE action = 'reinforce' AND json_extract(detail, '$.session') IS NOT NULL`
+    ).all();
+    const write = {
+      memory: db.prepare("UPDATE memories SET source = json_set(source, '$.conversation', ?) WHERE id = ?"),
+      event: db.prepare("UPDATE memory_events SET detail = json_set(detail, '$.conversation', ?) WHERE seq = ?")
+    };
+    let placed = 0;
+    for (const r of rows) {
+      const conversation = r.call ? this.witnessed.get(r.call)?.session : !r.conversation && /^claude/i.test(r.client ?? "") ? this.reportingAt(Date.parse(r.at)) : null;
+      if (!conversation || conversation === r.conversation) continue;
+      write[r.kind].run(conversation, r.key);
+      placed++;
+    }
+    if (placed) await settleKnowledge(this.root);
+  }
+  /** The conversation that was reporting at this moment. Null when none was, or more than one. */
+  reportingAt(at) {
+    const then = /* @__PURE__ */ new Set();
+    for (const w of this.witnessed.values()) if (w.startedAt - SLACK_MS <= at && at <= w.endedAt + SLACK_MS) then.add(w.session);
+    return then.size === 1 ? [...then][0] : null;
+  }
+  /** Whether the log of this agent is read here, so what it reports can be placed in its conversation. */
+  places(session) {
+    return this.state === "watching" && session.via === "local" && /^claude/i.test(session.client ?? "");
+  }
+  /** The conversation behind a connection, from its earlier calls: a log shows a call only when it is over. */
+  async conversationOf(session) {
+    if (!this.places(session)) return null;
+    await this.poll();
+    return this.behind(session.id).conversation;
   }
   // ---------------------------------------------------------------- projects
   /**
@@ -10812,7 +10881,7 @@ var LearningService = class {
    * asks for the context is just starting, so has nothing to explain.
    */
   async question(session, tool, callId) {
-    if (this.state !== "watching" || session.via !== "local" || !/^claude/i.test(session.client ?? "")) return null;
+    if (!this.places(session)) return null;
     await this.poll();
     const thread = this.whoCalls(session.id, callId);
     this.calls.all++;
@@ -10830,6 +10899,13 @@ var LearningService = class {
   }
   /** The one that acts behind a connection. Null while more than one does: a subagent shares the connection. */
   whoCalls(connection, callId) {
+    const known = this.behind(connection);
+    if (callId) known.waiting = [...known.waiting, callId].slice(-20);
+    const [last, other] = [...this.active.get(known.conversation ?? "") ?? []].sort(([, a], [, b]) => b - a);
+    return last && !(other && last[1] - other[1] < TOGETHER_MS) ? last[0] : null;
+  }
+  /** What is known of a connection, with the calls its log shows by now. */
+  behind(connection) {
     const known = this.connections.get(connection) ?? { conversation: null, waiting: [] };
     this.connections.set(connection, known);
     if (this.connections.size > 200) this.connections.delete(this.connections.keys().next().value);
@@ -10838,9 +10914,7 @@ var LearningService = class {
       if (caller) known.conversation = caller.conversation;
       return !caller;
     });
-    if (callId) known.waiting = [...known.waiting, callId].slice(-20);
-    const [last, other] = [...this.active.get(known.conversation ?? "") ?? []].sort(([, a], [, b]) => b - a);
-    return last && !(other && last[1] - other[1] < TOGETHER_MS) ? last[0] : null;
+    return known;
   }
   noteActive(a) {
     const threads = this.active.get(a.session) ?? /* @__PURE__ */ new Map();

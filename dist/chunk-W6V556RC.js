@@ -5,7 +5,7 @@ import {
   formatRecallResults,
   generateUlid,
   providerName
-} from "./chunk-7YWQGGFB.js";
+} from "./chunk-5F4GBB5T.js";
 import {
   embeddingFromBuffer
 } from "./chunk-B5S5KXU7.js";
@@ -15,7 +15,7 @@ import {
 } from "./chunk-BSXQL6LY.js";
 import {
   getProject
-} from "./chunk-P6S46IS2.js";
+} from "./chunk-5KH546W7.js";
 import {
   MemoryStoreError,
   archiveMemory,
@@ -33,7 +33,7 @@ import {
   storeMemory,
   trueActor,
   withdrawRule
-} from "./chunk-PG23UL2O.js";
+} from "./chunk-CYDTDCJ4.js";
 
 // src/mcp-server.ts
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -466,16 +466,18 @@ ${list}`;
 function pointingAt(db, ids, type) {
   if (ids.length === 0) return [];
   const rows = db.prepare(
-    `SELECT DISTINCT m.id, m.content FROM relationships r JOIN memories m ON m.id = r.source_id AND m.status = 'active'
+    `SELECT DISTINCT m.id, m.content, m.status FROM relationships r JOIN memories m ON m.id = r.source_id
        WHERE r.type = ? AND r.target_id IN (${ids.map(() => "?").join(",")})`
   ).all(type, ...ids);
-  return rows.map((m) => ({ memoryId: m.id, role: type === "contradicts" ? "counterexample" : "exception", note: firstSentence(m.content, 160) }));
+  const counts = (m) => m.status === "active" || type === "contradicts" && lastSwitch(db, m.id) !== "archive";
+  return rows.filter(counts).map((m) => ({ memoryId: m.id, role: type === "contradicts" ? "counterexample" : "exception", note: firstSentence(m.content, 160) }));
 }
 function sessionsBehind(db, memoryId) {
+  const who = (json) => `COALESCE(json_extract(${json}, '$.conversation'), json_extract(${json}, '$.session'))`;
   const rows = db.prepare(
-    `SELECT CASE WHEN json_valid(source) THEN json_extract(source, '$.session') END AS s FROM memories WHERE id = ?
+    `SELECT CASE WHEN json_valid(source) THEN ${who("source")} END AS s FROM memories WHERE id = ?
        UNION
-       SELECT json_extract(detail, '$.session') FROM memory_events WHERE memory_id = ? AND action = 'reinforce'`
+       SELECT ${who("detail")} FROM memory_events WHERE memory_id = ? AND action = 'reinforce'`
   ).all(memoryId, memoryId);
   return new Set(rows.map((x) => x.s).filter((x) => !!x));
 }

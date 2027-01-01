@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { archiveMemory, listEvents, readAnyMemory, restoreMemory, storeMemory } from "../src/lifecycle";
+import { getKnowledge, runConsolidation, sessionsBehind } from "../src/knowledge";
 import { localToken } from "../src/service/auth";
 import { LearningService } from "../src/service/learning";
 import { McpHttpService } from "../src/service/mcp-http";
@@ -386,6 +387,89 @@ describe("the brain and connected agents", () => {
     expect(brain.status().lessons.find((l) => l.explained)?.text).toContain("port 2222");
     await c.close();
     await other.close();
+  });
+
+  it("knows one conversation behind two connections, and does not take it for two witnesses", async () => {
+    await serve();
+    const FLAG = "Check the feature flag before you deploy the shop.";
+    const first = await connect();
+    await use(first, "d", "get_context", {});
+    await use(first, "d", "report", { kind: "lesson", content: FLAG });
+    await first.close();
+    // Its bridge was restarted: a new connection, the same conversation. Its very first call here is the report.
+    const second = await connect();
+    await use(second, "d", "report", { kind: "procedure", content: FLAG });
+    const ids = (root.connection().prepare("SELECT id FROM memories WHERE content = ?").all(FLAG) as { id: string }[]).map((m) => m.id);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids.flatMap((id) => [...sessionsBehind(root.connection(), id)])).size).toBe(2);
+    const k = (await runConsolidation(root.forProject(shopId), { ids })).knowledge[0];
+    // Its log shows the call now, so it is placed, and the rule is settled again.
+    await brain.poll();
+    expect(ids.flatMap((id) => [...sessionsBehind(root.connection(), id)])).toEqual(["d", "d"]);
+    expect(getKnowledge(root.connection(), k.id)?.status).toBe("candidate");
+    // The rule is withdrawn. What the agent reported itself is not.
+    for (const id of ids) expect(readAnyMemory(root, id)?.status).toBe("active");
+
+    // A subagent of it says so too. Still one conversation.
+    const confirm = { id: ids[0], reason: "Held again" };
+    ran("d", "acme order list", "", shop, "helper");
+    await use(second, "d", "reinforce", confirm);
+    await brain.poll();
+    expect(getKnowledge(root.connection(), k.id)?.status).toBe("candidate");
+
+    const other = await connect();
+    await use(other, "e", "get_context", {});
+    expect(await use(other, "e", "reinforce", confirm)).toContain("Enough separate sessions now show");
+    expect([...sessionsBehind(root.connection(), ids[0])].sort()).toEqual(["d", "e"]);
+    expect(getKnowledge(root.connection(), k.id)?.status).toBe("active");
+    await second.close();
+    await other.close();
+  });
+
+  it("keeps today's count for an agent whose log it does not read", async () => {
+    await serve();
+    const note = "The depot closes at noon on Fridays.";
+    for (const kind of ["lesson", "procedure"]) {
+      const c = await connect("codex");
+      await c.callTool({ name: "report", arguments: { kind, content: note } });
+      await c.close();
+    }
+    const ids = (root.connection().prepare("SELECT id FROM memories WHERE content = ?").all(note) as { id: string }[]).map((m) => m.id);
+    expect(new Set(ids.flatMap((id) => [...sessionsBehind(root.connection(), id)])).size).toBe(2);
+  });
+
+  it("places what was stored before calls were kept by time, and only when one conversation was reporting then", async () => {
+    const report = (session: string, from: number, to: number) => {
+      const id = `t${++serial}`;
+      const stamp = (n: number) => new Date(clock + n).toISOString();
+      const put = (block: object, n: number) => appendFileSync(logOf(session), `${JSON.stringify({ sessionId: session, cwd: shop, timestamp: stamp(n), message: { content: [block] } })}\n`);
+      put({ type: "tool_use", id, name: "mcp__realmemory__report", input: {} }, from);
+      put({ type: "tool_result", tool_use_id: id, content: "ok" }, to);
+    };
+    report("a", 0, 100);
+    report("b", 10_000, 10_100);
+    report("c", 10_050, 10_150);
+    const old = async (content: string, n: number, client: string | null) => {
+      const m = await root.forProject(shopId).store({ content, type: "codebase_fact", source: { session: `connection-${n}-${client}` }, metadata: client ? { client } : {} });
+      root.connection().prepare("UPDATE memories SET created_at = ? WHERE id = ?").run(new Date(clock + n).toISOString(), m.id);
+      return m.id;
+    };
+    const alone = await old("The shop has two doors.", 60, "claude-code 2.1");
+    const both = await old("The depot has a red gate.", 10_070, "claude-code 2.1");
+    const none = await old("Orders ship on Mondays.", 5_000, "claude-code 2.1");
+    const codex = await old("Invoices go out weekly.", 60, "codex-mcp-client");
+    const imported = await old("The first store opened in spring.", 60, null);
+    root.connection().prepare("INSERT INTO memory_events (memory_id, action, reason, actor, detail, recorded_at) VALUES (?, 'reinforce', 'Held', 'agent:maintainer@claude-code 2.1', '{\"session\":\"connection-x\"}', ?)").run(none, new Date(clock + 90).toISOString());
+    const text = (id: string) => root.connection().prepare("SELECT content, updated_at FROM memories WHERE id = ?").get(id);
+    const before = text(alone);
+    await serve();
+    const who = (id: string) => [...sessionsBehind(root.connection(), id)].sort();
+    expect(who(alone)).toEqual(["a"]);
+    expect(who(both)).toEqual(["connection-10070-claude-code 2.1"]);
+    expect(who(none)).toEqual(["a", "connection-5000-claude-code 2.1"]);
+    expect(who(codex)).toEqual(["connection-60-codex-mcp-client"]);
+    expect(who(imported)).toEqual(["connection-60-null"]);
+    expect(text(alone)).toEqual(before);
   });
 
   it("weakens nothing else: a correction by an agent replaces the brain's lesson", async () => {

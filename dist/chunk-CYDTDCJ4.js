@@ -146,6 +146,11 @@ function transaction(db, fn) {
     throw err;
   }
 }
+var witness = (w = {}) => ({
+  ...w.session ? { session: w.session } : {},
+  ...w.call ? { call: w.call } : {},
+  ...w.conversation ? { conversation: w.conversation } : {}
+});
 async function storeMemory(store, input, reason, actor = "ui") {
   const db = store.connection();
   const before = new Set(
@@ -158,7 +163,7 @@ async function storeMemory(store, input, reason, actor = "ui") {
     type: memory.type,
     scope: memory.scope,
     after: snapshot(memory),
-    ...input.source?.session ? { session: input.source.session } : {}
+    ...witness(input.source)
   }, actor);
   return memory;
 }
@@ -171,7 +176,7 @@ async function relateMemories(store, sourceId, targetId, type, reason, actor = "
   if (type === "contradicts") transaction(db, () => doubtKnowledge(db, targetId, "corrected"));
   return rel;
 }
-async function reinforceMemory(store, id, reason, actor = "ui", session) {
+async function reinforceMemory(store, id, reason, actor = "ui", by) {
   const why = requireReason(reason);
   const prev = readAnyMemory(store, id);
   if (!prev || prev.status !== "active") throw new MemoryNotFoundError(id);
@@ -180,7 +185,7 @@ async function reinforceMemory(store, id, reason, actor = "ui", session) {
     reinforce: true,
     metadata: { reinforced: [...history, { date: nowIso(), context: why }] }
   });
-  recordEvent(store.connection(), id, "reinforce", why, { before: snapshot(prev), after: snapshot(next), ...session ? { session } : {} }, actor);
+  recordEvent(store.connection(), id, "reinforce", why, { before: snapshot(prev), after: snapshot(next), ...witness(by) }, actor);
   return next;
 }
 async function deweightMemory(store, id, reason, actor = "ui") {
@@ -285,7 +290,8 @@ function doubtKnowledge(db, id, what, reason, purgedContent) {
   return rows.length;
 }
 function withdrawRule(db, memoryId, why, knowledgeId, actor = "brain") {
-  const { changes } = db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ? AND status = 'active'").run(nowIso(), memoryId);
+  const own = actor === "ui" ? "" : " AND CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.knowledgeId') END IS NOT NULL";
+  const { changes } = db.prepare(`UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ? AND status = 'active'${own}`).run(nowIso(), memoryId);
   if (changes) recordEvent(db, memoryId, "archive", why, { knowledgeId }, actor);
 }
 var REMOVED = "[removed: source purged]";
