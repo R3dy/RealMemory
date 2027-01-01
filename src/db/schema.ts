@@ -397,7 +397,36 @@ ALTER TABLE memories ADD COLUMN last_used_at TEXT;
 UPDATE memories SET last_used_at = updated_at WHERE access_count > 0 OR reinforcement_count > 0;
 `;
 
-export const CURRENT_SCHEMA_VERSION = 9;
+/**
+ * Schema v10: `deliveries`, one row per answer that could hold memories, with
+ * the ids of the ones in it. It says which session was shown what, so what
+ * agents did afterwards can be compared. It never holds a memory's text.
+ *
+ *  - session_id: the MCP session (agent_sessions.id); `run` stays the same
+ *    when that agent reconnects.
+ *  - call_id: the id the agent's own tool gave the call, also in its session
+ *    log. Null for agents that don't send one.
+ *  - memories: JSON, memory ids by the part of the answer they stood in.
+ */
+export const SCHEMA_V10 = `
+CREATE TABLE IF NOT EXISTS deliveries (
+  id           TEXT PRIMARY KEY,
+  tool         TEXT NOT NULL,
+  session_id   TEXT NOT NULL,
+  run          TEXT,
+  call_id      TEXT,
+  project_id   TEXT,
+  profile_slug TEXT,
+  client       TEXT,
+  trace_id     TEXT,
+  memories     TEXT NOT NULL DEFAULT '{}',
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_deliveries_created ON deliveries(created_at);
+CREATE INDEX IF NOT EXISTS idx_deliveries_call ON deliveries(call_id);
+`;
+
+export const CURRENT_SCHEMA_VERSION = 10;
 
 /**
  * Migrations map: version -> SQL to apply.
@@ -413,6 +442,7 @@ const MIGRATIONS: Record<number, string> = {
   7: SCHEMA_V7,
   8: SCHEMA_V8,
   9: SCHEMA_V9,
+  10: SCHEMA_V10,
 };
 
 /**
