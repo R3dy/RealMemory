@@ -22,7 +22,7 @@
 import type { DbConnection } from "./db/connection";
 import { MemoryNotFoundError, MemoryStoreError } from "./errors";
 import type { MemoryStore } from "./store";
-import type { Memory, MemoryScope, MemoryType, RelationshipType, StoreInput } from "./types";
+import type { Memory, MemoryScope, MemorySource, MemoryType, RelationshipType, StoreInput } from "./types";
 
 export type LifecycleAction =
   | "store"
@@ -196,6 +196,15 @@ function transaction<T>(db: DbConnection, fn: () => T): T {
 
 // ---------------------------------------------------------------------------
 
+/** Who stored or confirmed a memory, as it is kept with the event. */
+export type Witness = Pick<MemorySource, "session" | "call" | "conversation">;
+
+const witness = (w: Witness = {}): Witness => ({
+  ...(w.session ? { session: w.session } : {}),
+  ...(w.call ? { call: w.call } : {}),
+  ...(w.conversation ? { conversation: w.conversation } : {}),
+});
+
 export async function storeMemory(store: MemoryStore, input: StoreInput, reason?: string, actor = "ui"): Promise<Memory> {
   const db = store.connection();
   const before = new Set(
@@ -208,7 +217,7 @@ export async function storeMemory(store: MemoryStore, input: StoreInput, reason?
     type: memory.type,
     scope: memory.scope,
     after: snapshot(memory),
-    ...(input.source?.session ? { session: input.source.session } : {}),
+    ...witness(input.source),
   }, actor);
   return memory;
 }
@@ -231,7 +240,7 @@ export async function relateMemories(
 }
 
 /** Confirm a memory. `session` is the agent session that did, when one did: it is evidence that the memory holds. */
-export async function reinforceMemory(store: MemoryStore, id: string, reason: string, actor = "ui", session?: string): Promise<Memory> {
+export async function reinforceMemory(store: MemoryStore, id: string, reason: string, actor = "ui", by?: Witness): Promise<Memory> {
   const why = requireReason(reason);
   const prev = readAnyMemory(store, id);
   if (!prev || prev.status !== "active") throw new MemoryNotFoundError(id);
@@ -240,7 +249,7 @@ export async function reinforceMemory(store: MemoryStore, id: string, reason: st
     reinforce: true,
     metadata: { reinforced: [...history, { date: nowIso(), context: why }] },
   });
-  recordEvent(store.connection(), id, "reinforce", why, { before: snapshot(prev), after: snapshot(next), ...(session ? { session } : {}) }, actor);
+  recordEvent(store.connection(), id, "reinforce", why, { before: snapshot(prev), after: snapshot(next), ...witness(by) }, actor);
   return next;
 }
 
@@ -380,9 +389,14 @@ function doubtKnowledge(db: DbConnection, id: string, what: keyof typeof DOUBT_W
   return rows.length;
 }
 
-/** Stop giving agents a rule. Its memory and links are kept, so it can come back. */
+/**
+ * Stop giving agents a rule. Its memory and links are kept, so it can come back.
+ * A rule can use an agent's own report that says it word for word. That memory is
+ * not the rule's to take: it stays, unless a person says the rule is wrong.
+ */
 export function withdrawRule(db: DbConnection, memoryId: string, why: string, knowledgeId: string, actor = "brain"): void {
-  const { changes } = db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ? AND status = 'active'").run(nowIso(), memoryId) as { changes: number };
+  const own = actor === "ui" ? "" : " AND CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.knowledgeId') END IS NOT NULL";
+  const { changes } = db.prepare(`UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ? AND status = 'active'${own}`).run(nowIso(), memoryId) as { changes: number };
   if (changes) recordEvent(db, memoryId, "archive", why, { knowledgeId }, actor);
 }
 

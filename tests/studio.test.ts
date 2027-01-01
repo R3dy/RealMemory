@@ -89,8 +89,8 @@ describe("lifecycle", () => {
     const m1 = await make("Back up the database before a schema migration runs");
     const m2 = await make("A schema migration without a backup lost a table");
     const m3 = await make("Schema migration rollback needs the backup restored first");
-    await reinforceMemory(s, m1.id, "Again", "agent:test", "s1");
-    await reinforceMemory(s, m1.id, "Again", "agent:test", "s2");
+    await reinforceMemory(s, m1.id, "Again", "agent:test", { session: "s1" });
+    await reinforceMemory(s, m1.id, "Again", "agent:test", { session: "s2" });
     const k = (await runConsolidation(s, { ids: [m1.id, m2.id, m3.id] })).knowledge[0];
     expect(k.status).toBe("active");
     await runRecallTrace(s, { query: "schema migration backup" });
@@ -208,10 +208,10 @@ describe("what the brain believes", () => {
 
   it("starts to believe a hunch the moment another session confirms what it rests on", async () => {
     const { a, k } = await twice("s1");
-    await reinforceMemory(s, a.id, "Saw it again", "agent:test", "s1");
+    await reinforceMemory(s, a.id, "Saw it again", "agent:test", { session: "s1" });
     await settleKnowledge(s);
     expect(now(k.id).status).toBe("candidate"); // the same session again is not more evidence
-    await reinforceMemory(s, a.id, "Saw it again", "agent:test", "s2");
+    await reinforceMemory(s, a.id, "Saw it again", "agent:test", { session: "s2" });
     expect(await settleKnowledge(s)).toEqual({ believed: [k.code], doubted: [] });
     expect(now(k.id).status).toBe("active");
   });
@@ -222,7 +222,7 @@ describe("what the brain believes", () => {
     const k = (await runConsolidation(s, { ids: [a.id, b.id] })).knowledge[0];
     expect(k.evidence.filter((e) => e.shows).map((e) => e.memoryId)).toEqual([a.id]);
     expect(weigh(s.connection(), k)).toMatchObject({ stand: "hunch", sessions: 1 });
-    await reinforceMemory(s, b.id, "Still nine", "agent:test", "s3");
+    await reinforceMemory(s, b.id, "Still nine", "agent:test", { session: "s3" });
     await settleKnowledge(s);
     expect(now(k.id).status).toBe("candidate");
     // and losing such a memory says nothing about the rule
@@ -264,6 +264,43 @@ describe("what the brain believes", () => {
     expect(now(k.id).status).toBe("active");
   });
 
+  it("keeps a rule in doubt when its correction fades: only taking a correction back makes the rule true again", async () => {
+    const { a, b, k } = await twice("s1", "s2");
+    const fix = await heard("The api deploy checks the flag by itself now", "lesson_learned", "s3");
+    await relateMemories(s, fix.id, a.id, "contradicts");
+    s.connection().prepare("UPDATE memories SET created_at = ?, last_used_at = NULL WHERE id = ?").run(new Date(Date.now() - 400 * 86_400_000).toISOString(), fix.id);
+    await s.decay();
+    expect(readAnyMemory(s, fix.id)?.status).toBe("archived");
+    expect(readAnyMemory(s, b.id)?.status).toBe("active");
+    await settleKnowledge(s);
+    expect(now(k.id).status).toBe("needs_review");
+    expect(weigh(s.connection(), now(k.id))).toMatchObject({ stand: "doubt", against: [{ memoryId: fix.id }] });
+    expect(await recallsRule()).toEqual([]);
+
+    restoreMemory(s, fix.id, "Still so");
+    archiveMemory(s, fix.id, "That was wrong");
+    await settleKnowledge(s);
+    expect(now(k.id).status).toBe("active");
+  });
+
+  it("counts a conversation once, however often its agent reconnects", async () => {
+    const say = (content: string, type: "lesson_learned" | "contextual_note", session: string, conversation: string) =>
+      storeMemory(s, { content, type, domain: "deploy", source: { session, call: `call-${session}`, conversation } }, undefined, "agent:test");
+    const a = await say(FLAG, "lesson_learned", "connection-1", "talk-1");
+    const b = await say(FLAG, "contextual_note", "connection-2", "talk-1");
+    const k = (await runConsolidation(s, { ids: [a.id, b.id] })).knowledge[0];
+    expect(weigh(s.connection(), k)).toMatchObject({ stand: "hunch", sessions: 1 });
+    await reinforceMemory(s, a.id, "Again", "agent:test", { session: "connection-3", conversation: "talk-1" });
+    expect(await settleKnowledge(s)).toEqual({ believed: [], doubted: [] });
+    await reinforceMemory(s, a.id, "Again", "agent:test", { session: "connection-4", conversation: "talk-2" });
+    expect(await settleKnowledge(s)).toEqual({ believed: [k.code], doubted: [] });
+    // A merge moves the conversation along too.
+    s.connection().prepare("UPDATE memories SET type = 'lesson_learned' WHERE id = ?").run(b.id);
+    expect(await s.dedupPass()).toBe(1);
+    const left = readAnyMemory(s, a.id)?.status === "active" ? a.id : b.id;
+    expect([...sessionsBehind(s.connection(), left)]).not.toContain("connection-1");
+  });
+
   it("keeps a rule in doubt when the rule itself is corrected, also through a later version", async () => {
     const { a, b, k } = await twice("s1", "s2");
     const fix = await heard("Deploy the api at any time, whatever the state of the flag", "lesson_learned", "s3");
@@ -300,7 +337,7 @@ describe("what the brain believes", () => {
 
   it("lets a rule nobody used wear off, and writes a rule down once however many settle at the same time", async () => {
     const { a, k } = await twice("s1");
-    await reinforceMemory(s, a.id, "Saw it again", "agent:test", "s2");
+    await reinforceMemory(s, a.id, "Saw it again", "agent:test", { session: "s2" });
     await Promise.all([settleKnowledge(s), settleKnowledge(s), settleKnowledge(s)]);
     const written = s.connection().prepare("SELECT COUNT(*) AS c FROM memories WHERE type = 'task_pattern'").get() as { c: number };
     expect(written.c).toBe(1);

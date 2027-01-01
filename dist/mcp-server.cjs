@@ -730,6 +730,11 @@ function transaction(db, fn) {
     throw err;
   }
 }
+var witness = (w = {}) => ({
+  ...w.session ? { session: w.session } : {},
+  ...w.call ? { call: w.call } : {},
+  ...w.conversation ? { conversation: w.conversation } : {}
+});
 async function storeMemory(store, input, reason, actor = "ui") {
   const db = store.connection();
   const before = new Set(
@@ -742,7 +747,7 @@ async function storeMemory(store, input, reason, actor = "ui") {
     type: memory.type,
     scope: memory.scope,
     after: snapshot(memory),
-    ...input.source?.session ? { session: input.source.session } : {}
+    ...witness(input.source)
   }, actor);
   return memory;
 }
@@ -755,7 +760,7 @@ async function relateMemories(store, sourceId, targetId, type, reason, actor = "
   if (type === "contradicts") transaction(db, () => doubtKnowledge(db, targetId, "corrected"));
   return rel;
 }
-async function reinforceMemory(store, id2, reason, actor = "ui", session) {
+async function reinforceMemory(store, id2, reason, actor = "ui", by) {
   const why = requireReason(reason);
   const prev = readAnyMemory(store, id2);
   if (!prev || prev.status !== "active") throw new MemoryNotFoundError(id2);
@@ -764,7 +769,7 @@ async function reinforceMemory(store, id2, reason, actor = "ui", session) {
     reinforce: true,
     metadata: { reinforced: [...history, { date: nowIso(), context: why }] }
   });
-  recordEvent(store.connection(), id2, "reinforce", why, { before: snapshot(prev), after: snapshot(next), ...session ? { session } : {} }, actor);
+  recordEvent(store.connection(), id2, "reinforce", why, { before: snapshot(prev), after: snapshot(next), ...witness(by) }, actor);
   return next;
 }
 async function deweightMemory(store, id2, reason, actor = "ui") {
@@ -869,7 +874,8 @@ function doubtKnowledge(db, id2, what, reason, purgedContent) {
   return rows.length;
 }
 function withdrawRule(db, memoryId, why, knowledgeId, actor = "brain") {
-  const { changes } = db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ? AND status = 'active'").run(nowIso(), memoryId);
+  const own = actor === "ui" ? "" : " AND CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.knowledgeId') END IS NOT NULL";
+  const { changes } = db.prepare(`UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ? AND status = 'active'${own}`).run(nowIso(), memoryId);
   if (changes) recordEvent(db, memoryId, "archive", why, { knowledgeId }, actor);
 }
 var REMOVED = "[removed: source purged]";
@@ -2245,7 +2251,8 @@ var MemoryStore = class _MemoryStore {
                 this.db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run((/* @__PURE__ */ new Date()).toISOString(), lower.id);
                 this.db.prepare(
                   `INSERT INTO memory_events (memory_id, action, reason, actor, detail, recorded_at)
-                     SELECT ?, 'reinforce', 'Another memory said the same', 'system', json_object('mergedFrom', id, 'session', CASE WHEN json_valid(source) THEN json_extract(source, '$.session') END), ? FROM memories WHERE id = ?`
+                     SELECT ?, 'reinforce', 'Another memory said the same', 'system', json_object('mergedFrom', id, 'session', json_extract(source, '$.session'), 'call', json_extract(source, '$.call'), 'conversation', json_extract(source, '$.conversation')), ?
+                     FROM (SELECT id, CASE WHEN json_valid(source) THEN source ELSE '{}' END AS source FROM memories) WHERE id = ?`
                 ).run(higher.id, (/* @__PURE__ */ new Date()).toISOString(), lower.id);
                 merged.add(lower.id);
                 merges++;
@@ -3451,16 +3458,18 @@ ${list}`;
 function pointingAt(db, ids, type) {
   if (ids.length === 0) return [];
   const rows = db.prepare(
-    `SELECT DISTINCT m.id, m.content FROM relationships r JOIN memories m ON m.id = r.source_id AND m.status = 'active'
+    `SELECT DISTINCT m.id, m.content, m.status FROM relationships r JOIN memories m ON m.id = r.source_id
        WHERE r.type = ? AND r.target_id IN (${ids.map(() => "?").join(",")})`
   ).all(type, ...ids);
-  return rows.map((m) => ({ memoryId: m.id, role: type === "contradicts" ? "counterexample" : "exception", note: firstSentence(m.content, 160) }));
+  const counts = (m) => m.status === "active" || type === "contradicts" && lastSwitch(db, m.id) !== "archive";
+  return rows.filter(counts).map((m) => ({ memoryId: m.id, role: type === "contradicts" ? "counterexample" : "exception", note: firstSentence(m.content, 160) }));
 }
 function sessionsBehind(db, memoryId) {
+  const who = (json) => `COALESCE(json_extract(${json}, '$.conversation'), json_extract(${json}, '$.session'))`;
   const rows = db.prepare(
-    `SELECT CASE WHEN json_valid(source) THEN json_extract(source, '$.session') END AS s FROM memories WHERE id = ?
+    `SELECT CASE WHEN json_valid(source) THEN ${who("source")} END AS s FROM memories WHERE id = ?
        UNION
-       SELECT json_extract(detail, '$.session') FROM memory_events WHERE memory_id = ? AND action = 'reinforce'`
+       SELECT ${who("detail")} FROM memory_events WHERE memory_id = ? AND action = 'reinforce'`
   ).all(memoryId, memoryId);
   return new Set(rows.map((x) => x.s).filter((x) => !!x));
 }

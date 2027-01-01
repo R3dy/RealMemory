@@ -127,7 +127,7 @@ describe("draft rules", () => {
     expect((await read("/api/knowledge")).knowledge[0].standing).toMatchObject({ stand: "hunch", sessions: 0, needed: 2, why: "No session is known to show it yet." });
 
     const shows = json.knowledge[0].evidence.find((e: { shows?: boolean }) => e.shows).memoryId;
-    for (const session of ["s1", "s2"]) await reinforceMemory(root, shows, "Held again", CLAUDE, session);
+    for (const session of ["s1", "s2"]) await reinforceMemory(root, shows, "Held again", CLAUDE, { session });
     await settleKnowledge(root);
     const rule = getKnowledge(root.connection(), json.knowledge[0].id)!;
     expect(rule.status).toBe("active");

@@ -1,7 +1,7 @@
 import {
   deriveProjectId,
   recordEvent
-} from "./chunk-PG23UL2O.js";
+} from "./chunk-CYDTDCJ4.js";
 
 // src/service/projects.ts
 import { createHash, randomBytes } from "crypto";

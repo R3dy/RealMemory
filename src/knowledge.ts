@@ -399,28 +399,39 @@ ${list}`;
   };
 }
 
-/** Active memories linked to any of `ids` by a link that points at them. */
+/**
+ * Memories linked to any of `ids` by a link that points at them. A correction
+ * nobody used for so long that it faded still corrects: only one that was taken
+ * back on purpose no longer counts.
+ */
 function pointingAt(db: DbConnection, ids: string[], type: "contradicts" | "exception_to"): EvidenceNote[] {
   if (ids.length === 0) return [];
   const rows = db
     .prepare(
-      `SELECT DISTINCT m.id, m.content FROM relationships r JOIN memories m ON m.id = r.source_id AND m.status = 'active'
+      `SELECT DISTINCT m.id, m.content, m.status FROM relationships r JOIN memories m ON m.id = r.source_id
        WHERE r.type = ? AND r.target_id IN (${ids.map(() => "?").join(",")})`,
     )
-    .all(type, ...ids) as Array<{ id: string; content: string }>;
-  return rows.map((m) => ({ memoryId: m.id, role: type === "contradicts" ? "counterexample" : "exception", note: firstSentence(m.content, 160) }));
+    .all(type, ...ids) as Array<{ id: string; content: string; status: string }>;
+  const counts = (m: { id: string; status: string }) => m.status === "active" || (type === "contradicts" && lastSwitch(db, m.id) !== "archive");
+  return rows.filter(counts).map((m) => ({ memoryId: m.id, role: type === "contradicts" ? "counterexample" : "exception", note: firstSentence(m.content, 160) }));
 }
 
 // ---------------------------------------------------------------------------
 // Belief
 
-/** The known sessions that back a memory: the one that wrote it, and each one that confirmed it or said it again. */
+/**
+ * The known sessions that back a memory: the one that wrote it, and each one
+ * that confirmed it or said it again. A session is a conversation where its log
+ * tells which one it was, so an agent that reconnects, or a subagent, is no
+ * second witness. Without a log it is the agent's connection.
+ */
 export function sessionsBehind(db: DbConnection, memoryId: string): Set<string> {
+  const who = (json: string) => `COALESCE(json_extract(${json}, '$.conversation'), json_extract(${json}, '$.session'))`;
   const rows = db
     .prepare(
-      `SELECT CASE WHEN json_valid(source) THEN json_extract(source, '$.session') END AS s FROM memories WHERE id = ?
+      `SELECT CASE WHEN json_valid(source) THEN ${who("source")} END AS s FROM memories WHERE id = ?
        UNION
-       SELECT json_extract(detail, '$.session') FROM memory_events WHERE memory_id = ? AND action = 'reinforce'`,
+       SELECT ${who("detail")} FROM memory_events WHERE memory_id = ? AND action = 'reinforce'`,
     )
     .all(memoryId, memoryId) as Array<{ s: string | null }>;
   return new Set(rows.map((x) => x.s).filter((x): x is string => !!x));

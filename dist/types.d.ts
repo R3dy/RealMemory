@@ -36,6 +36,13 @@ interface MemorySource {
     project?: string;
     /** The session that created or captured this memory, if known. */
     session?: string;
+    /** The id the agent's own tool gave the call that stored it. Its session log has the same one. */
+    call?: string;
+    /**
+     * The conversation that call was made in, once the session log shows it.
+     * `session` changes when an agent reconnects; this does not.
+     */
+    conversation?: string;
     /** A reference: GitHub issue/PR number, file:line, ADR id, etc. */
     ref?: string;
     /** What kind of reference: "issue", "pr", "adr", "file", "commit", "url". */

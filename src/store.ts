@@ -1540,7 +1540,8 @@ export class MemoryStore {
                 this.db
                   .prepare(
                     `INSERT INTO memory_events (memory_id, action, reason, actor, detail, recorded_at)
-                     SELECT ?, 'reinforce', 'Another memory said the same', 'system', json_object('mergedFrom', id, 'session', CASE WHEN json_valid(source) THEN json_extract(source, '$.session') END), ? FROM memories WHERE id = ?`,
+                     SELECT ?, 'reinforce', 'Another memory said the same', 'system', json_object('mergedFrom', id, 'session', json_extract(source, '$.session'), 'call', json_extract(source, '$.call'), 'conversation', json_extract(source, '$.conversation')), ?
+                     FROM (SELECT id, CASE WHEN json_valid(source) THEN source ELSE '{}' END AS source FROM memories) WHERE id = ?`,
                   )
                   .run(higher.id, new Date().toISOString(), lower.id);
                 merged.add(lower.id);

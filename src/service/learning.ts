@@ -6,6 +6,7 @@ import type { Explanation } from "../learning/explain";
 import { Learner, type Lesson, type Stage } from "../learning/learner";
 import { ClaudeCodeReader } from "../learning/readers/claude-code";
 import { redactLog } from "../learning/redact";
+import { settleKnowledge } from "../knowledge";
 import { archiveMemory, readAnyMemory, recordEvent, restoreMemory, storeMemory } from "../lifecycle";
 import type { AgentSession } from "./agent-tools";
 import { Journal, type Entry, type LiveResult } from "./journal";
@@ -22,6 +23,10 @@ const KEEP_DAYS = 90;
 /** Two that did something within this time of each other are working side by side. */
 const TOGETHER_MS = 5 * 60_000;
 const ACTOR = "brain";
+/** Our tools that leave evidence behind a rule. */
+const WITNESSING = /^mcp__.*__(report|reinforce)$/;
+/** How far a memory's time may lie outside the call that stored it, in the log's own clock. */
+const SLACK_MS = 50;
 /** The numbers at the end of a lesson change all the time. They are kept beside its text. */
 const COUNTS = / (?:Seen|Looked for) \d+ times in \d+ sessions\.$/;
 
@@ -149,6 +154,8 @@ export class LearningService {
   private readonly connections = new Map<string, { conversation: string | null; waiting: string[] }>();
   /** When each conversation, and each subagent in it, last did something. */
   private readonly active = new Map<string, Map<string, number>>();
+  /** Reports and confirmations in the logs, by the id of the call. */
+  private readonly witnessed = new Map<string, Pick<AgentAction, "session" | "startedAt" | "endedAt">>();
   /** Calls by agents whose session it reads, and how many it could place in their conversation. */
   private readonly calls = { all: 0, placed: 0 };
   private answered = 0;
@@ -221,7 +228,7 @@ export class LearningService {
     this.reader = this.newReader();
     this.logs = new SessionLogs(this.logs.dir);
     Object.assign(this.live, { actions: 0, mistakes: 0, repeats: 0, caught: 0, right: 0, wrong: 0, told: 0 });
-    for (const c of [this.known, this.sessions, this.projects, this.folders, this.traces, this.confirmedAt, this.links, this.questions, this.connections, this.active]) c.clear();
+    for (const c of [this.known, this.sessions, this.projects, this.folders, this.traces, this.confirmedAt, this.links, this.questions, this.connections, this.active, this.witnessed]) c.clear();
     this.forgotten.length = 0;
     this.reported.length = 0;
     this.answered = 0;
@@ -262,6 +269,7 @@ export class LearningService {
     this.findLinks();
     this.retire();
     await this.save();
+    await this.placeEvidence();
     if (isFirst) {
       this.liveSince = this.now();
       this.journal.saveState({ offsets: this.logs.offsets, liveSince: this.liveSince });
@@ -318,6 +326,7 @@ export class LearningService {
   private goThrough(a: AgentAction): { result: LiveResult; surprise: number; learned: string[] } {
     this.known.add(a.id);
     this.sessions.add(a.session);
+    if (WITNESSING.test(a.tool)) this.witnessed.set(a.id, { session: a.session, startedAt: a.startedAt, endedAt: a.endedAt });
     if (!this.projects.has(a.project)) this.projects.set(a.project, nameOf(a.project));
     const ready = this.learner.advise(a).filter((w) => !this.isForgotten(w.lessonId) && (this.confirmedAt.get(w.lessonId) ?? Infinity) < a.startedAt);
     const seen = this.learner.observe(a);
@@ -383,6 +392,61 @@ export class LearningService {
     await this.root.insertBrainEvents(events);
     if (found.length) await this.save();
     else this.letGo();
+    if (found.some((a) => WITNESSING.test(a.tool))) await this.placeEvidence();
+  }
+
+  // ------------------------------------------------- whose word a memory is
+
+  /**
+   * Note with each report and confirmation which conversation it came from. An
+   * agent that reconnects looks like another session to us, and two of those
+   * must not pass for two witnesses. New ones are found by the id of the call.
+   * Ones from before that was kept are placed by time, when exactly one
+   * conversation was reporting at that moment.
+   */
+  private async placeEvidence(): Promise<void> {
+    const db = this.root.connection();
+    const rows = db
+      .prepare(
+        `SELECT 'memory' AS kind, id AS key, created_at AS at, json_extract(source, '$.call') AS call, json_extract(source, '$.conversation') AS conversation,
+                CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.client') END AS client
+           FROM memories WHERE CASE WHEN json_valid(source) THEN json_extract(source, '$.session') END IS NOT NULL
+         UNION ALL
+         SELECT 'event', seq, recorded_at, json_extract(detail, '$.call'), json_extract(detail, '$.conversation'), substr(actor, instr(actor, '@') + 1)
+           FROM memory_events WHERE action = 'reinforce' AND json_extract(detail, '$.session') IS NOT NULL`,
+      )
+      .all() as { kind: "memory" | "event"; key: string | number; at: string; call: string | null; conversation: string | null; client: string | null }[];
+    const write = {
+      memory: db.prepare("UPDATE memories SET source = json_set(source, '$.conversation', ?) WHERE id = ?"),
+      event: db.prepare("UPDATE memory_events SET detail = json_set(detail, '$.conversation', ?) WHERE seq = ?"),
+    };
+    let placed = 0;
+    for (const r of rows) {
+      const conversation = r.call ? this.witnessed.get(r.call)?.session : !r.conversation && /^claude/i.test(r.client ?? "") ? this.reportingAt(Date.parse(r.at)) : null;
+      if (!conversation || conversation === r.conversation) continue;
+      write[r.kind].run(conversation, r.key);
+      placed++;
+    }
+    if (placed) await settleKnowledge(this.root);
+  }
+
+  /** The conversation that was reporting at this moment. Null when none was, or more than one. */
+  private reportingAt(at: number): string | null {
+    const then = new Set<string>();
+    for (const w of this.witnessed.values()) if (w.startedAt - SLACK_MS <= at && at <= w.endedAt + SLACK_MS) then.add(w.session);
+    return then.size === 1 ? [...then][0] : null;
+  }
+
+  /** Whether the log of this agent is read here, so what it reports can be placed in its conversation. */
+  places(session: AgentSession): boolean {
+    return this.state === "watching" && session.via === "local" && /^claude/i.test(session.client ?? "");
+  }
+
+  /** The conversation behind a connection, from its earlier calls: a log shows a call only when it is over. */
+  async conversationOf(session: AgentSession): Promise<string | null> {
+    if (!this.places(session)) return null;
+    await this.poll();
+    return this.behind(session.id).conversation;
   }
 
   // ---------------------------------------------------------------- projects
@@ -659,7 +723,7 @@ export class LearningService {
    * asks for the context is just starting, so has nothing to explain.
    */
   async question(session: AgentSession, tool: string, callId: string | null): Promise<string | null> {
-    if (this.state !== "watching" || session.via !== "local" || !/^claude/i.test(session.client ?? "")) return null;
+    if (!this.places(session)) return null;
     await this.poll();
     const thread = this.whoCalls(session.id, callId);
     this.calls.all++;
@@ -678,6 +742,14 @@ export class LearningService {
 
   /** The one that acts behind a connection. Null while more than one does: a subagent shares the connection. */
   private whoCalls(connection: string, callId: string | null): string | null {
+    const known = this.behind(connection);
+    if (callId) known.waiting = [...known.waiting, callId].slice(-20);
+    const [last, other] = [...(this.active.get(known.conversation ?? "") ?? [])].sort(([, a], [, b]) => b - a);
+    return last && !(other && last[1] - other[1] < TOGETHER_MS) ? last[0] : null;
+  }
+
+  /** What is known of a connection, with the calls its log shows by now. */
+  private behind(connection: string): { conversation: string | null; waiting: string[] } {
     const known = this.connections.get(connection) ?? { conversation: null, waiting: [] };
     this.connections.set(connection, known);
     if (this.connections.size > 200) this.connections.delete(this.connections.keys().next().value!);
@@ -686,9 +758,7 @@ export class LearningService {
       if (caller) known.conversation = caller.conversation;
       return !caller;
     });
-    if (callId) known.waiting = [...known.waiting, callId].slice(-20);
-    const [last, other] = [...(this.active.get(known.conversation ?? "") ?? [])].sort(([, a], [, b]) => b - a);
-    return last && !(other && last[1] - other[1] < TOGETHER_MS) ? last[0] : null;
+    return known;
   }
 
   private noteActive(a: AgentAction): void {

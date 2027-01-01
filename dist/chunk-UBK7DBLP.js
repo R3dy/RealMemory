@@ -3,7 +3,7 @@ import {
 } from "./chunk-RZ67X5IQ.js";
 import {
   generateUlid
-} from "./chunk-7YWQGGFB.js";
+} from "./chunk-5F4GBB5T.js";
 
 // src/system-prompt.ts
 function appendToSystemLast(system, block) {

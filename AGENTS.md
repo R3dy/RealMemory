@@ -70,7 +70,7 @@ Commit the rebuilt output with the source change.
 | `bench/learning/` | the learning experiment: real agents, controls, protocol and results |
 | `src/recall-trace.ts` | saved recall traces |
 | `src/activity.ts` | what agents and people did, from traces, the audit log and sessions |
-| `src/knowledge.ts` | Knowledge: rules drawn from memories, and whether the evidence makes each a hunch, a belief or a doubt (`weigh`, `settleKnowledge`) |
+| `src/knowledge.ts` | Knowledge: rules drawn from memories, and whether the evidence makes each a hunch, a belief or a doubt (`weigh`, `settleKnowledge`). Support is counted in conversations (`sessionsBehind`): `source.conversation` and the same field on a `reinforce` event, filled in from the session logs by `LearningService.placeEvidence` (by call id, older ones by time). Without a log it is the connection |
 | `src/evaluation.ts` | Learning Lab paired evaluation on a snapshot |
 | `src/browser/server.ts` | localhost HTTP server, static files, read API |
 | `src/browser/local-api.ts` | studio read endpoints and the guarded command path |

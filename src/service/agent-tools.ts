@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { MemoryStore } from "../store";
 import type { Memory, MemoryType, RelationshipType } from "../types";
-import { storeMemory, relateMemories, deweightMemory, archiveMemory, readAnyMemory, reinforceMemory, ruleText } from "../lifecycle";
+import { storeMemory, relateMemories, deweightMemory, archiveMemory, readAnyMemory, reinforceMemory, ruleText, type Witness } from "../lifecycle";
 import { runRecallTrace, type TraceEntry } from "../recall-trace";
 import type { DbConnection } from "../db/connection";
 import { buildReflexCache, matchCall, decideAction, type InhibitionLevel } from "../reflex";
@@ -31,13 +31,14 @@ export interface AgentSession {
 
 /**
  * A tool the service exposes over MCP. Handlers return the text the agent
- * reads, and note in `given` every memory whose text is in it.
+ * reads, and note in `given` every memory whose text is in it. `callId` is the
+ * id the agent's own tool gave the call, when it sends one.
  */
 export interface AgentTool {
   name: string;
   description: string;
   inputSchema: Tool["inputSchema"];
-  handler: (args: Record<string, unknown>, session: AgentSession, given?: Delivery) => Promise<string>;
+  handler: (args: Record<string, unknown>, session: AgentSession, given?: Delivery, callId?: string | null) => Promise<string>;
 }
 
 /**
@@ -252,17 +253,23 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
     return m;
   };
 
-  /** The session a report or a confirmation counts for. */
-  const evidenceSession = (s: AgentSession) => s.run ?? s.id;
+  /** Whose word a report or a confirmation is: the session, the call, and the conversation if its log shows that already. */
+  const witnessOf = async (s: AgentSession, callId: string | null | undefined): Promise<Witness> => {
+    const conversation = callId ? await opts.learning?.conversationOf(s) : null;
+    return { session: s.run ?? s.id, ...(callId ? { call: callId } : {}), ...(conversation ? { conversation } : {}) };
+  };
 
   const actor = (s: AgentSession) => `agent:${s.profileSlug ?? "agent"}${s.client ? `@${s.client}` : ""}`;
 
   /**
    * What an agent just reported can make the brain believe a rule or doubt one.
-   * It never fails the tool call: the report itself is already stored.
+   * It never fails the tool call: the report itself is already stored. While the
+   * conversation behind it is still to be found, it waits: the agent may have
+   * said the same before, over another connection.
    */
-  const settled = async (): Promise<string[]> => {
+  const settled = async (s: AgentSession, by?: Witness): Promise<string[]> => {
     try {
+      if (by?.call && !by.conversation && opts.learning?.places(s)) return [];
       const { believed } = await settleKnowledge(root);
       return believed.length ? [`Enough separate sessions now show ${believed.join(", ")}, so agents get it as a rule.`] : [];
     } catch {
@@ -411,7 +418,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
       description:
         "Record what you learned so future agents know it: discovery, decision, correction (pass supersedes), preference, lesson, procedure, or checkpoint (a short summary of where the work stands before you stop). Duplicates reinforce the existing memory.",
       inputSchema: zodToInputSchema(reportSchema),
-      handler: async (args, s) => {
+      handler: async (args, s, _given, callId) => {
         const p = reportSchema.parse(args);
         // An answer goes to what the brain learned from session logs, not to a project.
         if (p.explains) {
@@ -427,6 +434,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
         let superseded: Memory | null = null;
         if (p.supersedes) superseded = visible(s, p.supersedes);
         const refType = p.ref ? (/^https?:/.test(p.ref) ? "url" : /^#?\d+$/.test(p.ref) ? "pr" : /^[0-9a-f]{7,40}$/.test(p.ref) ? "commit" : "file") : undefined;
+        const by = await witnessOf(s, callId);
         const before = new Set((db().prepare("SELECT id FROM memories").all() as Array<{ id: string }>).map((x) => x.id));
         const m = await storeMemory(
           store,
@@ -437,7 +445,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
             category,
             tags: [...new Set([...p.tags.map(String), `report:${p.kind}`])].slice(0, 20),
             confidence: kind.confidence,
-            source: { project: project.id, session: evidenceSession(s), ...(p.ref ? { ref: p.ref, refType } : {}) },
+            source: { project: project.id, ...by, ...(p.ref ? { ref: p.ref, refType } : {}) },
             metadata,
           },
           `report:${p.kind}`,
@@ -459,7 +467,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
         if (superseded && superseded.id === m.id) {
           lines.push("Nothing was corrected: the new text states the same thing as the memory it should replace. Report again and say what is different.");
         }
-        lines.push(...(await settled()));
+        lines.push(...(await settled(s, by)));
         if (p.command || p.filePath) lines.push("check_action will now surface this when a matching action comes up.");
         return lines.join("\n");
       },
@@ -575,18 +583,19 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
         const source = visible(s, p.sourceId).id;
         const target = visible(s, p.targetId).id;
         await relateMemories(store, source, target, p.type as RelationshipType, p.reason ?? `linked by ${actor(s)}`, actor(s));
-        return [`Linked [${source}] ${p.type} [${target}].`, ...(await settled())].join("\n");
+        return [`Linked [${source}] ${p.type} [${target}].`, ...(await settled(s))].join("\n");
       },
     },
     {
       name: "reinforce",
       description: "Confirm a memory proved right again (raises its weight). Use instead of reporting the same thing twice.",
       inputSchema: zodToInputSchema(reinforceSchema),
-      handler: async (args, s) => {
+      handler: async (args, s, _given, callId) => {
         const p = reinforceSchema.parse(args);
         const { store } = requireProject(s);
-        const m = await reinforceMemory(store, visible(s, p.id).id, p.reason ?? `confirmed by ${actor(s)}`, actor(s), evidenceSession(s));
-        return [`Reinforced [${m.id}]; weight is now ${m.weight.toFixed(2)}.`, ...(await settled())].join("\n");
+        const by = await witnessOf(s, callId);
+        const m = await reinforceMemory(store, visible(s, p.id).id, p.reason ?? `confirmed by ${actor(s)}`, actor(s), by);
+        return [`Reinforced [${m.id}]; weight is now ${m.weight.toFixed(2)}.`, ...(await settled(s, by))].join("\n");
       },
     },
     {
@@ -598,7 +607,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
         const { store } = requireProject(s);
         const { id } = visible(s, p.id);
         archiveMemory(store, id, p.reason, actor(s));
-        return [`Archived [${id}]. It can be restored in the RealMemory app.`, ...(await settled())].join("\n");
+        return [`Archived [${id}]. It can be restored in the RealMemory app.`, ...(await settled(s))].join("\n");
       },
     },
   ];
