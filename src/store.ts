@@ -1775,6 +1775,45 @@ export class MemoryStore {
   }
 
   /**
+   * The active memories closest to any of `ids`, best first: those most likely
+   * to say the same. Only what this store may read, and not `except`. Compares
+   * the stored embeddings, or the words where there are none. Like recall, it
+   * shows what replaced a memory instead of one that was corrected already: the
+   * replacement can have taken over the same mistake.
+   */
+  nearest(ids: string[], limit: number, except: string[] = []): Memory[] {
+    if (ids.length === 0) return [];
+    const db = this.requireDb();
+    const where = ["m.status = 'active'"];
+    const params: unknown[] = [];
+    this.addScope(where, params, "all", "m.");
+    const readable = where.join(" AND ");
+    const from = db.prepare(`SELECT content, embedding FROM memories WHERE id IN (${ids.map(() => "?").join(",")})`).all(...ids) as Array<Pick<MemoryRow, "content" | "embedding">>;
+    const vectors = from.map((r) => embeddingFromBuffer(r.embedding as unknown as Uint8Array)).filter((v) => v !== null);
+    const rows = db.prepare(`SELECT m.* FROM memories m WHERE ${readable}`).all(...params) as unknown as MemoryRow[];
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    let close: Array<{ row: MemoryRow; relevance: number; matchedBy: "semantic" | "keyword" }>;
+    if (vectors.length > 0) {
+      close = rows.flatMap((row) => {
+        const own = embeddingFromBuffer(row.embedding as unknown as Uint8Array);
+        return own ? [{ row, relevance: Math.max(...vectors.map((v) => cosineSimilarity(v, own))), matchedBy: "semantic" as const }] : [];
+      });
+    } else {
+      const words = buildFtsQuery(from.map((r) => r.content).join(" "));
+      const found = words === "" ? [] : (db
+        .prepare(`SELECT m.id, bm25(memories_fts) AS score FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid WHERE memories_fts MATCH ? AND ${readable}`)
+        .all(words, ...params) as Array<{ id: string; score: number }>);
+      close = found.map((f) => ({ row: byId.get(f.id)!, relevance: -f.score, matchedBy: "keyword" as const }));
+    }
+    const skip = new Set([...ids, ...except]);
+    return this.withCorrections(close, (id) => byId.get(id))
+      .filter((c) => !skip.has(c.row.id))
+      .sort((a, b) => b.relevance - a.relevance)
+      .slice(0, limit)
+      .map((c) => rowToMemory(c.row));
+  }
+
+  /**
    * Give every active memory without an embedding one, and return how many got
    * it. A memory has none when it was stored while no model was available:
    * keyword-only mode, a model that could not be downloaded, an embedding API

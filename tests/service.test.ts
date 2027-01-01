@@ -441,7 +441,9 @@ describe("MCP over HTTP", () => {
       const stop = await said("lesson", "Never drop the parcels table by hand.", { command: "drop table", severity: "safety" });
       for (let i = 0; i < 12; i++) await said("discovery", `Parcel depot number ${i} opens at ${i + 6} in the morning.`);
       const state = await said("checkpoint", "Parcel import works; labels are next.");
-      expect(rows()).toHaveLength(0);
+      // A report shows memories only when it asks about the ones close to what it corrected.
+      expect(rows().map((r) => [r.tool, r.call_id, JSON.parse(r.memories)])).toEqual([["report", "toolu_3", { nearest: [wish] }]]);
+      root.connection().exec("DELETE FROM deliveries");
 
       const answers = [
         ["get_context", await ask("get_context", { task: "parcel depot opening", limit: 3 })],

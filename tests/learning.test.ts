@@ -82,6 +82,90 @@ describe("corrections", () => {
   });
 });
 
+describe("corrections that reach every copy", () => {
+  const QUESTION = "Does any of these still say the old thing?";
+  const shown = (reply: string) => [...reply.slice(reply.indexOf(QUESTION)).matchAll(/^- \[([0-9A-Z]{26})\]/gm)].map((m) => m[1]);
+  const confidence = (id: string) => (root.connection().prepare("SELECT confidence FROM memories WHERE id = ?").get(id) as { confidence: number }).confidence;
+  const learn = async (project: string, content: string) => idIn(await call(project, "report", { kind: "discovery", content }));
+  const point = (id: string, x: number, y: number) =>
+    root.connection().prepare("UPDATE memories SET embedding = ? WHERE id = ?").run(Buffer.from(new Float32Array([x, y]).buffer), id);
+
+  it("shows the five closest to the old memory and asks once; the answer corrects the copies and nothing else", async () => {
+    const old = await learn(a, "The worker runs as a systemd unit.");
+    const copy = await learn(a, "Update the worker with git pull, then restart its systemd unit.");
+    const second = await learn(a, "Logs of the worker are in journalctl, because it is a systemd unit.");
+    const others: string[] = [];
+    for (let i = 0; i < 5; i++) others.push(await learn(a, `Queue number ${i} is read by one worker.`));
+    const elsewhere = await learn(b, "The worker of B runs as a systemd unit too.");
+    point(old, 1, 0);
+    point(copy, 1, 0.1);
+    point(second, 1, 0.2);
+    others.forEach((id, i) => point(id, 1, 1 + i));
+
+    const fix = { kind: "correction", content: "The worker is started by hand. It has no systemd unit." };
+    const reply = await call(a, "report", { ...fix, supersedes: old });
+    const right = idIn(reply);
+    expect(reply).toContain(QUESTION);
+    expect(shown(reply)).toEqual([copy, second, ...others.slice(0, 3)]);
+    expect(reply).not.toContain(elsewhere);
+
+    const before = others.map(confidence);
+    const answer = await call(a, "report", { ...fix, supersedes: [copy, second] });
+    expect(idIn(answer)).toBe(right);
+    for (const id of [copy, second]) expect(answer).toContain(`Weakened the superseded memory [${id}] and linked it as contradicted.`);
+    expect(answer).not.toContain(QUESTION);
+    expect(others.map(confidence)).toEqual(before);
+    const lines = (await call(a, "recall", { query: "how does the worker run", limit: 20 })).split("\n");
+    for (const id of [old, copy, second]) expect(lines.find((l) => l.includes(`[${id}]`))).toContain(`OUTDATED: replaced by ${right}`);
+  });
+
+  it("takes several ids at once, also as text, and asks about what is left", async () => {
+    const one = await learn(a, "Backups run at two.");
+    const two = await learn(a, "The nightly backup starts at two.");
+    const three = await learn(a, "Do not deploy at two, the backup runs then.");
+    const reply = await call(a, "report", { kind: "correction", content: "Backups run at four.", supersedes: `["${one}", "${two}"]` });
+    expect(reply).toContain(`[${one}] and linked`);
+    expect(reply).toContain(`[${two}] and linked`);
+    expect(shown(reply)).toEqual([three]);
+  });
+
+  it("saves and weakens nothing when one of the ids is wrong", async () => {
+    const one = await learn(a, "Backups run at two.");
+    const was = confidence(one);
+    await expect(call(a, "report", { kind: "correction", content: "Backups run at four.", supersedes: [one, "01ARZ3NDEKTSV4RRFFQ69G5FAV"] })).rejects.toThrow("not found");
+    expect(confidence(one)).toBe(was);
+    expect((root.connection().prepare("SELECT COUNT(*) AS c FROM memories").get() as { c: number }).c).toBe(1);
+  });
+
+  it("shows what replaced a close memory, not the corrected one: the same mistake can have moved on", async () => {
+    const old = await learn(a, "The worker runs as a systemd unit.");
+    const done = await learn(a, "The worker runs from branch one, as a systemd unit.");
+    const far = await learn(a, "Invoices are sent on Monday.");
+    const heir = idIn(await call(a, "report", { kind: "correction", content: "Long story about the release. The worker, a systemd unit, now runs from branch two.", supersedes: done }));
+    point(old, 1, 0);
+    point(done, 1, 0.1);
+    point(far, 1, 1);
+    point(heir, 0, 1);
+    const reply = await call(a, "report", { kind: "correction", content: "The worker is started by hand. It has no systemd unit.", supersedes: old });
+    expect(shown(reply)).toEqual([heir, far]);
+  });
+
+  it("goes by words when there are no embeddings", async () => {
+    const old = await learn(a, "The cache lives in Redis.");
+    await learn(a, "Invoices are sent on Monday.");
+    const copy = await learn(a, "Flush Redis to empty the cache.");
+    await learn(b, "B keeps its cache in Redis.");
+    root.connection().exec("UPDATE memories SET embedding = NULL");
+    expect(root.forProject(a).nearest([old], 5).map((m) => m.id)).toEqual([copy]);
+  });
+
+  it("does not ask when nothing was corrected or nothing is close", async () => {
+    const old = idIn(await call(a, "report", { kind: "lesson", content: "The API listens on port 3000." }));
+    expect(await call(a, "report", { kind: "correction", content: "the API listens on port 3000", supersedes: old })).not.toContain(QUESTION);
+    expect(await call(a, "report", { kind: "correction", content: "The API listens on port 4000.", supersedes: old })).not.toContain(QUESTION);
+  });
+});
+
 describe("get_context", () => {
   it("puts corrections first whatever the task, lists nothing twice, and keeps them alive while the project is active", async () => {
     const rule = idIn(await call(a, "report", { kind: "correction", content: "Functions return { rows, n }, never a bare array." }));

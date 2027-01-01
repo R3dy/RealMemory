@@ -1,4 +1,4 @@
-import { MemoryStoreConfig, StoreInput, Memory, MemoryWithRelations, ListQuery, ListResult, ForgetResult, MemoryType, RecallQuery, RecallResult, SearchQuery, SearchResult, RelationshipType, Relationship, UpdatePatch } from './types.js';
+import { MemoryStoreConfig, StoreInput, Memory, MemoryWithRelations, ListQuery, ListResult, ForgetResult, MemoryType, RecallQuery, RecallResult, SearchQuery, SearchResult, RelationshipType, Relationship, UpdatePatch } from './types.cjs';
 
 /**
  * Unified database connection interface — the common shape returned by
@@ -280,6 +280,14 @@ declare class MemoryStore {
      * {@link MemoryNotFoundError} / {@link InvalidConfidenceError} as appropriate.
      */
     update(id: string, patch: UpdatePatch): Promise<Memory>;
+    /**
+     * The active memories closest to any of `ids`, best first: those most likely
+     * to say the same. Only what this store may read, and not `except`. Compares
+     * the stored embeddings, or the words where there are none. Like recall, it
+     * shows what replaced a memory instead of one that was corrected already: the
+     * replacement can have taken over the same mistake.
+     */
+    nearest(ids: string[], limit: number, except?: string[]): Memory[];
     /**
      * Give every active memory without an embedding one, and return how many got
      * it. A memory has none when it was stored while no model was available:

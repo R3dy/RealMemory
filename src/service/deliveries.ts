@@ -4,7 +4,8 @@ import type { AgentSession } from "./agent-tools";
 
 /**
  * Why a memory was in an answer: the section of `get_context` it stood in, how
- * `recall` or `check_action` came to it, or that the agent picked it itself.
+ * `recall` or `check_action` came to it, that the agent picked it itself, or
+ * that it stands close to one the agent just corrected.
  */
 export type DeliveryPart =
   | "corrections"
@@ -19,9 +20,10 @@ export type DeliveryPart =
   | "warned"
   | "considered"
   | "listed"
-  | "opened";
+  | "opened"
+  | "nearest";
 
-/** The tools whose answer can hold a memory. An empty answer from one of them is worth knowing too. */
+/** The tools agents read memories with. An empty answer from one of them is worth knowing too. */
 export const DELIVERING_TOOLS: ReadonlySet<string> = new Set(["get_context", "recall", "check_action", "search", "get_memory"]);
 
 /** What one answer to an agent holds. A tool fills it in while it writes the answer. */

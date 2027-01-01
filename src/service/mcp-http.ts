@@ -218,7 +218,7 @@ export class McpHttpService {
         const callId = callIdOf(request.params._meta);
         const given = new Delivery();
         const answer = await tool.handler(input, session, given, callId);
-        if (DELIVERING_TOOLS.has(tool.name)) {
+        if (DELIVERING_TOOLS.has(tool.name) || Object.keys(given.memories).length > 0) {
           try {
             recordDelivery(this.root.connection(), tool.name, session, callId, given);
           } catch {
