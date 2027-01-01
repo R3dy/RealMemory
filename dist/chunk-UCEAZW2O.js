@@ -645,6 +645,23 @@ var SCHEMA_V9 = `
 ALTER TABLE memories ADD COLUMN last_used_at TEXT;
 UPDATE memories SET last_used_at = updated_at WHERE access_count > 0 OR reinforcement_count > 0;
 `;
+var SCHEMA_V10 = `
+CREATE TABLE IF NOT EXISTS deliveries (
+  id           TEXT PRIMARY KEY,
+  tool         TEXT NOT NULL,
+  session_id   TEXT NOT NULL,
+  run          TEXT,
+  call_id      TEXT,
+  project_id   TEXT,
+  profile_slug TEXT,
+  client       TEXT,
+  trace_id     TEXT,
+  memories     TEXT NOT NULL DEFAULT '{}',
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_deliveries_created ON deliveries(created_at);
+CREATE INDEX IF NOT EXISTS idx_deliveries_call ON deliveries(call_id);
+`;
 var MIGRATIONS = {
   1: SCHEMA_V1,
   2: SCHEMA_V2,
@@ -654,7 +671,8 @@ var MIGRATIONS = {
   6: SCHEMA_V6,
   7: SCHEMA_V7,
   8: SCHEMA_V8,
-  9: SCHEMA_V9
+  9: SCHEMA_V9,
+  10: SCHEMA_V10
 };
 function runMigrations(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS schema_version (

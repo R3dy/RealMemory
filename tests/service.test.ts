@@ -346,6 +346,77 @@ describe("MCP over HTTP", () => {
     expect(getProject(root.connection(), appId)).not.toBeNull();
   });
 
+  describe("which session was shown what", () => {
+    type Row = { tool: string; session_id: string; run: string | null; call_id: string | null; project_id: string; profile_slug: string | null; client: string; trace_id: string | null; memories: string };
+    const rows = () => root.connection().prepare("SELECT * FROM deliveries ORDER BY rowid").all() as Row[];
+    const given = (r: Row) => Object.values(JSON.parse(r.memories) as Record<string, string[]>).flat();
+    /** The ids an agent reads as the head of a memory, not ones quoted inside a text. */
+    const printed = (answer: string) => [...answer.matchAll(/^(?:- |\s+- linked \([^)]*\): |(?:WARN|BLOCK): )\[(\w{26})\]/gm)].map((m) => m[1]);
+
+    it("records exactly the memories each answer held, for the session and call that got them", async () => {
+      const a = await connect(`${localUrl}/mcp/${appId}?profile=maintainer&run=run-aaaaaaaa`, localToken(), "claude-code");
+      let n = 0;
+      const ask = async (name: string, args: Record<string, unknown>) => text(await a.callTool({ name, arguments: args, _meta: { "claudecode/toolUseId": `toolu_${++n}` } }));
+      const said = async (kind: string, content: string, more = {}) => /\[(\w{26})\]/.exec(await ask("report", { kind, content, ...more }))![1];
+
+      const wish = await said("preference", "Keep answers about parcels short.");
+      const wrong = await said("discovery", "Parcels are weighed in pounds.");
+      const fix = await said("correction", "Parcels are weighed in grams.", { supersedes: wrong });
+      const way = await said("procedure", "To release parcels, tag the commit and run the release script.");
+      const stop = await said("lesson", "Never drop the parcels table by hand.", { command: "drop table", severity: "safety" });
+      for (let i = 0; i < 12; i++) await said("discovery", `Parcel depot number ${i} opens at ${i + 6} in the morning.`);
+      const state = await said("checkpoint", "Parcel import works; labels are next.");
+      expect(rows()).toHaveLength(0);
+
+      const answers = [
+        ["get_context", await ask("get_context", { task: "parcel depot opening", limit: 3 })],
+        ["get_context", await ask("get_context", {})],
+        ["recall", await ask("recall", { query: "how are parcels weighed" })],
+        ["check_action", await ask("check_action", { action: "clean up parcels", command: "drop table parcels" })],
+        ["search", await ask("search", { types: ["codebase_fact"], limit: 4 })],
+      ] as const;
+      const got = rows();
+      expect(got.map((r) => r.tool)).toEqual(answers.map(([tool]) => tool));
+      answers.forEach(([, answer], i) => {
+        expect(printed(answer).length).toBeGreaterThan(0);
+        expect([...given(got[i])].sort()).toEqual(printed(answer).sort());
+      });
+
+      const context = JSON.parse(got[0].memories);
+      expect(context).toMatchObject({ preferences: [wish], ways: [way], recent: expect.arrayContaining([state]), corrections: expect.arrayContaining([fix, stop]) });
+      expect(context.relevant).toHaveLength(3);
+      // the saved recall behind it ranked more than the agent was shown
+      const trace = root.connection().prepare("SELECT selected FROM recall_traces WHERE id = ?").get(got[0].trace_id) as { selected: string };
+      expect(JSON.parse(trace.selected).length).toBeGreaterThan(3);
+      expect(JSON.parse(got[3].memories).warned).toEqual([stop]);
+
+      await ask("get_memory", { id: state });
+      const last = rows().at(-1)!;
+      expect(JSON.parse(last.memories)).toEqual({ opened: [state] });
+      const session = root.connection().prepare("SELECT id FROM agent_sessions").get() as { id: string };
+      expect(last).toMatchObject({ session_id: session.id, run: "run-aaaaaaaa", call_id: `toolu_${n}`, project_id: appId, profile_slug: "maintainer", client: "claude-code 1.0.0", trace_id: null });
+      await a.close();
+    });
+
+    it("records an answer that held nothing, and no row for a call that failed", async () => {
+      const c = await connect(`${localUrl}/mcp/${otherId}`, localToken());
+      await c.callTool({ name: "recall", arguments: { query: "anything at all" } });
+      await c.callTool({ name: "get_memory", arguments: { id: "01AAAAAAAAAAAAAAAAAAAAAAAA" } });
+      expect(rows().map((r) => [r.tool, r.memories, r.call_id])).toEqual([["recall", "{}", null]]);
+      await c.close();
+    });
+
+    it("still answers the agent when the record can't be written", async () => {
+      const c = await connect(`${localUrl}/mcp/${appId}`, localToken());
+      await c.callTool({ name: "report", arguments: { kind: "discovery", content: "Parcels are weighed in grams." } });
+      root.connection().exec("DROP TABLE deliveries");
+      const r = await c.callTool({ name: "recall", arguments: { query: "parcels weighed" } });
+      expect(r.isError).toBeFalsy();
+      expect(text(r)).toContain("grams");
+      await c.close();
+    });
+  });
+
   describe("rules", () => {
     const SAID = "Rebuild the search index after every import.";
     const open: Client[] = [];
