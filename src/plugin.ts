@@ -1735,6 +1735,9 @@ export default async function realmemoryPlugin(
             { ran: decayRan, intervalHours },
             state.sessionId ?? undefined,
           );
+          // Memories stored while no model was available get their embedding.
+          // A failing model must not stop the rest.
+          await store.embedMissing().catch((e: unknown) => log("warn", `Embedding repair failed: ${e instanceof Error ? e.message : String(e)}`));
           // Always run dedupPass (it's bounded and idempotent).
           await store.dedupPass();
           // If maybeDecay didn't run (rate-limited), still record bloat ratio.

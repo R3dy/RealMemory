@@ -24,7 +24,8 @@ export function computeWeight(
  * What comes first in recall: how well a memory fits the question, and only
  * then how much it is used. Weight counts softly, because multiplying by it in
  * full let a few often-used memories push out the one that answers the
- * question, and every such recall raised their weight again.
+ * question, and every such recall raised their weight again. Softer still
+ * (0.1) did not put the best memory first more often in a blind test.
  */
 export function recallScore(relevance: number, weight: number): number {
   return clamp01(relevance) * clamp01(weight) ** 0.3;

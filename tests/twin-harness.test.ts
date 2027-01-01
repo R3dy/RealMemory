@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -25,13 +26,19 @@ describe("twin harness (synthetic-self Phase 10 Gate 2)", () => {
     // Run the harness against the sample stream. Use the built dist (the
     // harness imports from dist/). This is a smoke test — it proves the
     // plumbing exists and the comparison is reproducible.
+    const home = mkdtempSync(join(tmpdir(), "realmemory-twin-home-"));
     const output = execFileSync("node", [twinScript], {
       cwd: repoRoot,
+      env: { ...process.env, HOME: home, USERPROFILE: home },
       encoding: "utf-8",
       timeout: 30000,
       stdio: ["ignore", "pipe", "pipe"],
     });
     expect(output).toContain("verdict: PASS");
+    // Its two stores are its own. It once opened the default one, the user's
+    // memories, and left its sample tasks there.
+    expect(existsSync(join(home, ".opencode"))).toBe(false);
+    rmSync(home, { recursive: true, force: true });
     expect(output).toContain("frozen traits:");
     expect(output).toContain("drifting traits:");
     // The drifting install should show at least one trait moved off baseline.

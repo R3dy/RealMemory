@@ -21,7 +21,7 @@ import {
   recordLandsOutcome,
   resetProbeForSession,
   resolveHostVersion
-} from "./chunk-4WKFBIAC.js";
+} from "./chunk-QYV4CDEO.js";
 import {
   inferDomainFromPath,
   isSustainedNegative,
@@ -40,7 +40,7 @@ import {
   callSummaryProvider,
   formatRecallResults,
   parseSummarizationResponse
-} from "./chunk-WZWCAC27.js";
+} from "./chunk-LZA25L5H.js";
 import "./chunk-B5S5KXU7.js";
 import "./chunk-KPO2CCMU.js";
 import {
@@ -1681,6 +1681,7 @@ async function realmemoryPlugin(ctx) {
             { ran: decayRan, intervalHours },
             state.sessionId ?? void 0
           );
+          await store.embedMissing().catch((e) => log("warn", `Embedding repair failed: ${e instanceof Error ? e.message : String(e)}`));
           await store.dedupPass();
           await store.recordMetric("memory_bloat_ratio", await store.getBloatRatio());
           const brainConfig = state.config;

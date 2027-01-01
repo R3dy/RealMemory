@@ -1,4 +1,4 @@
-import { MemoryStoreConfig, StoreInput, Memory, MemoryWithRelations, ListQuery, ListResult, ForgetResult, MemoryType, RecallQuery, RecallResult, SearchQuery, SearchResult, RelationshipType, Relationship, UpdatePatch } from './types.js';
+import { MemoryStoreConfig, StoreInput, Memory, MemoryWithRelations, ListQuery, ListResult, ForgetResult, MemoryType, RecallQuery, RecallResult, SearchQuery, SearchResult, RelationshipType, Relationship, UpdatePatch } from './types.cjs';
 
 /**
  * Unified database connection interface — the common shape returned by
@@ -277,6 +277,16 @@ declare class MemoryStore {
      * {@link MemoryNotFoundError} / {@link InvalidConfidenceError} as appropriate.
      */
     update(id: string, patch: UpdatePatch): Promise<Memory>;
+    /**
+     * Give every active memory without an embedding one, and return how many got
+     * it. A memory has none when it was stored while no model was available:
+     * keyword-only mode, a model that could not be downloaded, an embedding API
+     * that was down. Recall by meaning cannot judge such a memory, so this runs
+     * in the background on every install. If the model itself failed to load, that
+     * is tried again first. Does nothing in keyword-only mode. Stops after three
+     * failures in a row. Throws when some are left, so the caller can say why.
+     */
+    embedMissing(): Promise<number>;
     /**
      * Read a key from the durable `meta` key-value table. Returns `null` when
      * the key has never been set. Used for rate-limiting and persisted settings
