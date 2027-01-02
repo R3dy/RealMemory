@@ -212,8 +212,7 @@ describe("a live store", () => {
 describe("the Knowledge map", () => {
   const dots = (n: number, topics: number, every = 1) =>
     Array.from({ length: n }, (_, i) => ({ id: `m${i}`, topic: i % every ? "big" : `t${i % topics}`, createdAt: new Date(1_700_000_000_000 + i * 1000).toISOString() }));
-  const rule = (i: number, layer: "belief" | "doubt" | "hunch", rests: string[]) => ({ key: `k${i}`, layer, shape: "rule" as const, code: `K-${i}`, title: `rule ${i}`, sessions: 2, rests });
-  const lesson = (i: number, sessions: number) => ({ key: `l${i}`, layer: "belief" as const, shape: "lesson" as const, code: "", title: `lesson ${i}`, sessions, rests: [] });
+  const rule = (i: number, layer: "belief" | "doubt" | "hunch", rests: string[]) => ({ key: `k${i}`, layer, code: `K-${i}`, title: `rule ${i}`, sessions: 2, rests });
 
   const cases = {
     "an empty store": { nodes: [], memories: [] },
@@ -222,7 +221,7 @@ describe("the Knowledge map", () => {
     "many small topics": { nodes: [rule(1, "doubt", ["m0"]), rule(2, "hunch", ["m41", "m83"])], memories: dots(530, 42) },
     "more rules than fit in a row": { nodes: Array.from({ length: 40 }, (_, i) => rule(i, i % 2 ? "belief" : "hunch", [`m${i % 5}`])), memories: dots(300, 9, 3) },
     "a rule whose memories are gone": { nodes: [rule(1, "hunch", ["deleted"])], memories: dots(5, 2) },
-    "many lessons": { nodes: Array.from({ length: 60 }, (_, i) => lesson(i, 1 + i * 3)), memories: dots(3000, 20) },
+    "a big store": { nodes: Array.from({ length: 60 }, (_, i) => rule(i, "belief", [`m${i * 40}`])), memories: dots(3000, 20) },
   };
 
   for (const width of [280, 358, 726, 1100])
@@ -262,16 +261,20 @@ describe("the Knowledge map", () => {
   });
 });
 
-describe("the demo's rules", () => {
+describe("what the demo knows", () => {
   it("follow from the demo's own memories, with one of each kind to show", () => {
     const rules = demoRules(MEMORIES, EDGES);
-    expect(rules.map((k) => k.standing?.stand)).toEqual(["belief", "belief", "doubt", "hunch", "hunch"]);
+    expect(rules.map((k) => k.standing?.stand)).toEqual(["belief", "belief", "doubt", "hunch"]);
     const ids = new Set(MEMORIES.map((m) => m.id));
     for (const k of rules) {
       expect(k.sourceIds.every((id) => ids.has(id))).toBe(true);
       const sessions = new Set(k.sourceIds.map((id) => MEMORIES.find((m) => m.id === id)?.source?.session)).size;
       expect(k.standing?.sessions).toBe(sessions);
       expect(k.standing?.against.length ?? 0).toBe(k.standing?.stand === "doubt" ? 1 : 0);
+      // like the real one: it connects different memories, and one of them says the cause
+      expect(new Set(k.evidence.filter((e) => e.role === "supports").map((e) => e.memoryId)).size).toBeGreaterThanOrEqual(2);
+      const cause = k.evidence.find((e) => e.role === "cause")!;
+      expect(MEMORIES.find((m) => m.id === cause.memoryId)?.content).toContain(cause.note);
     }
   });
 });

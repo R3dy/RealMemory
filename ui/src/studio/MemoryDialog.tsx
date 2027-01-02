@@ -13,7 +13,7 @@ import { fmtTime } from './systems';
 
 type Action = 'reinforce' | 'deweight' | 'archive' | 'restore' | 'purge' | 'relate' | null;
 
-/** What the brain makes of a rule this memory belongs to. */
+/** What the brain makes of the knowledge this memory belongs to. */
 const RULE_STATUS: Record<string, string> = { active: 'believed', candidate: 'hunch', needs_review: 'in doubt', superseded: 'replaced', rejected: 'wrong', retired: 'no longer used' };
 const SOURCE_LABEL: Record<string, string> = { session: 'Session', ref: 'Reference', refType: 'Reference type' };
 
@@ -232,7 +232,7 @@ function MemoryDialogInner({ id, onClose }: { id: string | null; onClose: () => 
           )}
           {rec.data && rec.data.knowledge.length > 0 && (
             <section>
-              <h3>Rules it supports</h3>
+              <h3>Knowledge it is part of</h3>
               <ul className="mm-links">
                 {rec.data.knowledge.map((k) => (
                   <li key={k.id}>

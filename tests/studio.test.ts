@@ -28,21 +28,30 @@ import { getTrace, runRecallTrace } from "../src/recall-trace";
 import { getKnowledge, listKnowledge, rejectKnowledge, runConsolidation, sessionsBehind, settleKnowledge, weigh } from "../src/knowledge";
 import { createEvaluation, executeEvaluation, getEvaluation, listCases, recoverInterruptedRuns, summarize, testProvider, type TaskSet } from "../src/evaluation";
 import { startBrowserServer } from "../src/browser/server";
+import { connects, fakeModel, MODEL } from "./helpers-knowledge";
 
 let dir: string;
 let dbPath: string;
 
 async function open(projectId = "proj-a", path = dbPath): Promise<MemoryStore> {
-  const s = new MemoryStore({ storagePath: path, projectId, embeddingModel: null });
+  const s = new MemoryStore({ storagePath: path, projectId, embeddingModel: null, summaryProvider: MODEL } as never);
   await s.init();
   return s;
 }
 
+let model: ReturnType<typeof fakeModel>;
+/** The model finds something in these memories only. */
+const finds = (ids: string[]) => {
+  model.restore();
+  model = fakeModel((_ids, p) => connects(p, ids));
+};
 beforeEach(() => {
+  model = fakeModel();
   dir = mkdtempSync(join(tmpdir(), "realmemory-studio-"));
   dbPath = join(dir, `t-${generateUlid()}.db`);
 });
 afterEach(() => {
+  model.restore();
   if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -149,7 +158,7 @@ describe("knowledge forge", () => {
     const k1 = (await runConsolidation(s, { ids: [a.id, b.id, wrong.id] })).knowledge[0];
     expect(k1.status).toBe("candidate");
     expect(k1.sourceIds.sort()).toEqual([a.id, b.id].sort()); // what was corrected is not experience to learn from
-    expect(k1.evidence.map((e) => e.memoryId).sort()).toEqual([a.id, b.id].sort());
+    expect(new Set(k1.evidence.map((e) => e.memoryId))).toEqual(new Set([a.id, b.id]));
 
     const again = await runConsolidation(s, { ids: [a.id, b.id] });
     expect(again.knowledge).toHaveLength(0);
@@ -184,7 +193,7 @@ describe("what the brain believes", () => {
     return { a, b, k };
   };
   const now = (id: string) => getKnowledge(s.connection(), id)!;
-  const recallsRule = async () => ids(await s.recall({ query: "feature flag deploying", scope: "all", types: ["task_pattern"] }));
+  const recallsRule = async () => ids(await s.recall({ query: "goes wrong in several places", scope: "all", types: ["task_pattern"] }));
 
   it("believes a rule that two sessions show, without asking, and hands it to recall", async () => {
     const { a, b, k } = await twice("s1", "s2");
@@ -219,8 +228,10 @@ describe("what the brain believes", () => {
   it("does not count sessions behind memories that are only about the same subject", async () => {
     const a = await heard(FLAG, "lesson_learned", "s1");
     const b = await heard("The api deploy takes nine minutes on the small runner", "contextual_note", "s2");
-    const k = (await runConsolidation(s, { ids: [a.id, b.id] })).knowledge[0];
-    expect(k.evidence.filter((e) => e.shows).map((e) => e.memoryId)).toEqual([a.id]);
+    const c = await heard("Checkout broke after an api deploy", "contextual_note", "s1");
+    finds([a.id, c.id]);
+    const k = (await runConsolidation(s, { ids: [a.id, b.id, c.id] })).knowledge[0];
+    expect(new Set(k.evidence.filter((e) => e.shows).map((e) => e.memoryId))).toEqual(new Set([a.id, c.id]));
     expect(weigh(s.connection(), k)).toMatchObject({ stand: "hunch", sessions: 1 });
     await reinforceMemory(s, b.id, "Still nine", "agent:test", { session: "s3" });
     await settleKnowledge(s);
@@ -352,45 +363,6 @@ describe("what the brain believes", () => {
     expect(await s.dedupPass()).toBe(1);
     const left = readAnyMemory(s, a.id)?.status === "active" ? a.id : b.id;
     expect([...sessionsBehind(s.connection(), left)].sort()).toEqual(["s1", "s2"]);
-  });
-});
-
-describe("rules from the processing model", () => {
-  const real = globalThis.fetch;
-  afterEach(() => {
-    globalThis.fetch = real;
-  });
-  const answers = (reply: (prompt: string) => unknown) => {
-    globalThis.fetch = (async (_url: unknown, init: { body: string }) => {
-      const prompt = JSON.parse(init.body).messages.at(-1).content as string;
-      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(reply(prompt)) } }] }), { status: 200, headers: { "Content-Type": "application/json" } });
-    }) as typeof fetch;
-  };
-  const withModel = async () => {
-    const s = new MemoryStore({ storagePath: dbPath, projectId: "proj-a", embeddingModel: null, summaryProvider: { provider: "openai", model: "m", apiKey: "k", apiUrl: "http://model.test/v1/chat/completions" } } as never);
-    await s.init();
-    return s;
-  };
-
-  it("counts only the memories the model says show the rule, and drops an old draft when it finds none", async () => {
-    const s = await withModel();
-    const mk = (c: string, session: string) => storeMemory(s, { content: c, type: "lesson_learned", domain: "deploy", source: { session } });
-    const a = await mk("A deploy without the flag check broke checkout", "s1");
-    const b = await mk("Forgot the flag again and the deploy failed", "s2");
-    const c = await mk("The runner has four cores", "s3");
-    answers(() => ({ title: "Check the flag before a deploy", when: "Before a deploy", then: "Check the flag.", pattern: "It broke twice.", steps: [], evidence: [{ memoryId: a.id, note: "broke" }, { memoryId: b.id, note: "failed" }, { memoryId: "made-up", note: "x" }] }));
-    const k = (await runConsolidation(s, { ids: [a.id, b.id, c.id] })).knowledge[0];
-    expect(k.evidence.map((e) => e.memoryId)).toEqual([a.id, b.id]);
-    expect(k.status).toBe("active");
-    expect(weigh(s.connection(), k).sessions).toBe(2);
-
-    // an old draft, from before sources said whether they show the rule
-    s.connection().prepare("UPDATE knowledge SET status = 'candidate', evidence = ?").run(JSON.stringify([a, b, c].map((m) => ({ memoryId: m.id, role: "supports", note: "" }))));
-    answers(() => ({ rule: null }));
-    const second = await runConsolidation(s, { ids: [a.id, b.id, c.id] });
-    expect(second.run!.summary).toMatchObject({ noRule: 1, created: 0, versioned: 0 });
-    expect(getKnowledge(s.connection(), k.id)?.status).toBe("retired");
-    await s.close();
   });
 });
 

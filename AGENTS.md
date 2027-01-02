@@ -70,7 +70,7 @@ Commit the rebuilt output with the source change.
 | `bench/learning/` | the learning experiment: real agents, controls, protocol and results |
 | `src/recall-trace.ts` | saved recall traces |
 | `src/activity.ts` | what agents and people did, from traces, the audit log and sessions |
-| `src/knowledge.ts` | Knowledge: rules drawn from memories, and whether the evidence makes each a hunch, a belief or a doubt (`weigh`, `settleKnowledge`). Support is counted in conversations (`sessionsBehind`): `source.conversation` and the same field on a `reinforce` event, filled in from the session logs by `LearningService.placeEvidence` (by call id, older ones by time). Without a log it is the connection |
+| `src/knowledge.ts` | Knowledge: one true statement that explains several different things that happened, and whether the evidence makes it a hunch, a belief or a doubt (`weigh`, `settleKnowledge`). Repetition is never knowledge, however often: a mistake that repeats is a lesson (`src/learning/`, the Learning page) and only material for it. `workOut` asks the processing model, needs the cause quoted from a memory, and decides by two of three, both for finding it and for not refuting it, because one answer of a model is a coin toss; without a model nothing is worked out. Knowledge in doubt because of a correction is looked at once more together with that correction (`secondLooks`), and is reworded or retired; with fewer than two uncorrected memories left it goes without a question (`endCorrected`). `kind: explanation` marks it, anything else is an old when/then rule that gets one more look. Lessons keep their sessions in `metadata.seenIn`. Support is counted in conversations (`sessionsBehind`): `source.conversation` and the same field on a `reinforce` event, filled in from the session logs by `LearningService.placeEvidence` (by call id, older ones by time). Without a log it is the connection |
 | `src/evaluation.ts` | Learning Lab paired evaluation on a snapshot |
 | `src/browser/server.ts` | localhost HTTP server, static files, read API |
 | `src/browser/local-api.ts` | studio read endpoints and the guarded command path |
@@ -211,7 +211,7 @@ project. `get_context` returns them; SOUL.md is generated from them.
 
 | Tool | What it does |
 |---|---|
-| `get_context` | Project, profile, rules (preferences, rules the brain believes), and the memories most relevant to the task. Call first. |
+| `get_context` | Project, profile, preferences, what the brain worked out (Knowledge), and the memories most relevant to the task. Call first. |
 | `recall` | Ranked recall for a question, saved as a recall trace. |
 | `report` | Record what was learned. `kind`: discovery, decision, correction (`supersedes`, one id or a list, links and deweights each old memory; the answer then shows the five memories nearest to the old one (`MemoryStore.nearest`) and asks once whether they still say it), preference, lesson (optional `command`/`filePath` for check_action), procedure, checkpoint. Duplicates reinforce. |
 | `check_action` | allow, warn or block for a planned command or file edit, from stored lessons (the old reflex layer). |

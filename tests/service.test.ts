@@ -29,6 +29,7 @@ import { BLOCK_BEGIN, BLOCK_END, mergeManagedBlock, writeInstructionFiles } from
 import { McpHttpService } from "../src/service/mcp-http";
 import { createAgentTools, type AgentSession } from "../src/service/agent-tools";
 import { getKnowledge, runConsolidation } from "../src/knowledge";
+import { connects, fakeModel, MODEL } from "./helpers-knowledge";
 
 let dir: string;
 let prevHome: string | undefined;
@@ -50,7 +51,7 @@ afterEach(() => {
 });
 
 async function openRoot(): Promise<MemoryStore> {
-  const s = new MemoryStore({ storagePath: join(dir, "data.db"), embeddingModel: null, browseAllProjects: true, autoStartBrowser: false });
+  const s = new MemoryStore({ storagePath: join(dir, "data.db"), embeddingModel: null, browseAllProjects: true, autoStartBrowser: false, summaryProvider: MODEL } as never);
   await s.init();
   return s;
 }
@@ -494,7 +495,7 @@ describe("MCP over HTTP", () => {
     });
   });
 
-  describe("rules", () => {
+  describe("knowledge", () => {
     const SAID = "Rebuild the search index after every import.";
     const open: Client[] = [];
     const agent = async (run?: string) => {
@@ -505,33 +506,36 @@ describe("MCP over HTTP", () => {
     afterEach(async () => {
       for (const c of open.splice(0)) await c.close();
     });
-    /** A rule that one session showed twice, so it is still a hunch. */
+    const KNOWN = "An import leaves the search index as it was. That is why new products cannot be found, and sold ones can. Rebuilding the index after the import ends both.";
+    /** Worked out from one session only, so it is still a hunch. */
     const hunch = async (run: string) => {
       const say = await agent(run);
       await say("report", { kind: "lesson", content: SAID });
       await say("report", { kind: "discovery", content: SAID });
       const ids = (root.connection().prepare("SELECT id FROM memories").all() as Array<{ id: string }>).map((x) => x.id);
-      return (await runConsolidation(root.forProject(appId), { ids })).knowledge[0];
+      const model = fakeModel((_ids, p) => connects(p, undefined, { knowledge: KNOWN }));
+      return (await runConsolidation(root.forProject(appId), { ids }).finally(model.restore)).knowledge[0];
     };
 
-    it("gives agents a rule once, as soon as a second session shows it, and lets them use it by its code", async () => {
+    it("gives agents what it knows once, as soon as a second session is behind it, and lets them use it by its code", async () => {
       const k = await hunch("run-aaaaaaaa");
       expect(k.status).toBe("candidate");
       const other = await agent("run-bbbbbbbb");
-      expect(await other("get_context", {})).not.toContain("rule K-");
-      expect(await other("report", { kind: "lesson", content: SAID })).toContain(`Enough separate sessions now show ${k.code}`);
+      expect(await other("get_context", {})).not.toContain("knowledge K-");
+      expect(await other("report", { kind: "lesson", content: SAID })).toContain(`Enough separate sessions are now behind ${k.code}`);
 
       const context = await other("get_context", { task: "import a catalogue and rebuild the search index" });
-      expect(context.split(SAID).length - 1).toBeGreaterThan(0);
-      expect(context.split(`rule ${k.code}`).length - 1).toBe(1);
+      expect(context).toContain("## Knowledge");
+      expect(context.split(KNOWN).length - 1).toBe(1);
+      expect(context.split(`knowledge ${k.code}`).length - 1).toBe(1);
       expect(context.split(k.memoryId ?? getKnowledge(root.connection(), k.id)!.memoryId!).length - 1).toBe(1);
-      expect(context).toContain(`, rule ${k.code}, seen in 2 sessions)`);
-      expect(await other("recall", { query: "rebuild search index", types: ["task_pattern"] })).toContain(`rule ${k.code}`);
+      expect(context).toContain(`, knowledge ${k.code}, from 2 sessions)`);
+      expect(await other("recall", { query: "rebuild search index", types: ["task_pattern"] })).toContain(`knowledge ${k.code}`);
       expect(JSON.parse(await other("get_memory", { id: k.code })).memory.type).toBe("task_pattern");
 
       // correcting the rule by its code takes it away from the next agent
       expect(await other("report", { kind: "correction", content: "The import rebuilds the search index by itself.", supersedes: k.code })).toContain("linked it as contradicted");
-      expect(await (await agent("run-cccccccc"))("get_context", {})).not.toContain("rule K-");
+      expect(await (await agent("run-cccccccc"))("get_context", {})).not.toContain("knowledge K-");
       expect(getKnowledge(root.connection(), k.id)?.status).toBe("needs_review");
     });
 

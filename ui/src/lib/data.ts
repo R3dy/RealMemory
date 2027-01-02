@@ -670,6 +670,22 @@ export const DEMO_CORRECTION_ID = '01DEMQCRRECT10N000000000M1';
     DEMO_EDGES.push({ id: 'demo-correction', source: DEMO_CORRECTION_ID, target: corrected.id, type: 'contradicts', createdAt: at });
   }
 }
+/** A second thing that one session ran into, so the Knowledge map can show a hunch: two memories, one session. */
+{
+  const disputed = new Set(DEMO_EDGES.filter((e) => e.type === 'contradicts').map((e) => e.target));
+  const busy = DEMO_MEMORIES.find((m) => m.status === 'active' && !disputed.has(m.id) && m.content.includes('Assumed recalling memories by tag alone'));
+  if (busy) {
+    DEMO_MEMORIES.push({
+      ...busy,
+      id: '01DEMQSAMESESS10N0000000M1',
+      content: 'A question about one project came back with notes from three other projects that share its tag.',
+      type: 'contextual_note',
+      accessCount: 1,
+      reinforcementCount: 0,
+      metadata: {},
+    });
+  }
+}
 const DEMO_METRICS: Metric[] = buildMetrics();
 
 // Live datasets are mutated IN PLACE (see swapDataset) so every existing

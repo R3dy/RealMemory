@@ -1,7 +1,7 @@
 /**
  * Where everything goes on the Knowledge map: what the brain believes on top,
  * then what it doubts and suspects, then the memories, one dot each, grouped by
- * topic. A rule stands above the memories it rests on. Pure, so a test can
+ * topic. What it knows stands above the memories it rests on. Pure, so a test can
  * check that nothing overlaps, leaves the map or goes missing.
  */
 
@@ -10,9 +10,7 @@ export type Layer = 'belief' | 'doubt' | 'hunch';
 export interface MapNode {
   key: string;
   layer: Layer;
-  /** A rule drawn from memories, or a lesson drawn from commands that failed. */
-  shape: 'rule' | 'lesson';
-  /** Short name on the map (K-002). Lessons have none. */
+  /** Short name on the map (K-002). */
   code: string;
   title: string;
   sessions: number;
@@ -69,9 +67,6 @@ const EDGE = 24;
 /** From the last row of a topic to the next block: its name, its count and some air. */
 const LABEL = 58;
 
-/** How big a lesson is drawn: more sessions, bigger, with a limit so none crowds the rest. */
-export const lessonRadius = (sessions: number) => Math.min(15, 4 + Math.sqrt(Math.max(1, sessions)) * 2);
-
 export function layoutKnowledge(nodes: MapNode[], memories: MapDot[], width: number): MapLayout {
   const narrow = width < 620;
   const rested = new Set(nodes.flatMap((n) => n.rests));
@@ -118,7 +113,7 @@ export function layoutKnowledge(nodes: MapNode[], memories: MapDot[], width: num
     under = last;
   }
 
-  // --- rules and lessons, layer by layer
+  // --- what it knows, layer by layer
   const placed: PlacedNode[] = [];
   const layers: LayerBox[] = [];
   let y = 0;
@@ -129,7 +124,6 @@ export function layoutKnowledge(nodes: MapNode[], memories: MapDot[], width: num
     const top = y;
     y += HEAD;
     const rules = own
-      .filter((n) => n.shape === 'rule')
       .map((n) => {
         const xs = n.rests.flatMap((id) => spots.get(id)?.x ?? []);
         return { n, x: xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : width / 2 };
@@ -143,28 +137,13 @@ export function layoutKnowledge(nodes: MapNode[], memories: MapDot[], width: num
       for (const o of row) placed.push({ ...o.n, x: o.x, y: y + 20, r: 10 });
       y += ROW;
     }
-    let lx = 0;
-    let used = false;
-    for (const n of own.filter((o) => o.shape === 'lesson').sort((a, b) => b.sessions - a.sessions || a.key.localeCompare(b.key))) {
-      const r = lessonRadius(n.sessions);
-      // every lesson is at least 28 px wide to tap
-      const w = Math.max(28, 2 * r + 8);
-      if (used && lx + w > width) {
-        lx = 0;
-        y += 40;
-      }
-      placed.push({ ...n, x: lx + w / 2, y: y + 18, r });
-      lx += w;
-      used = true;
-    }
-    if (used) y += 44;
     if (!own.length) y += 10;
     layers.push({ layer, count: own.length, y: top, bottom: y });
     y += 14;
   }
 
   // --- memories
-  const memoriesY = y + (rules(placed) ? 26 : 6);
+  const memoriesY = y + (placed.length ? 26 : 6);
   // room above the dots for the arc from a correction to what it corrects
   const dotsTop = memoriesY + HEAD + 24;
   const dots = new Map([...spots].map(([id, p]) => [id, { x: p.x, y: dotsTop + p.y }]));
@@ -172,8 +151,6 @@ export function layoutKnowledge(nodes: MapNode[], memories: MapDot[], width: num
   const dotsBottom = dotsTop + under;
   return { width, height: memories.length ? dotsBottom + 42 : memoriesY + HEAD, nodes: placed, layers, topics, dots, dotRadius: pitch * 0.36, memoriesY, dotsTop, dotsBottom };
 }
-
-const rules = (nodes: PlacedNode[]) => nodes.some((n) => n.shape === 'rule');
 
 /** The nearest dot to a point, within reach of a finger or a mouse. */
 export function dotAt(layout: MapLayout, x: number, y: number, reach: number): string | null {

@@ -207,7 +207,7 @@ function Upkeep({ status }: { status: ServiceStatus | null | undefined }) {
   const every = up.intervalHours * 3_600_000;
   const since = last ? now - Date.parse(last.finishedAt) : 0;
   const hours = Math.max(0, (every - since) / 3_600_000);
-  const did = last ? `Last one ${ago(last.finishedAt)}: ${last.errors.length ? `${plural(last.errors.length, 'step', 'steps')} failed, ` : ''}merged ${plural(last.duplicatesMerged, 'duplicate', 'duplicates')}, formed or reworded ${plural(last.rulesFormed, 'rule', 'rules')}.` : 'It has not run yet.';
+  const did = last ? `Last one ${ago(last.finishedAt)}: ${last.errors.length ? `${plural(last.errors.length, 'step', 'steps')} failed, ` : ''}merged ${plural(last.duplicatesMerged, 'duplicate', 'duplicates')}, worked out or reworded ${plural(last.rulesFormed, 'thing', 'things')}.` : 'It has not run yet.';
   return (
     <Link to="/settings" className="hl-gauge">
       <Gauge value={up.enabled && last ? Math.min(1, since / every) : null} red={!!last?.errors.length} label={up.enabled ? 'until the next clean-up' : 'Clean-up is off'} note={did}>
