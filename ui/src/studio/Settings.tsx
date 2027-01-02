@@ -325,14 +325,14 @@ function useSwitches(cur: PublicSettings | null, st: ServiceStatus | null, refre
       { id: 'meaning', name: 'Meaning', more: 'search', on: cur.embedding.mode !== 'off', state: cur.embedding.mode === 'off' ? 'Keywords only' : undefined, flip: () => setAsk('meaning') },
       {
         id: 'rules',
-        name: 'Rules',
+        name: 'Knowledge',
         more: 'by model',
         on: ready && cur.maintenance.enabled && cur.maintenance.useModel,
         state: ready ? undefined : 'No model',
         flip: () => {
           if (!ready) return goTo('models');
           if (!cur.maintenance.enabled || !cur.maintenance.useModel) return setAsk('rules');
-          void doIt('rules', { maintenance: { useModel: false } }, 'It no longer asks the model for rules.');
+          void doIt('rules', { maintenance: { useModel: false } }, 'It no longer works out knowledge by itself.');
         },
       },
       { id: 'cleanup', name: 'Clean-up', on: cur.maintenance.enabled, state: cur.maintenance.enabled ? `Every ${cur.maintenance.intervalHours} h` : undefined, flip: () => void doIt('cleanup', { maintenance: { enabled: !cur.maintenance.enabled } }, cur.maintenance.enabled ? 'It no longer cleans up by itself.' : 'It cleans up by itself again.') },
@@ -355,18 +355,18 @@ function useSwitches(cur: PublicSettings | null, st: ServiceStatus | null, refre
         onCancel={close}
         onConfirm={() => void doIt('meaning', { embedding: { mode: on ? 'off' : backTo } }, 'Saved. Restarting…').then((r) => { close(); if (r) void restart(); })}
       >
-        <p>{on ? 'Agents then only find memories that share words with their question, and no new rules are formed from different sessions.' : backTo === 'remote' ? 'Agents then find memories by what they mean. The text of every memory and question goes to the API you set up.' : 'Agents then find memories by what they mean. The model runs on this computer.'}</p>
+        <p>{on ? 'Agents then only find memories that share words with their question, and related memories are only put together when they have the same topic.' : backTo === 'remote' ? 'Agents then find memories by what they mean. The text of every memory and question goes to the API you set up.' : 'Agents then find memories by what they mean. The model runs on this computer.'}</p>
         <p>The service restarts to apply it. Agents reconnect by themselves.</p>
       </ConfirmDialog>
       <ConfirmDialog
         open={ask === 'rules'}
-        title={`Look for rules with ${cur.processing.model}?`}
+        title={`Work out knowledge with ${cur.processing.model}?`}
         confirmLabel="Switch on"
         busy={busy}
         onCancel={close}
-        onConfirm={() => void doIt('rules', { maintenance: { useModel: true, enabled: true } }, 'It now looks for rules with the model.').then(close)}
+        onConfirm={() => void doIt('rules', { maintenance: { useModel: true, enabled: true } }, 'It now works out knowledge by itself.').then(close)}
       >
-        <p>It then sees the same rule in memories that use different words. Groups of related memories are sent to {PROVIDER_LABEL[cur.processing.provider].split(' ')[0]}, at most five groups per clean-up. Your provider may charge for this.</p>
+        <p>It then looks for one cause behind different things that happened. Groups of related memories are sent to {PROVIDER_LABEL[cur.processing.provider].split(' ')[0]}, at most five groups per clean-up, and up to six questions about each. Your provider may charge for this.</p>
       </ConfirmDialog>
       <ConfirmDialog
         open={ask === 'remote'}
@@ -554,7 +554,7 @@ function ProcessingCard({ cur, refresh }: { cur: PublicSettings | null; refresh:
     <Card
       title="Processing model"
       level={3}
-      description="Finds rules, writes project summaries and runs evaluations. The memories and files it works on are sent to this provider. Your key stays on this computer."
+      description="Works out knowledge, writes project summaries and runs evaluations. The memories and files it works on are sent to this provider. Your key stays on this computer."
       actions={configured ? <Badge tone={test.state === 'error' ? 'error' : 'ok'}><Dot tone={test.state === 'error' ? 'error' : 'ok'} /> {PROVIDER_LABEL[c.provider].split(' ')[0]} · {c.model || 'no model'}</Badge> : <Badge>Not set up</Badge>}
     >
       <div className="ui-grid-2">
@@ -579,7 +579,7 @@ function ProcessingCard({ cur, refresh }: { cur: PublicSettings | null; refresh:
           </Field>
         )}
       </div>
-      {p.provider === 'none' && <p className="ui-hint">It works without one: nothing is sent anywhere, and rules use the memories’ own words.</p>}
+      {p.provider === 'none' && <p className="ui-hint">It works without one: nothing is sent anywhere. Agents still get their memories and warnings, but no new knowledge is worked out.</p>}
       {test.state === 'error' && <Notice tone="error" title={save.state === 'success' ? 'Saved, but the test request failed' : 'The test request failed'}>{String(test.message ?? '').replace(/\.?$/, '.')} Check the model id and key, then test again.</Notice>}
       {test.state === 'success' && <Notice tone="ok">{test.message}</Notice>}
       {(dirty || configured || save.state !== 'idle' || removeKey.state !== 'idle') && <div className="ui-card-foot">
@@ -784,7 +784,7 @@ function MaintenanceCard({ cur, st, refresh }: { cur: PublicSettings | null; st:
       <div className="ui-card-head">
         <div>
           <h2 id="maint-h">Clean-up</h2>
-          <p>Lets unused memories fade (never your preferences), merges duplicates and forms rules.</p>
+          <p>Lets unused memories fade (never your preferences), merges duplicates and works out knowledge.</p>
         </div>
         <div className="ui-card-actions">
           <Button icon="play" busy={run.busy} onClick={() => void run.run(() => command<{ duplicatesMerged?: number; rulesFormed?: number }>('service-maintenance-run', {}), { success: (r) => `Finished: ${tidied(r.duplicatesMerged ?? 0, r.rulesFormed ?? 0)}.` }).then(refresh)}>Run now</Button>
@@ -802,7 +802,7 @@ function MaintenanceCard({ cur, st, refresh }: { cur: PublicSettings | null; st:
         {last && (
           <div className="ui-stats">
             <div><strong><Count value={last.duplicatesMerged} /></strong><span>{last.duplicatesMerged === 1 ? 'duplicate' : 'duplicates'} merged last time</span></div>
-            <div><strong><Count value={last.rulesFormed} /></strong><span>{last.rulesFormed === 1 ? 'rule' : 'rules'} formed or reworded</span></div>
+            <div><strong><Count value={last.rulesFormed} /></strong><span>{last.rulesFormed === 1 ? 'thing' : 'things'} worked out or reworded</span></div>
           </div>
         )}
       </div>
@@ -825,16 +825,16 @@ function MaintenanceCard({ cur, st, refresh }: { cur: PublicSettings | null; st:
       )}
       {cur.maintenance.enabled && (
         <Switch
-          label="Find rules with the processing model"
+          label="Work out knowledge with the processing model"
           description={
             modelReady(cur)
-              ? `Lets it see the same rule in memories that use different words. Sends groups of related memories to ${cur.processing.model}, at most five groups per run and each group once. Your provider may charge for this.`
-              : 'Lets RealMemory see the same rule in memories that use different words. Set up a processing model first. Until then it only finds rules that separate sessions put in nearly the same words.'
+              ? `Lets it look for one cause behind different things that happened. Sends groups of related memories to ${cur.processing.model}: at most five groups per run, each group once, with up to three questions about it. Your provider may charge for this.`
+              : 'Lets RealMemory look for one cause behind different things that happened. Set up a processing model first. Until then it works out no new knowledge.'
           }
           checked={cur.maintenance.useModel && modelReady(cur)}
           disabled={!modelReady(cur)}
           busy={model.busy}
-          onChange={(v) => void model.run(() => command('service-settings', { patch: { maintenance: { useModel: v } } }), { success: v ? 'Rules are now looked for with the processing model.' : 'The processing model is no longer used in the background.' }).then(refresh)}
+          onChange={(v) => void model.run(() => command('service-settings', { patch: { maintenance: { useModel: v } } }), { success: v ? 'It now works out knowledge by itself.' : 'The processing model is no longer used in the background.' }).then(refresh)}
         />
       )}
       {[run, toggle, saveHours, model].some((x) => x.state !== 'idle') && (
@@ -889,5 +889,5 @@ function SinceText({ ms }: { ms: number }) {
   );
 }
 
-/** What a maintenance run did. A rule counts when it is new or was put in better words. */
-const tidied = (merged: number, rules: number) => `${merged} ${merged === 1 ? 'duplicate' : 'duplicates'} merged, ${rules} ${rules === 1 ? 'rule' : 'rules'} formed or reworded`;
+/** What a maintenance run did. Knowledge counts when it is new or was put in better words. */
+const tidied = (merged: number, rules: number) => `${merged} ${merged === 1 ? 'duplicate' : 'duplicates'} merged, ${rules} ${rules === 1 ? 'thing' : 'things'} worked out or reworded`;

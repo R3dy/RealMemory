@@ -551,11 +551,11 @@ function MemoryCard({
   );
 }
 
-/** What a rule's status means for the memory it was made from. */
+/** What the status of knowledge means for the memory it was made from. */
 const RULE_NOTE: Record<string, string> = {
-  active: 'Part of a rule it believes',
+  active: 'Part of what it knows',
   candidate: 'Part of a hunch',
-  needs_review: 'Part of a rule in doubt',
+  needs_review: 'Part of knowledge in doubt',
 };
 
 /** Ask what an agent would ask. The same recall agents use, in the project you pick. */
@@ -634,8 +634,8 @@ function Facts({ memories, edges, live }: { memories: Memory[]; edges: ReturnTyp
     <nav className="ov-facts" aria-label="More about this brain">
       <Link to="/forge">
         <strong>{believed}</strong>
-        <span>{believed === 1 ? 'rule believed' : 'rules believed'}</span>
-        <small>{[doubt && `${doubt} in doubt`, hunch && plural(hunch, 'hunch', 'hunches')].filter(Boolean).join(', ') || (believed ? 'None in doubt' : 'None formed yet')}</small>
+        <span>{believed === 1 ? 'thing it worked out' : 'things it worked out'}</span>
+        <small>{[doubt && `${doubt} in doubt`, hunch && plural(hunch, 'hunch', 'hunches')].filter(Boolean).join(', ') || (believed ? 'None in doubt' : 'Nothing yet')}</small>
       </Link>
       <Link to="/projects">
         <strong>{projects}</strong>

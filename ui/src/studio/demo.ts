@@ -11,37 +11,84 @@ import type { EvalSummary, Knowledge } from './api';
 
 export const DEMO_WORKSPACE = { name: 'Atlas', snapshotLabel: experience.workspace.snapshotLabel };
 
-/** One made-up rule: the topic its memories are in, and the words they share. */
-interface DemoRule {
+/** One made-up piece of knowledge, put together from different things the demo's own memories say. */
+interface DemoKnowledge {
   code: string;
   topic: string;
-  says: string;
   title: string;
-  when: string;
-  then: string;
-  /** Leave out to use every session that says it. */
-  only?: number;
+  /** What is true, what it causes and what ends it. */
+  text: string;
+  /** What happened, each with words from the memory that tells it. */
+  happened: Array<{ in: string; what: string }>;
+  /** The words that say the cause, as they are in a memory above. */
+  cause: string;
 }
-const DEMO_RULES: DemoRule[] = [
-  { code: 'K-001', topic: 'ci', says: 'explicit migrate step', title: 'Migrate in a step of its own', when: 'A deploy includes a schema change.', then: 'Run the migration as its own pipeline step, and stop the deploy when the schema does not match.' },
-  { code: 'K-002', topic: 'auth', says: 'Overlap token validity', title: 'Overlap old and new tokens', when: 'A token is refreshed.', then: 'Save the new token first, and let the old one stay valid until requests in flight are done.' },
-  { code: 'K-003', topic: 'testing', says: 'Pin deviceScaleFactor', title: 'Pin the device scale factor in canvas tests', when: 'A canvas hit test fails on some runners only.', then: 'Pin deviceScaleFactor and the viewport before you suspect the app.' },
-  { code: 'K-004', topic: 'react', says: 'outside StrictMode', title: 'Mount WebGL canvases outside StrictMode', when: 'A page draws with WebGL.', then: 'Mount the canvas outside StrictMode, so it is not created twice.', only: 1 },
-  { code: 'K-005', topic: 'postgres', says: 'compound tag filters', title: 'Never filter by tag alone', when: 'A query filters memories by tag.', then: 'Add scope, topic and a minimum weight to the filter.', only: 1 },
+const DEMO_KNOWLEDGE: DemoKnowledge[] = [
+  {
+    code: 'K-001',
+    topic: 'auth',
+    title: 'Sign-ins drop because the old token ends too early',
+    text: 'A refresh ends the old token at once, while other requests still use it. That is why requests fail right after a refresh, and why sessions drop twice a day when the tokens rotate. Saving the new token first, and letting the old one work a little longer, ends both.',
+    happened: [
+      { in: 'In-flight requests signed with the old token', what: 'Requests failed for up to 30 seconds after a refresh' },
+      { in: 'OAuth tokens rotate every 12h', what: 'Sessions dropped when the tokens rotated' },
+    ],
+    cause: 'In-flight requests signed with the old token failed mid-session',
+  },
+  {
+    code: 'K-002',
+    topic: 'aws',
+    title: 'Every deploy makes the next request start from nothing',
+    text: 'A deploy replaces the running Lambda, and with it everything it kept in memory. That is why caches are empty after a release, and why the first request waits for a new database client. Creating the client outside the handler and filling caches on first use keeps the wait short.',
+    happened: [
+      { in: 'Assumed lambda would reuse warm containers', what: 'Caches were empty on the first request after a deploy' },
+      { in: 'Lambda cold starts in vpc-a', what: 'A cold start took 3.1 seconds' },
+    ],
+    cause: 'Every deploy resets the execution environment',
+  },
+  {
+    code: 'K-003',
+    topic: 'testing',
+    title: 'Canvas tests fail because the test machines differ',
+    text: 'The test machines draw at different pixel densities, so a click lands on another spot of the canvas. That is why the graph test fails on some of them only; the app has no bug. Setting one fixed density ends most of the random failures.',
+    happened: [
+      { in: 'Assumed a flake in the graph e2e test', what: 'The graph test failed on some runners only' },
+      { in: 'Playwright flake rate dropped 60%', what: 'Random failures dropped by 60% with one fixed density' },
+    ],
+    cause: 'The test device scale factor differed between CI runners',
+  },
+  {
+    code: 'K-004',
+    topic: 'postgres',
+    title: 'A popular tag fills the answer with the wrong memories',
+    text: 'A tag that many memories share matches hundreds of them, whatever the question is. That makes recall slow, and it fills the context with notes from other projects. Asking for the project and the topic as well ends both.',
+    happened: [
+      { in: 'Assumed recalling memories by tag alone', what: 'Recall became slow and noisy' },
+      { in: 'notes from three other projects', what: 'An agent got notes from three other projects' },
+    ],
+    cause: 'Popular tags match hundreds of rows',
+  },
 ];
 
-/** The demo's rules, resting on the demo's own memories and judged the way the real ones are. */
+/** What the demo knows, resting on the demo's own memories and judged the way the real one is. */
 export function demoRules(memories: Memory[], edges: GraphEdge[]): Knowledge[] {
   const at = '2026-01-01T00:00:00.000Z';
   // the demo's links are laid at random, so only the one written for this map counts as a correction
-  const disputed = new Set(edges.filter((e) => e.type === 'contradicts' && e.source !== DEMO_CORRECTION_ID).map((e) => e.target));
-  return DEMO_RULES.flatMap((d) => {
-    const says = memories.filter((m) => m.status === 'active' && m.domain === d.topic && !disputed.has(m.id) && (m.metadata?.lesson ?? '').includes(d.says)).slice(0, d.only ?? 6);
-    if (!says.length) return [];
-    const ids = says.map((m) => m.id);
-    const sessions = new Set(says.map((m) => m.source?.session)).size;
-    const against = edges
-      .filter((e) => e.type === 'contradicts' && ids.includes(e.target) && e.source === DEMO_CORRECTION_ID)
+  const contradicts = edges.filter((e) => e.type === 'contradicts');
+  const disputed = new Set(contradicts.filter((e) => e.source !== DEMO_CORRECTION_ID).map((e) => e.target));
+  const corrected = new Set(contradicts.filter((e) => e.source === DEMO_CORRECTION_ID).map((e) => e.target));
+  return DEMO_KNOWLEDGE.flatMap((d) => {
+    const telling = (words: string) => {
+      const all = memories.filter((m) => m.status === 'active' && !disputed.has(m.id) && m.content.includes(words));
+      return all.find((m) => corrected.has(m.id)) ?? all[0];
+    };
+    const parts = d.happened.map((h) => ({ what: h.what, m: telling(h.in) }));
+    const found = parts.find((x) => x.m?.content.includes(d.cause))?.m;
+    if (!found || parts.some((x) => !x.m)) return [];
+    const ids = parts.map((x) => x.m!.id);
+    const sessions = new Set(parts.map((x) => x.m!.source?.session)).size;
+    const against = contradicts
+      .filter((e) => ids.includes(e.target) && e.source === DEMO_CORRECTION_ID)
       .map((e) => ({ memoryId: e.source, role: 'counterexample', note: memories.find((m) => m.id === e.source)?.content ?? '' }));
     const stand = against.length ? 'doubt' : sessions >= 2 ? 'belief' : 'hunch';
     return [
@@ -51,17 +98,20 @@ export function demoRules(memories: Memory[], edges: GraphEdge[]): Knowledge[] {
         lineage: `demo-${d.code}`,
         version: 1,
         status: stand === 'belief' ? 'active' : stand === 'doubt' ? 'needs_review' : 'candidate',
-        kind: 'procedure',
+        kind: 'explanation',
         title: d.title,
         pattern: '',
-        when: d.when,
-        then: d.then,
+        when: '',
+        then: d.text,
         steps: [],
         scope: 'global',
         projectId: null,
         domain: d.topic,
         sourceIds: ids,
-        evidence: ids.map((memoryId) => ({ memoryId, role: 'supports', note: '', shows: true })),
+        evidence: [
+          ...parts.map((x) => ({ memoryId: x.m!.id, role: 'supports', note: x.what, shows: true })),
+          { memoryId: found.id, role: 'cause', note: d.cause, shows: true },
+        ],
         counterexamples: [],
         exceptions: [],
         issues: [],
@@ -74,7 +124,7 @@ export function demoRules(memories: Memory[], edges: GraphEdge[]): Knowledge[] {
           needed: 2,
           vouched: false,
           against,
-          why: stand === 'doubt' ? 'A newer memory corrects something it was built on.' : stand === 'belief' ? `${sessions} separate sessions show it, and nothing disputes it.` : 'Only one session shows it so far.',
+          why: stand === 'doubt' ? 'A newer memory corrects something it was built on.' : stand === 'belief' ? `${sessions} separate sessions are behind it, and nothing disputes it.` : 'Only one session is behind it so far.',
         },
         createdAt: at,
         updatedAt: at,

@@ -10,32 +10,32 @@ const LAYER_COPY: Record<Layer, { title: string; line: string; none?: string }> 
   hunch: { title: 'Hunches', line: 'Too few sessions show it. Agents don’t get it.' },
 };
 
-/** A thread between two memories, or a memory and a rule: the newer one corrects the other. */
+/** A thread between two memories, or a memory and something known: the newer one corrects the other. */
 export interface Correction {
   from: string;
-  /** A memory id, or the key of a rule. */
+  /** A memory id, or the key of something known. */
   to: string;
 }
 
 export type Selection = { kind: 'node'; key: string } | { kind: 'memory'; id: string } | null;
 
-/** What runs through a rule in doubt. */
+/** What runs through what is in doubt. */
 const CRACK = 'M-2,-7L1.5,-2.5L-1.5,1.5L2,7';
 
 /** Room around the drawing for the glow of lights at its edge. */
 const PAD = 16;
 
-/** How a rule or lesson looks. Shape and outline carry the meaning, color only helps. */
-export function Glyph({ layer, shape, size = 20 }: { layer: Layer | 'gone'; shape: 'rule' | 'lesson'; size?: number }) {
+/** How something it knows looks. Shape and outline carry the meaning, color only helps. */
+export function Glyph({ layer, size = 20 }: { layer: Layer | 'gone'; size?: number }) {
   return (
     <svg className="km-glyph" width={size} height={size} viewBox="-12 -12 24 24" aria-hidden="true">
-      <g className={`km-node km-${layer} is-${shape}`}>{shape === 'rule' ? <path className="km-shape" d="M0,-9L9,0L0,9L-9,0Z" /> : <circle className="km-shape" r="7" />}{layer === 'doubt' && <path className="km-crack" d={CRACK} transform="scale(.8)" />}</g>
+      <g className={`km-node km-${layer}`}><path className="km-shape" d="M0,-9L9,0L0,9L-9,0Z" />{layer === 'doubt' && <path className="km-crack" d={CRACK} transform="scale(.8)" />}</g>
     </svg>
   );
 }
 
 /**
- * THE KNOWLEDGE MAP. One mark per rule and lesson, one dot per memory, one
+ * THE KNOWLEDGE MAP. One mark for each thing it knows, one dot per memory, one
  * thread for every "this rests on that". Hover or pick a mark and the threads
  * show where it comes from and what disputes it. Each dot has the colour of its
  * kind and is as bright as its memory is strong.
@@ -165,7 +165,7 @@ export default function KnowledgeMap({
     <div className={`km${focus ? ' km-focus' : ''}`} ref={box}>
       {map && <canvas ref={canvas} className="km-lights" style={{ width: map.width + 2 * PAD, height: map.height + 2 * PAD, left: -PAD, top: -PAD }} aria-hidden="true" />}
       {map && (
-        <svg width={map.width} height={map.height} viewBox={`0 0 ${map.width} ${map.height}`} role="group" aria-label={`Map of ${nodes.length} rules and lessons above ${memories.length} memories`}>
+        <svg width={map.width} height={map.height} viewBox={`0 0 ${map.width} ${map.height}`} role="group" aria-label={`Map of ${nodes.length} things it worked out, above ${memories.length} memories`}>
           <g className="km-threads" aria-hidden="true">
             {map.nodes.flatMap((n) =>
               n.rests.map((id) => {
@@ -187,7 +187,7 @@ export default function KnowledgeMap({
               const b = spot(c.to);
               if (!a || !b) return null;
               const toRule = b.up > 0;
-              // between two dots it arcs over the others; to a rule it rises like any thread
+              // between two dots it arcs over the others; to something known it rises like any thread
               const d = toRule ? `M${a.x},${a.y - 4}C${a.x},${(a.y + b.y) / 2} ${b.x},${(a.y + b.y) / 2} ${b.x},${b.y + 11}` : `M${a.x},${a.y - 4}C${a.x},${Math.min(a.y, b.y) - 34} ${b.x},${Math.min(a.y, b.y) - 34} ${b.x},${b.y - 4}`;
               return <path key={`${c.from}-${c.to}`} pathLength={1} className="km-thread km-corrects on" d={d} />;
             })}
@@ -246,7 +246,7 @@ export default function KnowledgeMap({
               <g
                 key={n.key}
                 transform={`translate(${n.x} ${n.y})`}
-                className={`km-node km-${n.layer} is-${n.shape}${on ? ' on' : ''}${chosen ? ' chosen' : ''}`}
+                className={`km-node km-${n.layer}${on ? ' on' : ''}${chosen ? ' chosen' : ''}`}
                 role="button"
                 tabIndex={0}
                 aria-pressed={chosen}
@@ -256,20 +256,10 @@ export default function KnowledgeMap({
                 onPointerEnter={(e) => e.pointerType === 'mouse' && hovering(n)}
                 onPointerLeave={() => hovering(null)}
               >
-                {n.shape === 'rule' ? (
-                  <>
-                    <rect className="km-tap" x={-28} y={-20} width={56} height={54} />
-                    <path className="km-ring" d="M0,-15L15,0L0,15L-15,0Z" />
-                    <path className="km-shape" d="M0,-10L10,0L0,10L-10,0Z" />
-                    <text y={27}>{n.code}</text>
-                  </>
-                ) : (
-                  <>
-                    <rect className="km-tap" x={-Math.max(14, n.r + 4)} y={-20} width={2 * Math.max(14, n.r + 4)} height={40} />
-                    <circle className="km-ring" r={n.r + 4} />
-                    <circle className="km-shape" r={n.r} />
-                  </>
-                )}
+                <rect className="km-tap" x={-28} y={-20} width={56} height={54} />
+                <path className="km-ring" d="M0,-15L15,0L0,15L-15,0Z" />
+                <path className="km-shape" d="M0,-10L10,0L0,10L-10,0Z" />
+                <text y={27}>{n.code}</text>
                 {n.layer === 'doubt' && <path className="km-crack" d={CRACK} />}
               </g>
             );

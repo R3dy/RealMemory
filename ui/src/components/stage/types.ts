@@ -17,9 +17,9 @@ export interface BankData {
   linked: readonly string[];
 }
 
-/** Knowledge: the double helix every agent inherits. One rung per rule: when it applies, and what to do then. */
+/** Knowledge: the double helix every agent inherits. One rung for each thing the brain worked out: what happened, and why. */
 export interface HelixData {
-  rungs: { id: string; stage: 'believed' | 'doubt' | 'hunch'; support: number; lesson: boolean }[];
+  rungs: { id: string; stage: 'believed' | 'doubt' | 'hunch'; support: number }[];
   /** The one to bring to the middle. */
   at: string | null;
 }

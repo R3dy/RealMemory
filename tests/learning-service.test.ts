@@ -13,6 +13,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { archiveMemory, listEvents, readAnyMemory, restoreMemory, storeMemory } from "../src/lifecycle";
 import { getKnowledge, runConsolidation, sessionsBehind } from "../src/knowledge";
+import { fakeModel, MODEL } from "./helpers-knowledge";
 import { localToken } from "../src/service/auth";
 import { LearningService } from "../src/service/learning";
 import { McpHttpService } from "../src/service/mcp-http";
@@ -39,7 +40,7 @@ beforeEach(async () => {
   shop = join(dir, "shop");
   mkdirSync(join(shop, ".git"), { recursive: true });
   writeFileSync(join(shop, ".git", "config"), '[remote "origin"]\n\turl = https://example.test/acme/shop.git\n');
-  root = new MemoryStore({ storagePath: join(dir, "data.db"), embeddingModel: null, browseAllProjects: true, autoStartBrowser: false });
+  root = new MemoryStore({ storagePath: join(dir, "data.db"), embeddingModel: null, browseAllProjects: true, autoStartBrowser: false, summaryProvider: MODEL } as never);
   await root.init();
   shopId = createProject(root.connection(), { name: "shop", rootPath: shop, gitRemote: "example.test/acme/shop" }).id;
   clock = Date.parse("2026-03-02T09:00:00Z");
@@ -113,6 +114,14 @@ describe("the brain in the service", () => {
     const [l] = brain.status().lessons;
     expect(l).toMatchObject({ memoryId: m.id, sessions: 2, times: 2, project: { id: shopId, name: "shop" } });
     expect(l.evidence[0]).toMatchObject({ command: "acme order view 1 --json shipDate", project: "shop" });
+
+    // knowledge made from it knows who made the mistake
+    expect([...sessionsBehind(root.connection(), m.id)].sort()).toEqual(["a", "b"]);
+    // also when the lesson was stored by a version that did not keep that
+    await brain.stop();
+    root.connection().prepare("UPDATE memories SET metadata = json_remove(metadata, '$.seenIn') WHERE id = ?").run(m.id);
+    await wake();
+    expect([...sessionsBehind(root.connection(), m.id)].sort()).toEqual(["a", "b"]);
   });
 
   it("learns from a session that is still running and counts how it does from then on", async () => {
@@ -402,7 +411,8 @@ describe("the brain and connected agents", () => {
     const ids = (root.connection().prepare("SELECT id FROM memories WHERE content = ?").all(FLAG) as { id: string }[]).map((m) => m.id);
     expect(ids).toHaveLength(2);
     expect(new Set(ids.flatMap((id) => [...sessionsBehind(root.connection(), id)])).size).toBe(2);
-    const k = (await runConsolidation(root.forProject(shopId), { ids })).knowledge[0];
+    const model = fakeModel();
+    const k = (await runConsolidation(root.forProject(shopId), { ids }).finally(model.restore)).knowledge[0];
     // Its log shows the call now, so it is placed, and the rule is settled again.
     await brain.poll();
     expect(ids.flatMap((id) => [...sessionsBehind(root.connection(), id)])).toEqual(["d", "d"]);
@@ -419,7 +429,7 @@ describe("the brain and connected agents", () => {
 
     const other = await connect();
     await use(other, "e", "get_context", {});
-    expect(await use(other, "e", "reinforce", confirm)).toContain("Enough separate sessions now show");
+    expect(await use(other, "e", "reinforce", confirm)).toContain("Enough separate sessions are now behind");
     expect([...sessionsBehind(root.connection(), ids[0])].sort()).toEqual(["d", "e"]);
     expect(getKnowledge(root.connection(), k.id)?.status).toBe("active");
     await second.close();

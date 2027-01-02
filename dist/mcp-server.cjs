@@ -619,9 +619,9 @@ function containsStatement(outer, inner) {
   const i = norm(inner);
   if (i.length <= 20) return o === i;
   for (let at = o.indexOf(i); at !== -1; at = o.indexOf(i, at + 1)) {
-    const before = o.slice(0, at).trimEnd();
+    const before2 = o.slice(0, at).trimEnd();
     const after = o.slice(at + i.length);
-    const startsClean = before === "" || /[.!?:;]$/.test(before) || /\n\s*$/.test(o.slice(0, at));
+    const startsClean = before2 === "" || /[.!?:;]$/.test(before2) || /\n\s*$/.test(o.slice(0, at));
     const endsClean = after.trim() === "" || /^\s*[.!?\n]/.test(after) || /[.!?]$/.test(i) && /^\s/.test(after);
     if (startsClean && endsClean) return true;
   }
@@ -737,11 +737,11 @@ var witness = (w = {}) => ({
 });
 async function storeMemory(store, input, reason, actor = "ui") {
   const db = store.connection();
-  const before = new Set(
+  const before2 = new Set(
     db.prepare("SELECT id FROM memories").all().map((r) => r.id)
   );
   const memory = await store.store(input);
-  const deduplicated = before.has(memory.id);
+  const deduplicated = before2.has(memory.id);
   recordEvent(db, memory.id, deduplicated ? "reinforce" : "store", reason?.trim() || null, {
     deduplicated,
     type: memory.type,
@@ -2435,8 +2435,8 @@ var MemoryStore = class _MemoryStore {
         return own ? [{ row, relevance: Math.max(...vectors.map((v) => cosineSimilarity(v, own))), matchedBy: "semantic" }] : [];
       });
     } else {
-      const words2 = buildFtsQuery(from.map((r) => r.content).join(" "));
-      const found = words2 === "" ? [] : db.prepare(`SELECT m.id, bm25(memories_fts) AS score FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid WHERE memories_fts MATCH ? AND ${readable}`).all(words2, ...params);
+      const words3 = buildFtsQuery(from.map((r) => r.content).join(" "));
+      const found = words3 === "" ? [] : db.prepare(`SELECT m.id, bm25(memories_fts) AS score FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid WHERE memories_fts MATCH ? AND ${readable}`).all(words3, ...params);
       close = found.map((f) => ({ row: byId.get(f.id), relevance: -f.score, matchedBy: "keyword" }));
     }
     const skip = /* @__PURE__ */ new Set([...ids, ...except]);
@@ -3283,10 +3283,13 @@ async function callSummaryProvider(provider, prompt) {
 var SOURCE_TYPES = ["lesson_learned", "contextual_note", "session_summary", "codebase_fact"];
 var MAX_SOURCES = 40;
 var MAX_COMPARED = 1e3;
-var SAME_THEME = 0.55;
+var SAME_THEME = 0.45;
 var MAX_THEME = 12;
+var AT_ONCE = 5;
+var MAX_NOTE = 1200;
 var MAX_GROUPS = 20;
-var CONSIDERED_KEY = "knowledge:considered";
+var CONSIDERED_KEY = "knowledge:considered:explains";
+var EXPLANATION = "explanation";
 var SESSIONS_TO_BELIEVE = 2;
 var now = () => (/* @__PURE__ */ new Date()).toISOString();
 var j = (v, d) => {
@@ -3355,16 +3358,16 @@ function selectSources(store, req) {
   if (req.ids && req.ids.length > 0) {
     const ids = req.ids.slice(0, MAX_SOURCES);
     const ph = ids.map(() => "?").join(",");
-    return db.prepare(`SELECT id, content, type, scope, project_id, domain, tags, weight, confidence, created_at, embedding FROM memories WHERE status = 'active' AND id IN (${ph}) AND ${scopeSql}`).all(...ids, pid);
+    return db.prepare(`SELECT id, content, type, category, scope, project_id, domain, tags, weight, confidence, created_at, embedding FROM memories WHERE status = 'active' AND id IN (${ph}) AND ${scopeSql}`).all(...ids, pid);
   }
   const tph = SOURCE_TYPES.map(() => "?").join(",");
   const params = [...SOURCE_TYPES, pid];
-  let sql = `SELECT id, content, type, scope, project_id, domain, tags, weight, confidence, created_at, embedding FROM memories WHERE status = 'active' AND type IN (${tph}) AND ${scopeSql}`;
+  let sql = `SELECT id, content, type, category, scope, project_id, domain, tags, weight, confidence, created_at, embedding FROM memories WHERE status = 'active' AND type IN (${tph}) AND ${scopeSql}`;
   if (req.domain) {
     sql += " AND domain = ?";
     params.push(req.domain);
   }
-  sql += " AND COALESCE(category, '') != 'learned' ORDER BY created_at DESC LIMIT ?";
+  sql += " ORDER BY created_at DESC LIMIT ?";
   params.push(MAX_COMPARED);
   return db.prepare(sql).all(...params);
 }
@@ -3403,16 +3406,15 @@ function groupByMeaning(rows) {
 }
 function groupSources(db, rows, explicit) {
   if (explicit) return rows.length >= 2 ? [rows] : [];
-  if (rows.some((r) => r.embedding)) {
-    return groupByMeaning(rows).filter((g) => new Set(g.flatMap((r) => [...sessionsBehind(db, r.id)])).size >= SESSIONS_TO_BELIEVE);
-  }
+  const fromSeveral = (g) => new Set(g.flatMap((r) => [...sessionsBehind(db, r.id)])).size >= SESSIONS_TO_BELIEVE;
+  if (rows.some((r) => r.embedding)) return groupByMeaning(rows).filter(fromSeveral);
   const by = /* @__PURE__ */ new Map();
   for (const r of rows) {
     const k = r.domain ?? "(no domain)";
     if (!by.has(k)) by.set(k, []);
     by.get(k).push(r);
   }
-  return [...by.values()].filter((g) => g.length >= 2).map((g) => g.sort((a, b) => b.weight - a.weight).slice(0, MAX_SOURCES));
+  return [...by.values()].filter((g) => g.length >= 2).map((g) => g.sort((a, b) => b.weight - a.weight).slice(0, MAX_SOURCES)).filter(fromSeveral);
 }
 function firstSentence(s, max = 160) {
   const t = s.replace(/\s+/g, " ").trim();
@@ -3420,72 +3422,86 @@ function firstSentence(s, max = 160) {
   const out = m ? m[1] : t;
   return out.length > max ? `${out.slice(0, max - 1)}\u2026` : out;
 }
-var IMPERATIVE = /^(always|never|avoid|check|confirm|do|don't|ensure|give|keep|make|prefer|rehearse|run|set|take|test|use|verify|wait)\b/i;
-var sentences = (s) => s.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+/);
-function instruction(r) {
-  const t = sentences(r.content).find((x) => IMPERATIVE.test(x));
-  return t && t.length > 220 ? `${t.slice(0, 219)}\u2026` : t ?? null;
-}
-var states = (r, rule) => sentences(r.content).some((x) => addsNothing(rule, x));
-var RULE_TYPES = ["task_pattern", "lesson_learned", "codebase_fact"];
-function heuristicDraft(group, avoid = /* @__PURE__ */ new Set()) {
-  const rank = (r) => avoid.has(r.id) ? 2 : RULE_TYPES.includes(r.type) ? 0 : 1;
-  const top = [...group].sort((a, b) => rank(a) - rank(b) || b.weight - a.weight);
-  const ruleOf = (r) => instruction(r) ?? firstSentence(r.content, 220);
-  const saying = (from2) => group.filter((r) => !avoid.has(r.id) && (r.id === from2.id || states(r, ruleOf(from2))));
-  const from = top.filter((r) => !avoid.has(r.id)).sort((a, b) => saying(b).length - saying(a).length)[0] ?? top[0];
-  const rule = ruleOf(from);
-  const shown = new Set(saying(from).map((r) => r.id));
-  return {
-    title: firstSentence(rule, 90).replace(/[.!]$/, ""),
-    pattern: shown.size > 1 ? `${shown.size} memories say this.` : "One memory says this. The others are about the same subject.",
-    when: "",
-    then: rule,
-    steps: [],
-    evidence: group.map((r) => ({
-      memoryId: r.id,
-      role: "supports",
-      note: r.id === from.id ? "The rule is in its words." : shown.has(r.id) ? "Says the same." : "About the same subject.",
-      ...shown.has(r.id) ? { shows: true } : {}
-    }))
-  };
-}
-async function modelDraft(store, group) {
-  const provider = store.settings.summaryProvider;
-  if (!provider || !provider.apiKey) return null;
-  const list = group.map((r) => `- [${r.id}] (${r.type}) ${r.content.slice(0, 600)}`).join("\n");
-  const prompt = `Below are things AI agents wrote down in different work sessions.
-Is there ONE rule that at least two of them show, each on its own, without help from the others?
-Being about the same subject is not enough. Two different facts about one subject are not a rule. If you would need "and" to join two pieces of advice, there is no single rule.
-Only use what they say. Keep every name, number, command and path exactly as written.
+var words2 = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+var notes = (group) => group.map((r) => `- [${r.id}] (${r.created_at.slice(0, 10)}) ${r.category === "learned" ? "Went wrong in several sessions: " : ""}${r.content.slice(0, MAX_NOTE)}`).join("\n");
+var QUESTION = `Below are things AI agents ran into or wrote down, in different work sessions. Each starts with its id and date.
 
-If there is no such rule, return {"rule": null}.
-Otherwise return {"title": str, "when": str, "then": str, "pattern": str, "steps": [str], "evidence": [{"memoryId": str, "note": str}]}
-- title: the rule in under 12 words
-- when: the situation it applies to, one sentence
-- then: what to do or what is true, one or two short sentences
-- pattern: why it holds, one sentence
-- steps: only when order matters, otherwise []
-- evidence: only the ones that show the rule on their own, by the id in brackets, with a note of a few words on what each shows
-Return JSON only.
+Is there something TRUE that you only see by putting several of them together: one cause or fact that explains different things that happened?
+That is knowledge. It reads like this:
+"The weekly backup fills the disk that the report job and the photo uploads share. That is why both fail on Monday mornings; neither has a bug of its own. Moving the backup to another disk ends both."
+First the cause, then what it makes go wrong, then what ends it or how to work with it.
 
-${list}`;
-  const text = await callSummaryProvider(provider, prompt);
+This is NOT knowledge:
+- the same advice, error or fact said more than once
+- several facts about one subject in a row: everything in it must happen because of the one cause
+- something one note tells, while the others are only about the same subject and nothing in them is explained by it
+- a plan, a to-do, a status, a decision somebody still has to make, or what happened to one pull request, version or release
+- something that was fixed or changed since, so it no longer goes wrong
+- why people do something, how a product works, or what somebody prefers
+- a cause you would have to guess: a note must say it
+
+It IS knowledge when one note says the cause and others are what it causes, even if that note names them itself.
+
+Many groups hold none. Then return {"knowledge": null}.
+Otherwise return {"title": str, "knowledge": str, "explains": [{"id": str, "what": str}], "cause": {"id": str, "quote": str}}
+- title: the point itself as a statement in the same plain words, under 12 words, no order
+- knowledge: three or four short sentences, about 50 words, the way you would tell it to a smart person who does not program and has not seen the notes. Say what a thing does, not what it is called in the code: no functions, files, settings, formulas or test scores. Keep only a name or command the reader has to recognize or type, exactly as written, and say what it is. No ids, dates or history.
+- explains: the different things that happened and that this explains, at least two, each from its own note and in a few words
+- cause: the note that says the cause, with its exact words
+Return JSON only.`;
+var REFUTE = `Try to refute it. Answer each with true or false:
+- backed: the notes back every sentence, and nothing is guessed or stretched
+- connects: it has one cause, and at least two different things happen because of it; it is not one thing told twice, and nothing in it stands apart from that cause
+- current: by the notes it still holds today; it was not fixed, replaced or taken back
+- lasting: it will help with work nobody has thought of yet; it is no plan, status, open decision or record of one piece of work
+Return JSON only: {"backed": bool, "connects": bool, "current": bool, "lasting": bool}`;
+async function askModel(store, prompt) {
+  const text = await callSummaryProvider(store.settings.summaryProvider, prompt);
   const m = text.match(/\{[\s\S]*\}/);
   if (!m) throw new Error("Model reply had no JSON object.");
-  const raw = JSON.parse(m[0]);
-  const ids = new Set(group.map((g) => g.id));
-  const shown = [...new Map((raw.evidence ?? []).filter((e) => e.memoryId && ids.has(e.memoryId)).map((e) => [e.memoryId, e])).values()];
-  if (!raw.title || !raw.then || shown.length < 2) return "none";
+  return JSON.parse(m[0]);
+}
+async function look(store, group) {
+  const raw = await askModel(store, `${QUESTION}
+
+${notes(group)}`);
+  if (!raw.title || !raw.knowledge || !Array.isArray(raw.explains)) return null;
+  const byId = new Map(group.map((g) => [g.id, g]));
+  const explains = [...new Map(raw.explains.filter((e) => e?.id && byId.has(e.id)).map((e) => [e.id, String(e.what ?? "").slice(0, 240)]))];
+  const quote = String(raw.cause?.quote ?? "").trim().slice(0, 400);
+  const from = byId.get(raw.cause?.id ?? "");
+  const isSaid = !!from && words2(quote).split(" ").length >= 3 && words2(from.content).includes(words2(quote));
+  if (explains.length < 2 || !isSaid) return null;
   return {
-    title: String(raw.title ?? "Untitled pattern").slice(0, 120),
-    pattern: String(raw.pattern ?? ""),
-    when: String(raw.when ?? ""),
-    then: String(raw.then ?? ""),
-    steps: Array.isArray(raw.steps) ? raw.steps.map(String).slice(0, 8) : [],
-    // drop citations to anything that is not one of the sources
-    evidence: shown.map((e) => ({ memoryId: String(e.memoryId), note: String(e.note ?? ""), role: "supports", shows: true }))
+    title: String(raw.title).trim().replace(/\.$/, "").slice(0, 120),
+    text: String(raw.knowledge).trim().slice(0, 900),
+    evidence: [
+      ...explains.map(([memoryId, note]) => ({ memoryId, note, role: "supports", shows: true })),
+      { memoryId: from.id, note: quote, role: "cause", shows: true }
+    ]
   };
+}
+var memoriesIn = (f) => new Set(f.evidence.map((e) => e.memoryId));
+var sameThing = (a, b) => [...memoriesIn(a)].filter((id2) => memoriesIn(b).has(id2)).length >= 2;
+async function workOut(store, group) {
+  const [a, b] = await Promise.all([look(store, group), look(store, group)]);
+  if (!a && !b) return null;
+  let found = a && b && sameThing(a, b) ? a : null;
+  if (!found) {
+    const c = await look(store, group);
+    found = c && [a, b].find((x) => x && sameThing(x, c)) || null;
+  }
+  if (!found) return null;
+  const claim = `An AI brain put this together from the notes below and wants to tell it to every agent as knowledge:
+
+"${found.title}. ${found.text}"
+It says this explains: ${found.evidence.filter((e) => e.role === "supports").map((e) => e.note).join("; ")}`;
+  const checks = await Promise.all([1, 2, 3].map(() => askModel(store, `${claim}
+
+${REFUTE}
+
+${notes(group)}`)));
+  return ["backed", "connects", "current", "lasting"].every((point) => checks.filter((c) => c[point] === true).length >= 2) ? found : null;
 }
 function pointingAt(db, ids, type) {
   if (ids.length === 0) return [];
@@ -3501,8 +3517,10 @@ function sessionsBehind(db, memoryId) {
   const rows = db.prepare(
     `SELECT CASE WHEN json_valid(source) THEN ${who("source")} END AS s FROM memories WHERE id = ?
        UNION
-       SELECT ${who("detail")} FROM memory_events WHERE memory_id = ? AND action = 'reinforce'`
-  ).all(memoryId, memoryId);
+       SELECT ${who("detail")} FROM memory_events WHERE memory_id = ? AND action = 'reinforce'
+       UNION
+       SELECT j.value FROM memories m, json_each(m.metadata, '$.seenIn') j WHERE m.id = ? AND m.category = 'learned'`
+  ).all(memoryId, memoryId, memoryId);
   return new Set(rows.map((x) => x.s).filter((x) => !!x));
 }
 function lastSwitch(db, memoryId) {
@@ -3524,11 +3542,11 @@ function weigh(db, k) {
   const doubt = ruleWrong.length ? "A newer memory corrects it." : sourceWrong.length ? "A newer memory corrects something it was built on." : takenBack ? "A memory it was built on was archived." : deleted ? "A memory it was built on was deleted." : null;
   if (doubt) return { ...base, stand: "doubt", why: doubt };
   if (vouched) return { ...base, stand: "belief", why: "You confirmed it, and nothing disputes it." };
-  if (sessions.size >= SESSIONS_TO_BELIEVE) return { ...base, stand: "belief", why: `${sessions.size} separate sessions show it, and nothing disputes it.` };
+  if (sessions.size >= SESSIONS_TO_BELIEVE) return { ...base, stand: "belief", why: `${sessions.size} separate sessions are behind it, and nothing disputes it.` };
   return {
     ...base,
     stand: "hunch",
-    why: sessions.size ? "Only one session shows it so far." : "No session is known to show it yet."
+    why: sessions.size ? "Only one session is behind it so far." : "No session is known to be behind it yet."
   };
 }
 var OPEN_STATUS = ["candidate", "active", "needs_review"];
@@ -3580,37 +3598,39 @@ function restsOn(k) {
   const shown = k.evidence.filter((e) => e.shows).map((e) => e.memoryId);
   return shown.length ? shown : k.sourceIds;
 }
+function uncorrected(db, k) {
+  return restsOn(k).filter((id2) => pointingAt(db, [id2], "contradicts").length === 0);
+}
 function sameExperience(k, ids) {
   if (overlap(k.sourceIds, ids) >= 0.5) return true;
   if (!k.evidence.some((e) => e.shows)) return false;
   const rests = restsOn(k);
   return rests.filter((x) => ids.includes(x)).length * 2 > rests.length;
 }
-async function considerGroup(store, group, run) {
-  const db = store.connection();
+function before(db, { rows, of }, explicit) {
+  const ids = rows.map((g) => g.id);
+  const near = listKnowledge(db, { includeHistory: true }).filter((k) => sameExperience(k, ids)).sort((a, b) => b.version - a.version);
+  const prior = [of ? getKnowledge(db, of) : null, ...near].find((k) => !!k && OPEN_STATUS.includes(k.status));
+  const settled = near.some((k) => k.status === "rejected" || k.status === "retired" && k.kind === EXPLANATION && sameSet(k.sourceIds, ids));
+  const seen = prior?.kind === EXPLANATION && sameSet(prior.sourceIds, ids);
+  return { prior, skip: seen || !prior && !explicit && settled || prior?.status === "active" && weigh(db, prior).vouched };
+}
+function keep(db, from, found, run) {
   const { counts } = run;
+  const group = from.rows;
   const ids = group.map((g) => g.id);
-  const exceptions = pointingAt(db, ids, "exception_to");
-  const near = listKnowledge(db, { includeHistory: true }).filter((k2) => sameExperience(k2, ids)).sort((a, b) => b.version - a.version);
-  const prior = near.find((k2) => OPEN_STATUS.includes(k2.status));
-  const settledBefore = near.some((k2) => k2.status === "rejected" || k2.status === "retired" && sameSet(k2.sourceIds, ids));
-  const seen = prior && sameSet(prior.sourceIds, ids) && prior.evidence.some((e) => e.shows);
-  if (seen || !prior && !run.explicit && settledBefore || prior?.status === "active" && weigh(db, prior).vouched) {
+  const { prior, skip } = before(db, from, run.explicit);
+  if (skip || prior?.runId === run.id) {
     counts.unchanged++;
     return null;
   }
-  run.modelFailed = false;
-  const drafted = run.useModel ? await modelDraft(store, group).catch((e) => {
-    if (run.background) throw e;
-    run.modelFailed = true;
-    return null;
-  }) : null;
-  if (drafted === "none") {
+  const isOld = !!prior && prior.kind !== EXPLANATION;
+  if (!found) {
     counts.noRule++;
-    if (prior && prior.status !== "active") retire(db, prior, "Its memories turned out not to share one rule.");
+    if (isOld) letGo(db, prior, "It says what to do, but explains nothing that several things have in common.");
+    else if (prior && prior.status !== "active") letGo(db, prior, prior.status === "needs_review" ? "It no longer holds: something it was built on was corrected." : "On a second look its memories have no cause in common.");
     return null;
   }
-  const draft = drafted ?? heuristicDraft(group, new Set(exceptions.map((e) => e.memoryId)));
   const projectId = group.find((g) => g.project_id)?.project_id ?? null;
   const domains = group.map((g) => g.domain).filter((d) => !!d);
   const id2 = generateUlid();
@@ -3620,36 +3640,41 @@ async function considerGroup(store, group, run) {
     lineage: prior?.lineage ?? id2,
     version: prior ? prior.version + 1 : 1,
     status: "candidate",
-    kind: "procedure",
-    title: draft.title,
-    pattern: draft.pattern,
-    when: draft.when,
-    then: draft.then,
-    steps: draft.steps,
+    kind: EXPLANATION,
+    title: found.title,
+    pattern: "",
+    when: "",
+    then: found.text,
+    steps: [],
     scope: projectId ? "project" : "global",
     projectId,
     domain: domains.sort((a, b) => domains.filter((d) => d === b).length - domains.filter((d) => d === a).length)[0] ?? null,
     sourceIds: ids,
-    evidence: draft.evidence,
+    evidence: found.evidence,
     counterexamples: [],
-    exceptions,
-    issues: run.modelFailed ? ["The processing model did not answer, so this is one memory's own words."] : [],
+    exceptions: pointingAt(db, ids, "exception_to"),
+    issues: [],
     memoryId: null,
     runId: run.id,
     supersedes: prior?.id ?? null,
     createdAt: now(),
     updatedAt: now()
   };
-  if ((prior?.status === "active" || run.background && !drafted) && weigh(db, k).stand !== "belief") {
+  if (prior?.status === "active" && !isOld && weigh(db, k).stand !== "belief") {
     counts.unchanged++;
     return null;
   }
   insertKnowledge(db, k);
   if (prior && prior.status !== "active") setStatus(db, prior.id, "superseded");
+  else if (isOld && weigh(db, k).stand !== "belief") {
+    setStatus(db, prior.id, "superseded");
+    if (prior.memoryId) withdrawRule(db, prior.memoryId, `Replaced by ${k.code} v${k.version}`, prior.id);
+  }
   prior ? counts.versioned++ : counts.created++;
   return k;
 }
-function retire(db, k, why) {
+function letGo(db, k, why) {
+  if (k.memoryId) withdrawRule(db, k.memoryId, `${k.code} is no longer used: ${why}`, k.id);
   db.prepare("UPDATE knowledge SET status = 'retired', issues = ?, updated_at = ? WHERE id = ?").run(JSON.stringify([...k.issues, why]), now(), k.id);
 }
 var Considered = class {
@@ -3671,20 +3696,39 @@ var Considered = class {
     await this.store.setMeta(CONSIDERED_KEY, JSON.stringify(this.seen));
   }
 };
+async function inTurns(items, most, work) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await work(items[i]).then((value) => ({ status: "fulfilled", value }), (reason) => ({ status: "rejected", reason }));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(most, items.length) }, worker));
+  return out;
+}
 async function runConsolidation(store, req = {}) {
   const db = store.connection();
   const runId = generateUlid();
   const explicit = !!(req.ids && req.ids.length);
   const provider = store.settings.summaryProvider;
-  const useModel = !!provider?.apiKey && req.useModel !== false;
+  if (!provider?.apiKey || req.useModel === false) {
+    if (req.background) return { run: null, knowledge: [] };
+    throw new MemoryStoreError("Seeing what several memories have in common takes a processing model. Set one up in Settings first.");
+  }
   const counts = { sources: 0, groups: 0, created: 0, versioned: 0, unchanged: 0, noRule: 0 };
   const sources = selectSources(store, req);
-  let groups = groupSources(db, sources, explicit);
+  let groups = groupSources(db, sources, explicit).map((rows) => ({ rows }));
   const considered = new Considered(store, await store.getMeta(CONSIDERED_KEY));
-  if (req.background && store.projectId) groups = groups.filter((g) => g.some((r) => r.project_id));
-  if (useModel && !explicit) groups = [...secondLooks(store, sources), ...groups].filter((g) => !considered.has(g)).slice(0, req.background?.modelCallsLeft ?? MAX_GROUPS);
+  if (req.background && store.projectId) groups = groups.filter((g) => g.rows.some((r) => r.project_id));
+  if (!explicit) {
+    endCorrected(db, store.projectId ?? null);
+    const all = [...secondLooks(store, sources), ...groups];
+    groups = all.filter((g, i) => !considered.has(g.rows) && all.findIndex((x) => considered.key(x.rows) === considered.key(g.rows)) === i && !before(db, g, false).skip).slice(0, req.background?.groupsLeft ?? MAX_GROUPS);
+  }
   if (req.background) {
-    if (useModel) req.background.modelCallsLeft -= groups.length;
+    req.background.groupsLeft -= groups.length;
     if (!groups.length) return { run: null, knowledge: [] };
   }
   counts.sources = sources.length;
@@ -3693,20 +3737,22 @@ async function runConsolidation(store, req = {}) {
   db.prepare("INSERT INTO consolidation_runs (id, scope, status, method, summary, created_at) VALUES (?, ?, 'running', ?, '{}', ?)").run(
     runId,
     JSON.stringify({ ids: req.ids ?? null, domain: req.domain ?? null, projectId: store.projectId, ...req.background ? { background: true } : {} }),
-    useModel ? `model:${providerName(provider)}/${provider.model}` : "heuristic",
+    `model:${providerName(provider)}/${provider.model}`,
     now()
   );
   try {
     if (explicit && sources.length < 2) throw new MemoryStoreError("Select at least two active experiences in scope to consolidate.");
-    const run = { id: runId, useModel, explicit, background: !!req.background, counts, modelFailed: false };
-    for (const group of groups) {
-      const k = await considerGroup(store, group, run);
+    const answers = await inTurns(groups, AT_ONCE, async (g) => before(db, g, explicit).skip ? null : workOut(store, g.rows));
+    for (const [i, answer] of answers.entries()) {
+      if (answer.status === "rejected") continue;
+      const k = keep(db, groups[i], answer.value, { id: runId, explicit, counts });
       if (k) created.push(k);
-      if (useModel && !run.modelFailed) await considered.add(group);
+      await considered.add(groups[i].rows);
     }
     await settleKnowledge(store);
-    if (req.background && !counts.created && !counts.versioned && !counts.noRule) db.prepare("DELETE FROM consolidation_runs WHERE id = ?").run(runId);
-    else db.prepare("UPDATE consolidation_runs SET status = 'completed', summary = ?, finished_at = ? WHERE id = ?").run(JSON.stringify(counts), now(), runId);
+    const failed = answers.find((a) => a.status === "rejected");
+    if (failed) throw failed.reason;
+    db.prepare("UPDATE consolidation_runs SET status = 'completed', summary = ?, finished_at = ? WHERE id = ?").run(JSON.stringify(counts), now(), runId);
   } catch (err) {
     db.prepare("UPDATE consolidation_runs SET status = 'failed', error = ?, summary = ?, finished_at = ? WHERE id = ?").run(
       err instanceof Error ? err.message : String(err),
@@ -3718,9 +3764,19 @@ async function runConsolidation(store, req = {}) {
   }
   return { run: listRuns(db, 50).find((r) => r.id === runId) ?? null, knowledge: created.map((k) => getKnowledge(db, k.id)) };
 }
+function endCorrected(db, projectId) {
+  for (const k of listKnowledge(db, { status: "needs_review" })) {
+    if (k.projectId === projectId && weigh(db, k).stand === "doubt" && restsOn(k).some((id2) => pointingAt(db, [id2], "contradicts").length) && uncorrected(db, k).length < 2) letGo(db, k, "It is over: what it was built on was corrected.");
+  }
+}
 function secondLooks(store, sources) {
+  const db = store.connection();
   const byId = new Map(sources.map((r) => [r.id, r]));
-  return listKnowledge(store.connection()).filter((k) => OPEN_STATUS.includes(k.status) && !k.memoryId && k.projectId === (store.projectId ?? null) && !k.evidence.some((e) => e.shows)).map((k) => k.sourceIds.flatMap((id2) => byId.get(id2) ?? [])).filter((g) => g.length >= 2);
+  return listKnowledge(db).filter((k) => OPEN_STATUS.includes(k.status) && k.projectId === (store.projectId ?? null)).flatMap((k) => {
+    const against = k.status === "needs_review" ? weigh(db, k).against.map((e) => e.memoryId) : [];
+    if (k.kind === EXPLANATION && !against.length || against.some((id2) => !byId.has(id2))) return [];
+    return [{ rows: [.../* @__PURE__ */ new Set([...k.sourceIds, ...against])].flatMap((id2) => byId.get(id2) ?? []), of: k.id }];
+  }).filter((g) => g.rows.length >= 2);
 }
 function sameSet(a, b) {
   return a.length === b.length && a.every((x) => b.includes(x));

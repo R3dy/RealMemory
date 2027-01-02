@@ -12,6 +12,7 @@ import { archiveMemory, listEvents, recordEvent, reinforceMemory, relateMemories
 import { readActivity } from "../src/activity";
 import { runRecallTrace } from "../src/recall-trace";
 import { getKnowledge, settleKnowledge } from "../src/knowledge";
+import { fakeModel, MODEL } from "./helpers-knowledge";
 import { providerName } from "../src/summarize";
 import { createProject } from "../src/service/projects";
 import { lastMaintenance, scheduleFirstMaintenance } from "../src/service/maintenance";
@@ -26,10 +27,12 @@ let server: Server;
 let port: number;
 let shop: string;
 let billing: string;
+let model: ReturnType<typeof fakeModel>;
 
 beforeEach(async () => {
+  model = fakeModel();
   dir = mkdtempSync(join(tmpdir(), "realmemory-labels-"));
-  root = new MemoryStore({ storagePath: join(dir, "t.db"), embeddingModel: null, browseAllProjects: true, autoStartBrowser: false });
+  root = new MemoryStore({ storagePath: join(dir, "t.db"), embeddingModel: null, browseAllProjects: true, autoStartBrowser: false, summaryProvider: MODEL } as never);
   await root.init();
   shop = createProject(root.connection(), { name: "storefront" }).id;
   billing = createProject(root.connection(), { name: "billing" }).id;
@@ -38,6 +41,7 @@ beforeEach(async () => {
   port = (server.address() as AddressInfo).port;
 });
 afterEach(async () => {
+  model.restore();
   server.closeAllConnections();
   server.close();
   await root.close();
@@ -111,24 +115,24 @@ describe("test a recall", () => {
   });
 });
 
-describe("draft rules", () => {
-  it("reads one project plus what every project shares, and stores the rule there", async () => {
+describe("working out knowledge", () => {
+  it("reads one project plus what every project shares, and stores what it found there", async () => {
     const at = root.forProject(shop);
     const lesson = (content: string) => at.store({ content, type: "lesson_learned", scope: "project", domain: "release" });
-    await lesson("Run the database migrations before you deploy the release");
+    const one = await lesson("Run the database migrations before you deploy the release");
     await lesson("A deploy failed because the database migrations did not run first");
     const other = await root.forProject(billing).store({ content: "Billing release: tell finance before a deploy", type: "lesson_learned", scope: "project", domain: "release" });
 
+    // nobody knows which session wrote these, so nothing is worth asking about yet
+    expect((await command("consolidate", { projectId: shop })).json).toMatchObject({ run: { summary: { sources: 2, groups: 0 } }, knowledge: [] });
+    await reinforceMemory(root, one.id, "Held again", CLAUDE, { session: "s1" });
+    await reinforceMemory(root, one.id, "Held again", CLAUDE, { session: "s2" });
     const { json } = await command("consolidate", { projectId: shop });
     expect(json.run).toMatchObject({ status: "completed", summary: { sources: 2, groups: 1 } });
-    expect(json.knowledge[0]).toMatchObject({ projectId: shop, status: "candidate" });
+    expect(json.knowledge[0]).toMatchObject({ projectId: shop, status: "active" });
     expect(json.knowledge[0].sourceIds).not.toContain(other.id);
 
-    expect((await read("/api/knowledge")).knowledge[0].standing).toMatchObject({ stand: "hunch", sessions: 0, needed: 2, why: "No session is known to show it yet." });
-
-    const shows = json.knowledge[0].evidence.find((e: { shows?: boolean }) => e.shows).memoryId;
-    for (const session of ["s1", "s2"]) await reinforceMemory(root, shows, "Held again", CLAUDE, { session });
-    await settleKnowledge(root);
+    expect((await read("/api/knowledge")).knowledge[0].standing).toMatchObject({ stand: "belief", sessions: 2, needed: 2 });
     const rule = getKnowledge(root.connection(), json.knowledge[0].id)!;
     expect(rule.status).toBe("active");
     const row = root.connection().prepare("SELECT project_id FROM memories WHERE id = ?").get(rule.memoryId!) as { project_id: string };
@@ -144,7 +148,7 @@ describe("draft rules", () => {
     const rule = json.knowledge[0];
     expect(rule.status).toBe("active");
     const standing = async () => (await read(`/api/knowledge/${rule.id}`)).knowledge.standing;
-    expect(await standing()).toMatchObject({ stand: "belief", why: "2 separate sessions show it, and nothing disputes it." });
+    expect(await standing()).toMatchObject({ stand: "belief", why: "2 separate sessions are behind it, and nothing disputes it." });
     await command("archive", { id: a.id, reason: "Not true here" });
     expect(await standing()).toMatchObject({ stand: "doubt", why: "A memory it was built on was archived." });
     await command("restore", { id: a.id, reason: "It was true" });

@@ -4,11 +4,11 @@ import { BONE, clamp, ease, EMBER, GOLD, ICE, Lights, RED, smooth, STEEL, type F
 import type { HelixData } from '../types';
 
 /**
- * Knowledge: what every agent inherits, as a double helix. Each rule is a pair
- * of rods that belong together: one band carries when it applies, the other
- * what to do then. They are bonded once the brain believes the rule, thicker
- * with every session that showed it. The halves of a hunch do not reach each
- * other yet, and a rule in doubt is broken and red.
+ * Knowledge: what every agent inherits, as a double helix. Each thing the brain
+ * worked out is a pair of rods that belong together: one band carries what
+ * happened, the other why. They are bonded once the brain believes it, thicker
+ * with every session behind it. The halves of a hunch do not reach each other
+ * yet, and what is in doubt is broken and red.
  */
 
 const R = 15;
@@ -28,7 +28,6 @@ interface Rung {
   id: string;
   stage: 'believed' | 'doubt' | 'hunch';
   support: number;
-  lesson: boolean;
   /** Where it is in the row, and where it goes. */
   at: number;
   to: number;
@@ -284,7 +283,7 @@ export default function helix(): Piece<HelixData> {
         const sure = clamp(r.support / 6, 0, 1);
         const power = ({ believed: 0.62 + 0.38 * sure, doubt: 0.42, hunch: 0.26 }[r.stage]) * (now ? 0.5 + 0.5 * r.hot : 1);
         const len = (R - 0.4) * REACHES[r.stage] * built;
-        const thick = (r.lesson ? 0.72 : 0.95) + sure * 0.55 + r.hot * 0.45;
+        const thick = 0.95 + sure * 0.55 + r.hot * 0.45;
         for (const s of [1, -1]) {
           const o = i * 2 + (s < 0 ? 1 : 0);
           // The upper half is when it applies, the lower one what to do then.

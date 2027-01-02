@@ -108,6 +108,7 @@ interface LessonMemory {
 /** A failure, short enough to show. */
 interface Trace {
   at: number;
+  session: string;
   project: string;
   command: string;
   error: string;
@@ -337,7 +338,7 @@ export class LearningService {
     const seen = this.learner.observe(a);
     const right = ready.filter((w) => this.learner.showsCause(a.id, w.lessonId)).length;
     if (seen.verdict === "mistake" || seen.causedBy.length) {
-      this.traces.set(a.id, { at: a.endedAt, project: a.project, command: oneLine(a.command ?? `${a.tool} ${a.filePath ?? ""}`, 240), error: firstError(a.output) });
+      this.traces.set(a.id, { at: a.endedAt, session: a.session, project: a.project, command: oneLine(a.command ?? `${a.tool} ${a.filePath ?? ""}`, 240), error: firstError(a.output) });
     }
     if (seen.learned.length) this.noteConfirmed(a.endedAt, seen.learned);
     return {
@@ -633,7 +634,7 @@ export class LearningService {
           tags: ["learned", programIn(text)].filter(Boolean),
           confidence: belief(l),
           source: home ? { project: home.id } : {},
-          metadata: numbers(l),
+          metadata: this.numbers(l),
         },
         `noticed in ${l.sessions} sessions`,
         ACTOR,
@@ -671,12 +672,18 @@ export class LearningService {
       if (!hadLess && this.lastSwitch(before.id)?.actor !== ACTOR) return;
       restoreMemory(this.root, before.id, hadLess ? "It happened again." : "It proved right again.", ACTOR);
     }
-    if (!hadLess && before.content === text && before.metadata.right === l.right && before.metadata.wrong === l.wrong) return;
-    const m = await this.root.update(before.id, { content: text, metadata: numbers(l), confidence: belief(l), reinforce: hadLess });
+    if (!hadLess && before.metadata.seenIn && before.content === text && before.metadata.right === l.right && before.metadata.wrong === l.wrong) return;
+    const m = await this.root.update(before.id, { content: text, metadata: this.numbers(l), confidence: belief(l), reinforce: hadLess });
     if (hadLess || before.content !== text) {
       recordEvent(this.root.connection(), m.id, before.content === text ? "reinforce" : "update", `happened ${l.evidence.length} times in ${l.sessions} sessions`, before.content === text ? {} : { before: before.content, after: m.content }, ACTOR);
       await this.root.insertBrainEvents([{ kind: "encode.reinforced", payload: { memoryId: m.id }, emittedAt: new Date(this.now()).toISOString() }]);
     }
+  }
+
+  /** What a lesson rests on, kept with its memory. `seenIn` are the sessions that made the mistake, so knowledge made from it knows its witnesses. */
+  private numbers(l: Lesson): Record<string, unknown> {
+    const seenIn = [...new Set(l.evidence.flatMap((id) => this.traces.get(id)?.session ?? []))].slice(-40);
+    return { learnedBy: ACTOR, learnedFrom: l.evidence.slice(-40), seenIn, times: l.evidence.length, sessions: l.sessions, right: l.right, wrong: l.wrong };
   }
 
   /** Whether somebody archived, deleted or corrected this memory. Fading or merging is not somebody. */
@@ -879,8 +886,6 @@ function evidenceIn(metadata: string): string[] {
 
 /** More sessions make a lesson surer, wrong warnings less. */
 const belief = (l: Lesson) => Number((Math.min(0.9, 0.5 + 0.05 * l.sessions) * ((l.right + 2) / (l.right + l.wrong + 2))).toFixed(2));
-
-const numbers = (l: Lesson) => ({ learnedBy: ACTOR, learnedFrom: l.evidence.slice(-40), times: l.evidence.length, sessions: l.sessions, right: l.right, wrong: l.wrong });
 
 /** Only the fields an answer has, with secrets masked, because it is kept. */
 function masked(e: Explanation): Explanation {

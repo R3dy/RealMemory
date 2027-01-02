@@ -31,7 +31,7 @@ export const SYSTEM_COPY: Record<SystemKey, { small: string; description: string
   },
   procedural: {
     small: 'How to do things',
-    description: 'Lessons from what worked and what failed, ways to do recurring tasks, and the rules RealMemory believes.',
+    description: 'Lessons from what worked and what failed, ways to do recurring tasks, and what RealMemory worked out.',
   },
   working: {
     small: 'What an agent just got',

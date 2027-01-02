@@ -254,7 +254,7 @@ export default function LearningLab() {
               ? 'Synthetic demonstration data. These figures illustrate the evaluation workflow and are not measured RealMemory performance.'
               : isTest
                 ? 'The built-in test answers only from the memories it is given. This measures whether recall found what each task needs, not how good a model is.'
-                : 'Measured on your task set, on a frozen copy of the brain. The result belongs to memory as a whole, not to one rule.'}
+                : 'Measured on your task set, on a frozen copy of the brain. The result belongs to memory as a whole, not to one piece of knowledge.'}
           </p>
         )}
       </div>
@@ -273,7 +273,7 @@ export default function LearningLab() {
               <li>Budget: {run.config.budget.maxOutputChars} output characters, {run.config.budget.contextChars} context characters</li>
               <li>Rubric: {run.config.rubric}</li>
               <li>
-                Snapshot: sha256 {run.snapshot.sha256?.slice(0, 16)}…, {run.snapshot.activeMemories} active memories, {run.snapshot.activeKnowledge} active rules, frozen {fmtTime(run.snapshot.takenAt)}
+                Snapshot: sha256 {run.snapshot.sha256?.slice(0, 16)}…, {run.snapshot.activeMemories} active memories, {run.snapshot.activeKnowledge} pieces of knowledge, frozen {fmtTime(run.snapshot.takenAt)}
               </li>
               <li>Each “on” recall runs in a rolled-back transaction on the snapshot copy, so no case writes into the snapshot or the live store.</li>
             </ul>

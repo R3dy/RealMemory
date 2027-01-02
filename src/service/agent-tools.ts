@@ -6,7 +6,7 @@ import { storeMemory, relateMemories, deweightMemory, archiveMemory, readAnyMemo
 import { runRecallTrace, type TraceEntry } from "../recall-trace";
 import type { DbConnection } from "../db/connection";
 import { buildReflexCache, matchCall, decideAction, type InhibitionLevel } from "../reflex";
-import { beliefs, getKnowledge, settleKnowledge } from "../knowledge";
+import { beliefs, EXPLANATION, getKnowledge, settleKnowledge } from "../knowledge";
 import type { Principal } from "./auth";
 import { Delivery, type DeliveryPart } from "./deliveries";
 import type { LearningService } from "./learning";
@@ -187,11 +187,11 @@ function supersededBy(db: DbConnection, ids: string[]): Map<string, string> {
   return new Map(rows.map((x) => [x.old, x.new]));
 }
 
-/** Which of `ids` state a rule the brain believes, mapped to the rule's code. */
+/** Which of `ids` say something the brain believes, mapped to what it is called: "knowledge K-019", or "rule K-008" for one from before. */
 function ruleCodes(db: DbConnection, ids: string[]): Map<string, string> {
   if (!ids.length) return new Map();
-  const rows = db.prepare(`SELECT memory_id, code FROM knowledge WHERE status = 'active' AND memory_id IN (${ids.map(() => "?").join(", ")})`).all(...ids) as Array<{ memory_id: string; code: string }>;
-  return new Map(rows.map((x) => [x.memory_id, x.code]));
+  const rows = db.prepare(`SELECT memory_id, code, kind FROM knowledge WHERE status = 'active' AND memory_id IN (${ids.map(() => "?").join(", ")})`).all(...ids) as Array<{ memory_id: string; code: string; kind: string }>;
+  return new Map(rows.map((x) => [x.memory_id, `${x.kind === EXPLANATION ? "knowledge" : "rule"} ${x.code}`]));
 }
 
 /** Current memories first (order kept), superseded ones last and labelled. */
@@ -201,7 +201,7 @@ function recalled(db: DbConnection, entries: TraceEntry[], showScore = false): s
   return [...entries.filter((e) => !old.has(e.id)), ...entries.filter((e) => old.has(e.id))].map((e) =>
     short(
       { id: e.id, type: e.type as MemoryType, content: e.content, weight: e.weight, scope: e.scope as "project" },
-      `${rules.has(e.id) ? `, rule ${rules.get(e.id)}` : ""}${showScore && e.score !== undefined ? `, score ${e.score}` : ""}${old.has(e.id) ? `, OUTDATED: replaced by ${old.get(e.id)}` : ""}`,
+      `${rules.has(e.id) ? `, ${rules.get(e.id)}` : ""}${showScore && e.score !== undefined ? `, score ${e.score}` : ""}${old.has(e.id) ? `, OUTDATED: replaced by ${old.get(e.id)}` : ""}`,
     ),
   );
 }
@@ -277,7 +277,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
     try {
       if (by?.call && !by.conversation && opts.learning?.places(s)) return [];
       const { believed } = await settleKnowledge(root);
-      return believed.length ? [`Enough separate sessions now show ${believed.join(", ")}, so agents get it as a rule.`] : [];
+      return believed.length ? [`Enough separate sessions are now behind ${believed.join(", ")}, so agents get it as knowledge.`] : [];
     } catch {
       return [];
     }
@@ -346,14 +346,21 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
         const found = (await store.search({ types: ["task_pattern"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: MAX_PATTERNS + 50 })).memories;
         const isRule = ruleCodes(db(), found.map((m) => m.id));
         const patterns = withoutOutdated(found.filter((m) => !isRule.has(m.id))).slice(0, MAX_PATTERNS);
-        if (rules.length || patterns.length) {
+        const say = (k: (typeof rules)[number], what: string) => {
+          listed.add(k.memoryId!);
+          given.show("rules", [k.memoryId!]);
+          const seen = k.standing.sessions >= k.standing.needed ? `from ${k.standing.sessions} sessions` : "confirmed by the user";
+          out.push(short({ id: k.memoryId!, type: "task_pattern", content: ruleText(k), weight: 1, scope: k.projectId ? "project" : "global" }, `, ${what} ${k.code}, ${seen}`, 900));
+        };
+        const known = rules.filter((k) => k.kind === EXPLANATION);
+        if (known.length) {
+          out.push("", "## Knowledge", "Worked out by putting several sessions together: why things go the way they do here. If you find that one no longer holds, report a correction that supersedes it.");
+          for (const k of known) say(k, "knowledge");
+        }
+        const older = rules.filter((k) => k.kind !== EXPLANATION);
+        if (older.length || patterns.length) {
           out.push("", "## Rules and ways of working");
-          for (const k of rules) {
-            listed.add(k.memoryId!);
-            given.show("rules", [k.memoryId!]);
-            const seen = k.standing.sessions >= k.standing.needed ? `seen in ${k.standing.sessions} sessions` : "confirmed by the user";
-            out.push(short({ id: k.memoryId!, type: "task_pattern", content: ruleText(k), weight: 1, scope: k.projectId ? "project" : "global" }, `, rule ${k.code}, ${seen}`, 700));
-          }
+          for (const k of older) say(k, "rule");
           for (const m of patterns) list("ways", m);
         }
         const learned = withoutOutdated((await store.search({ category: "learned", scope: "all", sortBy: "weight", sortOrder: "desc", limit: MAX_LEARNED })).memories);
@@ -491,7 +498,7 @@ export function createAgentTools(root: MemoryStore, opts: { inhibition?: () => I
           lines.push(
             "",
             "Does any of these still say the old thing? Correct it too.",
-            ...near.map((x) => short(x, rules.has(x.id) ? `, rule ${rules.get(x.id)}` : "", COPY_CHARS)),
+            ...near.map((x) => short(x, rules.has(x.id) ? `, ${rules.get(x.id)}` : "", COPY_CHARS)),
             "If so, call report again with the same content and its id in supersedes; several ids are fine. If one is only partly wrong, correct it on its own and repeat what is still true in it. Leave the rest as they are.",
           );
         }

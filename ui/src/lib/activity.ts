@@ -78,7 +78,7 @@ export function describeActivity(a: ActivityItem, lookup: (id: string) => Memory
     case 'purge':
       return { verb: 'Deleted', text: 'Permanently deleted a memory', detail: null };
     case 'knowledge':
-      return { verb: 'Rule', text: 'Started to believe a rule', detail: about };
+      return { verb: 'Knowledge', text: 'Worked something out', detail: about };
     default:
       return { verb: a.kind, text: `${a.kind}: ${what}`, detail: about };
   }

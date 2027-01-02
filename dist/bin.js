@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import {
   DEFAULT_ALLOWED_HOSTS,
+  EXPLANATION,
   VERSION,
   beliefs,
   commandGuard,
@@ -12,13 +13,13 @@ import {
   settleKnowledge,
   startBrowserServer,
   startMcpServer
-} from "./chunk-YSYDAC42.js";
+} from "./chunk-MBOIFD34.js";
 import {
   buildReflexCache,
   decideAction,
   matchCall,
   printDoctorTable
-} from "./chunk-PN6ZCRWJ.js";
+} from "./chunk-Q5I4S4XH.js";
 import {
   resetAffect
 } from "./chunk-RZ67X5IQ.js";
@@ -28,7 +29,7 @@ import {
   generateUlid,
   parseSummarizationResponse,
   scrubSecrets
-} from "./chunk-OIIAPUGS.js";
+} from "./chunk-ADFBZBBI.js";
 import "./chunk-B5S5KXU7.js";
 import "./chunk-KPO2CCMU.js";
 import {
@@ -1084,8 +1085,8 @@ function supersededBy(db, ids) {
 }
 function ruleCodes(db, ids) {
   if (!ids.length) return /* @__PURE__ */ new Map();
-  const rows = db.prepare(`SELECT memory_id, code FROM knowledge WHERE status = 'active' AND memory_id IN (${ids.map(() => "?").join(", ")})`).all(...ids);
-  return new Map(rows.map((x) => [x.memory_id, x.code]));
+  const rows = db.prepare(`SELECT memory_id, code, kind FROM knowledge WHERE status = 'active' AND memory_id IN (${ids.map(() => "?").join(", ")})`).all(...ids);
+  return new Map(rows.map((x) => [x.memory_id, `${x.kind === EXPLANATION ? "knowledge" : "rule"} ${x.code}`]));
 }
 function recalled(db, entries, showScore = false) {
   const old = supersededBy(db, entries.map((e) => e.id));
@@ -1093,7 +1094,7 @@ function recalled(db, entries, showScore = false) {
   return [...entries.filter((e) => !old.has(e.id)), ...entries.filter((e) => old.has(e.id))].map(
     (e) => short(
       { id: e.id, type: e.type, content: e.content, weight: e.weight, scope: e.scope },
-      `${rules.has(e.id) ? `, rule ${rules.get(e.id)}` : ""}${showScore && e.score !== void 0 ? `, score ${e.score}` : ""}${old.has(e.id) ? `, OUTDATED: replaced by ${old.get(e.id)}` : ""}`
+      `${rules.has(e.id) ? `, ${rules.get(e.id)}` : ""}${showScore && e.score !== void 0 ? `, score ${e.score}` : ""}${old.has(e.id) ? `, OUTDATED: replaced by ${old.get(e.id)}` : ""}`
     )
   );
 }
@@ -1141,7 +1142,7 @@ function createAgentTools(root, opts = {}) {
     try {
       if (by?.call && !by.conversation && opts.learning?.places(s)) return [];
       const { believed } = await settleKnowledge(root);
-      return believed.length ? [`Enough separate sessions now show ${believed.join(", ")}, so agents get it as a rule.`] : [];
+      return believed.length ? [`Enough separate sessions are now behind ${believed.join(", ")}, so agents get it as knowledge.`] : [];
     } catch {
       return [];
     }
@@ -1195,14 +1196,21 @@ function createAgentTools(root, opts = {}) {
         const found = (await store.search({ types: ["task_pattern"], scope: "all", sortBy: "weight", sortOrder: "desc", limit: MAX_PATTERNS + 50 })).memories;
         const isRule = ruleCodes(db(), found.map((m) => m.id));
         const patterns = withoutOutdated(found.filter((m) => !isRule.has(m.id))).slice(0, MAX_PATTERNS);
-        if (rules.length || patterns.length) {
+        const say = (k, what) => {
+          listed.add(k.memoryId);
+          given.show("rules", [k.memoryId]);
+          const seen = k.standing.sessions >= k.standing.needed ? `from ${k.standing.sessions} sessions` : "confirmed by the user";
+          out.push(short({ id: k.memoryId, type: "task_pattern", content: ruleText(k), weight: 1, scope: k.projectId ? "project" : "global" }, `, ${what} ${k.code}, ${seen}`, 900));
+        };
+        const known = rules.filter((k) => k.kind === EXPLANATION);
+        if (known.length) {
+          out.push("", "## Knowledge", "Worked out by putting several sessions together: why things go the way they do here. If you find that one no longer holds, report a correction that supersedes it.");
+          for (const k of known) say(k, "knowledge");
+        }
+        const older = rules.filter((k) => k.kind !== EXPLANATION);
+        if (older.length || patterns.length) {
           out.push("", "## Rules and ways of working");
-          for (const k of rules) {
-            listed.add(k.memoryId);
-            given.show("rules", [k.memoryId]);
-            const seen = k.standing.sessions >= k.standing.needed ? `seen in ${k.standing.sessions} sessions` : "confirmed by the user";
-            out.push(short({ id: k.memoryId, type: "task_pattern", content: ruleText(k), weight: 1, scope: k.projectId ? "project" : "global" }, `, rule ${k.code}, ${seen}`, 700));
-          }
+          for (const k of older) say(k, "rule");
           for (const m of patterns) list("ways", m);
         }
         const learned = withoutOutdated((await store.search({ category: "learned", scope: "all", sortBy: "weight", sortOrder: "desc", limit: MAX_LEARNED })).memories);
@@ -1328,7 +1336,7 @@ function createAgentTools(root, opts = {}) {
           lines.push(
             "",
             "Does any of these still say the old thing? Correct it too.",
-            ...near.map((x) => short(x, rules.has(x.id) ? `, rule ${rules.get(x.id)}` : "", COPY_CHARS)),
+            ...near.map((x) => short(x, rules.has(x.id) ? `, ${rules.get(x.id)}` : "", COPY_CHARS)),
             "If so, call report again with the same content and its id in supersedes; several ids are fine. If one is only partly wrong, correct it on its own and repeat what is still true in it. Leave the rest as they are."
           );
         }
@@ -4484,7 +4492,7 @@ var LearningService = class {
     const seen = this.learner.observe(a);
     const right = ready.filter((w) => this.learner.showsCause(a.id, w.lessonId)).length;
     if (seen.verdict === "mistake" || seen.causedBy.length) {
-      this.traces.set(a.id, { at: a.endedAt, project: a.project, command: oneLine(a.command ?? `${a.tool} ${a.filePath ?? ""}`, 240), error: firstError(a.output) });
+      this.traces.set(a.id, { at: a.endedAt, session: a.session, project: a.project, command: oneLine(a.command ?? `${a.tool} ${a.filePath ?? ""}`, 240), error: firstError(a.output) });
     }
     if (seen.learned.length) this.noteConfirmed(a.endedAt, seen.learned);
     return {
@@ -4746,7 +4754,7 @@ var LearningService = class {
           tags: ["learned", programIn(text)].filter(Boolean),
           confidence: belief2(l),
           source: home ? { project: home.id } : {},
-          metadata: numbers(l)
+          metadata: this.numbers(l)
         },
         `noticed in ${l.sessions} sessions`,
         ACTOR
@@ -4781,12 +4789,17 @@ var LearningService = class {
       if (!hadLess && this.lastSwitch(before.id)?.actor !== ACTOR) return;
       restoreMemory(this.root, before.id, hadLess ? "It happened again." : "It proved right again.", ACTOR);
     }
-    if (!hadLess && before.content === text && before.metadata.right === l.right && before.metadata.wrong === l.wrong) return;
-    const m = await this.root.update(before.id, { content: text, metadata: numbers(l), confidence: belief2(l), reinforce: hadLess });
+    if (!hadLess && before.metadata.seenIn && before.content === text && before.metadata.right === l.right && before.metadata.wrong === l.wrong) return;
+    const m = await this.root.update(before.id, { content: text, metadata: this.numbers(l), confidence: belief2(l), reinforce: hadLess });
     if (hadLess || before.content !== text) {
       recordEvent(this.root.connection(), m.id, before.content === text ? "reinforce" : "update", `happened ${l.evidence.length} times in ${l.sessions} sessions`, before.content === text ? {} : { before: before.content, after: m.content }, ACTOR);
       await this.root.insertBrainEvents([{ kind: "encode.reinforced", payload: { memoryId: m.id }, emittedAt: new Date(this.now()).toISOString() }]);
     }
+  }
+  /** What a lesson rests on, kept with its memory. `seenIn` are the sessions that made the mistake, so knowledge made from it knows its witnesses. */
+  numbers(l) {
+    const seenIn = [...new Set(l.evidence.flatMap((id) => this.traces.get(id)?.session ?? []))].slice(-40);
+    return { learnedBy: ACTOR, learnedFrom: l.evidence.slice(-40), seenIn, times: l.evidence.length, sessions: l.sessions, right: l.right, wrong: l.wrong };
   }
   /** Whether somebody archived, deleted or corrected this memory. Fading or merging is not somebody. */
   wasRejected(memoryId) {
@@ -4962,7 +4975,6 @@ function evidenceIn(metadata) {
   }
 }
 var belief2 = (l) => Number((Math.min(0.9, 0.5 + 0.05 * l.sessions) * ((l.right + 2) / (l.right + l.wrong + 2))).toFixed(2));
-var numbers = (l) => ({ learnedBy: ACTOR, learnedFrom: l.evidence.slice(-40), times: l.evidence.length, sessions: l.sessions, right: l.right, wrong: l.wrong });
 function masked(e) {
   const { oneOff, command, has, without, here, why, fix, example } = e;
   const mask = (v) => v === void 0 ? void 0 : redactLog(v.slice(0, 1e3));
