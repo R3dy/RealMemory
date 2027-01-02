@@ -324,7 +324,7 @@ function fmtMoment(ms: number): string {
 function FlatBrain({ regions }: { regions: BrainLabel[] }) {
   return (
     <>
-      <img className="ov-flat" src={`${import.meta.env.BASE_URL}studio/brain-anatomy-brand-v3.webp`} alt="" width={1536} height={1024} />
+      <img className="ov-flat" src={`${import.meta.env.BASE_URL}studio/brain-threads.webp`} alt="" width={1536} height={1024} />
       {regions.map((r) => (
         <button key={r.key} type="button" className={r.className} aria-pressed={!!r.pressed} onClick={r.onClick}>
           <span>{r.label}</span>

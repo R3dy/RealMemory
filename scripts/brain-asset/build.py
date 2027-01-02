@@ -1,10 +1,11 @@
-"""Builds ui/public/studio/brain.bin: the anatomy the Overview page draws.
+"""Builds the brain surface that threads.py turns into ui/public/studio/brain.bin.
 
 Source: the MNI ICBM152 2009a nonlinear symmetric template (grey and white
 matter maps, 1 mm), as shipped in the nilearn wheel. Its licence asks for the
 copyright notice in all copies: ui/public/studio/brain-notice.txt ships with it.
 
-    python build.py <folder with the mni_icbm152_*.nii.gz files> <output .bin>
+    python build.py <folder with the mni_icbm152_*.nii.gz files> surface.bin
+    python threads.py surface.bin ../../ui/public/studio/brain.bin
 
 Needs numpy, scipy, scikit-image and fast-simplification. The output holds
   * the brain surface (vertices, faces, how deep each vertex sits in a fold)

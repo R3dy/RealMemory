@@ -110,10 +110,10 @@ describe("browser server — UI serving (issue #46)", () => {
     const icon = await request("/brand/realhax-app-icon.svg");
     expect(icon.status).toBe(200);
     expect(icon.contentType).toContain("image/svg+xml");
-    const art = await request("/studio/brain-anatomy-brand-v3.webp");
+    const art = await request("/studio/brain-threads.webp");
     expect(art.status).toBe(200);
     expect(art.contentType).toContain("image/webp");
-    const brain = await request("/studio/brain.bin");
+    const brain = await request("/studio/brain.bin?v=2");
     expect(brain.status).toBe(200);
     expect(brain.contentType).toContain("application/octet-stream");
     // The template's license asks for its notice in every copy.

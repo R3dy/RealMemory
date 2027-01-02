@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import type { Memory } from "../ui/src/lib/data";
-import { parseAnatomy } from "../ui/src/lib/brain-anatomy";
+import { BRAIN_FILE, parseAnatomy, roadFrom, THREAD_GROUPS } from "../ui/src/lib/brain-anatomy";
 import { placeMemories } from "../ui/src/lib/brain-places";
 import { timeSteps } from "../ui/src/lib/memory-timeline";
 import { systemOf } from "../ui/src/studio/systems";
@@ -28,28 +28,49 @@ const nearest = (p: readonly number[], spots: Float32Array) => {
 };
 
 describe("the brain file", () => {
-  it("holds a closed surface, fibres and places for every kind of memory", () => {
-    const n = anatomy.vertices.length / 3;
-    expect(n).toBeGreaterThan(10_000);
-    expect(anatomy.depth.length).toBe(n);
-    expect(anatomy.faces.every((v) => v < n)).toBe(true);
-    // Closed: every edge belongs to two faces, once in each direction. Simplifying
-    // the mesh leaves a few folded slivers (0.13% of edges), too small to see.
-    const edges = new Set<number>();
-    let twice = 0;
-    for (let f = 0; f < anatomy.faces.length; f += 3) {
-      for (let k = 0; k < 3; k++) {
-        const e = anatomy.faces[f + k]! * n + anatomy.faces[f + ((k + 1) % 3)]!;
-        if (edges.has(e)) twice++;
-        edges.add(e);
+  it("is asked for by its version, so a browser never reuses a kept copy of an older one", () => {
+    const head = JSON.parse(raw.subarray(8, 8 + raw.readUInt32LE(4)).toString()) as { version: number };
+    expect(new URL(BRAIN_FILE, "http://x/").searchParams.get("v")).toBe(String(head.version));
+  });
+
+  it("holds threads in every group, each joined from end to end", () => {
+    const n = anatomy.points.length / 3;
+    expect(n).toBeGreaterThan(50_000);
+    for (const part of [anatomy.along, anatomy.kind, anatomy.seed]) expect(part.length).toBe(n);
+    expect(new Set(anatomy.kind).size).toBe(THREAD_GROUPS.length);
+    expect(anatomy.points.every((v) => Math.abs(v) < 140)).toBe(true);
+    // A line joins two neighbours of one thread, never the end of one to the start of the next.
+    for (let l = 0; l < anatomy.lines.length; l += 2) {
+      const [a, b] = [anatomy.lines[l]!, anatomy.lines[l + 1]!];
+      if (b !== a + 1 || anatomy.along[b]! <= anatomy.along[a]!) throw new Error(`line ${l / 2} joins ${a} and ${b}`);
+    }
+    const ends = anatomy.along.filter((v) => v === 1).length;
+    expect(anatomy.lines.length / 2).toBe(n - ends);
+  });
+
+  it("holds a cover that hides what lies behind, and places for every kind of memory", () => {
+    const n = anatomy.cover.points.length / 3;
+    expect(anatomy.cover.faces.every((v) => v < n)).toBe(true);
+    for (const spots of Object.values(anatomy.anchors)) expect(spots.length).toBeGreaterThan(300);
+  });
+
+  it("puts every place on a thread", () => {
+    const key = (p: Float32Array, i: number) => at(p, i).map((v) => v.toFixed(2)).join();
+    const threads = new Set<string>();
+    for (let i = 0; i < anatomy.points.length / 3; i++) threads.add(key(anatomy.points, i));
+    for (const spots of Object.values(anatomy.anchors)) for (let i = 0; i < spots.length / 3; i++) expect(threads.has(key(spots, i))).toBe(true);
+  });
+
+  it("leads from every place to the front of the brain", () => {
+    for (const spots of Object.values(anatomy.anchors)) {
+      for (let i = 0; i < spots.length / 3; i += 37) {
+        const way = roadFrom(at(spots, i), anatomy.roads);
+        const end = way[way.length - 1]!;
+        // The front is on the left of the scene.
+        expect(end[0]).toBeLessThan(-60);
+        for (let k = 2; k < way.length; k++) expect(gap(way[k - 1]!, way[k]!)).toBeLessThan(20);
       }
     }
-    let open = 0;
-    for (const e of edges) if (!edges.has((e % n) * n + Math.floor(e / n))) open++;
-    expect(twice / edges.size).toBeLessThan(0.003);
-    expect(open).toBe(0);
-    expect(anatomy.fibres.length % (anatomy.fibrePoints * 3)).toBe(0);
-    for (const spots of Object.values(anatomy.anchors)) expect(spots.length).toBeGreaterThan(300);
   });
 
   it("refuses a file that is not ours", () => {

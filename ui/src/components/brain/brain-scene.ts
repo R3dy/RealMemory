@@ -3,16 +3,16 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import type { BrainAnatomy } from '@/lib/brain-anatomy';
-import { BACKDROP_FRAG, BACKDROP_VERT, FIBRE_FRAG, FIBRE_VERT, HOT_SPOTS, LIGHT_FRAG, LIGHT_VERT, PATH_FRAG, PATH_VERT, SHELL_FRAG, SHELL_VERT } from './brain-shaders';
+import { roadFrom, type BrainAnatomy } from '@/lib/brain-anatomy';
+import { BACKDROP_FRAG, BACKDROP_VERT, HOT_SPOTS, LIGHT_FRAG, LIGHT_VERT, PATH_FRAG, PATH_VERT, THREAD_FRAG, THREAD_VERT, threadLook } from './brain-shaders';
 
 /**
- * The brain on the Overview page. The glass, the fibres and the slow sway are
- * anatomy: an illustration. Everything that lights up is data:
+ * The brain on the Overview page. The threads along its folds and the slow sway
+ * are anatomy: an illustration. Everything that lights up is data:
  *  - every light is one stored memory, coloured by its kind and brighter when
  *    it is stronger. It glows steadily: a light that blinks means something;
- *  - red is a memory an agent just got, and the paths run from it to the front
- *    of the brain, where the agent's attention is;
+ *  - a memory an agent just got burns white in red, and the threads from it to
+ *    the front of the brain, where the agent's attention is, turn red;
  *  - a flash is a memory being saved or used while you watch.
  * Nothing lights up on its own and nothing is random.
  */
@@ -54,11 +54,14 @@ export interface SceneEvents {
 }
 
 /** Side view, turned a little towards the viewer. */
-const REST = { yaw: 0.42, pitch: 0.16 };
+const REST = { yaw: 0.24, pitch: 0.07 };
 const FOV = 26;
 /** Half the size of the brain, for fitting: length and height. */
-const HALF = { w: 90, h: 70 };
-const PATH_STEPS = 44;
+const HALF = { w: 103, h: 77 };
+const PATH_STEPS = 72;
+/** How far from a recall's path a thread still turns red, mm. */
+const ROAD_REACH = 5;
+const NEVER = 1e9;
 /** As many as the server lists for one recall. */
 const MAX_PATHS = 20;
 const INTRO_S = 2.6;
@@ -83,6 +86,11 @@ export class BrainScene {
     uPx: { value: 1 },
     /** Keeps a light the same size compared with the brain, in a low header as on a full page. */
     uView: { value: 430 },
+    /** Makes up for how thin a thread is here: one pixel is less on a sharp screen and more on a small one. */
+    uFine: { value: 1 },
+    uRoadStart: { value: 0 },
+    /** How strongly the recall's red shows. It steps back while one kind of memory is shown. */
+    uRoads: { value: 1 },
   };
   private readonly lightMat: THREE.ShaderMaterial;
   private readonly pathMat: THREE.ShaderMaterial;
@@ -95,6 +103,7 @@ export class BrainScene {
   private places = new Float32Array(0);
   private points: THREE.Points | null = null;
   private paths: THREE.Mesh | null = null;
+  private threads: THREE.BufferGeometry | null = null;
   /** Light attributes on their way to a new value. */
   private readonly fading = new Map<string, Float32Array>();
   private callouts: Callout[] = [];
@@ -127,6 +136,7 @@ export class BrainScene {
   private still = false;
   private slow = 0;
   private past = false;
+  private toRoads = 1;
   private hot: { id: string; from: number; until: number }[] = [];
   /** The recall on screen and when its first memory lights up. */
   private recall: { ids: string[]; at: number } = { ids: [], at: 0 };
@@ -157,7 +167,7 @@ export class BrainScene {
 
     this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.42, 0.6, 0.8);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.26, 0.28, 0.95);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
 
@@ -220,54 +230,91 @@ export class BrainScene {
   setAnatomy(a: BrainAnatomy): void {
     this.anatomy = a;
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(a.vertices, 3));
-    g.setAttribute('aDepth', new THREE.BufferAttribute(a.depth, 1));
-    g.setIndex(new THREE.BufferAttribute(a.faces, 1));
-    g.computeVertexNormals();
-    const shell = new THREE.Mesh(
-      g,
-      new THREE.ShaderMaterial({ transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, vertexShader: SHELL_VERT, fragmentShader: SHELL_FRAG, uniforms: this.shared }),
-    );
-    shell.renderOrder = 4;
-    // Depth first, so only the nearest folds are drawn and the glass stays clear.
-    const mask = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
-    mask.renderOrder = 1;
-    this.brain.add(mask, shell, this.buildFibres(a));
+    g.setAttribute('position', new THREE.BufferAttribute(a.cover.points, 3));
+    g.setIndex(new THREE.BufferAttribute(a.cover.faces, 1));
+    const cover = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ colorWrite: false }));
+    cover.renderOrder = 1;
+    this.threads = this.threadLines(a);
+    // The near side as it is, the far side as a hint of depth: its brighter half is enough for that.
+    const far = new THREE.BufferGeometry();
+    for (const [name, attribute] of Object.entries(this.threads.attributes)) far.setAttribute(name, attribute);
+    const bright: number[] = [];
+    for (let i = 0; i < a.lines.length; i += 2) if (a.seed[a.lines[i]] > 0.5) bright.push(a.lines[i], a.lines[i + 1]);
+    far.setIndex(bright);
+    this.brain.add(cover, this.drawThreads(this.threads, THREE.LessEqualDepth, 1), this.drawThreads(far, THREE.GreaterDepth, 0.085));
     this.born = 0;
   }
 
-  private buildFibres(a: BrainAnatomy): THREE.LineSegments {
-    const n = a.fibrePoints;
-    const count = a.fibres.length / 3 / n;
-    const along = new Float32Array(count * n);
-    const seed = new Float32Array(count * n);
-    const dir = new Float32Array(count * n * 3);
-    const idx = new Uint32Array(count * (n - 1) * 2);
-    let k = 0;
-    for (let f = 0; f < count; f++) {
-      for (let i = 0; i < n; i++) {
-        const v = f * n + i;
-        along[v] = i / (n - 1);
-        seed[v] = (f * 0.618034) % 1;
-        const p = Math.max(0, i - 1) + f * n;
-        const q = Math.min(n - 1, i + 1) + f * n;
-        for (let c = 0; c < 3; c++) dir[v * 3 + c] = a.fibres[q * 3 + c] - a.fibres[p * 3 + c];
-        if (i < n - 1) {
-          idx[k++] = v;
-          idx[k++] = v + 1;
-        }
-      }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(a.fibres, 3));
-    g.setAttribute('aAlong', new THREE.BufferAttribute(along, 1));
-    g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
-    g.setAttribute('aDir', new THREE.BufferAttribute(dir, 3));
-    g.setIndex(new THREE.BufferAttribute(idx, 1));
-    const lines = new THREE.LineSegments(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, vertexShader: FIBRE_VERT, fragmentShader: FIBRE_FRAG, uniforms: this.shared }));
+  private drawThreads(g: THREE.BufferGeometry, side: THREE.DepthModes, seen: number): THREE.LineSegments {
+    const lines = new THREE.LineSegments(
+      g,
+      new THREE.ShaderMaterial({ transparent: true, depthWrite: false, depthFunc: side, blending: THREE.AdditiveBlending, vertexShader: THREAD_VERT, fragmentShader: THREAD_FRAG, uniforms: { ...this.shared, uSeen: { value: seen } } }),
+    );
     lines.frustumCulled = false;
     lines.renderOrder = 5;
     return lines;
+  }
+
+  private threadLines(a: BrainAnatomy): THREE.BufferGeometry {
+    const n = a.along.length;
+    const dir = new Float32Array(n * 3);
+    const look = new Float32Array(n * 2);
+    for (let v = 0; v < n; v++) {
+      const p = a.along[v] > 0 ? v - 1 : v;
+      const q = a.along[v] < 1 ? v + 1 : v;
+      for (let c = 0; c < 3; c++) dir[v * 3 + c] = a.points[q * 3 + c] - a.points[p * 3 + c];
+      look.set(threadLook(a.kind[v], a.seed[v], a.along[v], a.points[v * 3], a.points[v * 3 + 1], a.points[v * 3 + 2]), v * 2);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(a.points, 3));
+    g.setAttribute('aAlong', new THREE.BufferAttribute(a.along, 1));
+    g.setAttribute('aSeed', new THREE.BufferAttribute(a.seed, 1));
+    g.setAttribute('aLook', new THREE.BufferAttribute(look, 2));
+    g.setAttribute('aDir', new THREE.BufferAttribute(dir, 3));
+    g.setAttribute('aRoad', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+    g.setIndex(new THREE.BufferAttribute(a.lines, 1));
+    return g;
+  }
+
+  /** Turn the threads along these ways red, each part when the recall passes it. */
+  private lightRoads(ways: THREE.Vector3[][]): void {
+    const road = this.threads?.getAttribute('aRoad') as THREE.BufferAttribute | undefined;
+    if (!road || !this.threads) return;
+    const to = road.array as Float32Array;
+    to.fill(0);
+    road.needsUpdate = true;
+    if (!ways.length) return;
+    // Every way is noted in the cells around it, so each thread point looks in its own cell only.
+    const cell = (x: number, y: number, z: number) => (Math.floor(x / ROAD_REACH) + 100) * 1_000_000 + (Math.floor(y / ROAD_REACH) + 100) * 1000 + Math.floor(z / ROAD_REACH) + 100;
+    const cells = new Map<number, { p: THREE.Vector3; when: number }[]>();
+    const around = [-ROAD_REACH, 0, ROAD_REACH];
+    ways.forEach((way, lane) =>
+      way.forEach((p, k) => {
+        const stop = { p, when: lane * 0.16 + (k / (way.length - 1)) * 0.95 };
+        for (const i of around)
+          for (const j of around)
+            for (const l of around) {
+              const key = cell(p.x + i, p.y + j, p.z + l);
+              const here = cells.get(key);
+              if (here) here.push(stop);
+              else cells.set(key, [stop]);
+            }
+      }),
+    );
+    const at = this.threads.getAttribute('position').array as Float32Array;
+    for (let v = 0; v < to.length / 2; v++) {
+      const [x, y, z] = [at[v * 3], at[v * 3 + 1], at[v * 3 + 2]];
+      const here = cells.get(cell(x, y, z));
+      if (!here) continue;
+      let best = 0;
+      for (const { p, when } of here) {
+        const near = 1 - Math.hypot(p.x - x, p.y - y, p.z - z) / ROAD_REACH;
+        if (near <= best) continue;
+        best = near;
+        to[v * 2 + 1] = when;
+      }
+      to[v * 2] = Math.min(1, best * 1.7);
+    }
   }
 
   /** The memories, with one place (xyz) each. Lights that were already there keep their state. */
@@ -306,6 +353,7 @@ export class BrainScene {
   /** Dim every memory that is not in the set. `null` shows them all. */
   setShown(ids: ReadonlySet<string> | null): void {
     this.fade('aDim', (l) => (ids && !ids.has(l.id) ? 1 : 0));
+    this.toRoads = ids ? 0.14 : 1;
   }
 
   private fade(name: string, value: (l: Light) => number): void {
@@ -341,6 +389,7 @@ export class BrainScene {
     // The recall belongs to now, not to the past being shown.
     this.past = ms !== null;
     if (this.paths) this.paths.visible = !this.past;
+    this.shared.uRoadStart.value = this.past ? NEVER : (this.pathMat.uniforms.uStart.value as number);
   }
 
   /** Flash memories that were just saved or used. */
@@ -376,7 +425,7 @@ export class BrainScene {
     this.lightMat.uniforms.uPicking.value = known.length ? 1 : 0;
     this.hot = [];
     this.heat(known, at, Infinity);
-    this.drawPaths(known.map((id, i) => ({ from: this.placeOf(id), to: this.front(i + 1) })), this.still ? at - 60 : at + 0.35);
+    this.drawPaths(known.map((id) => this.placeOf(id)), this.still ? at - 60 : at + 0.35);
     return known.length;
   }
 
@@ -404,31 +453,26 @@ export class BrainScene {
     return [a[k], a[k + 1], a[k + 2]];
   }
 
-  private drawPaths(lines: { from: [number, number, number]; to: [number, number, number] }[], start: number): void {
+  private drawPaths(from: [number, number, number][], start: number): void {
     if (this.paths) {
       this.brain.remove(this.paths);
       this.paths.geometry.dispose();
       this.paths = null;
     }
-    if (!lines.length || !this.anatomy) return;
+    const ways = this.anatomy ? from.map((at) => this.wayToFront(at, this.anatomy!)) : [];
+    this.lightRoads(ways);
+    if (!ways.length) return;
     const n = PATH_STEPS;
-    const verts = lines.length * n * 2;
+    const verts = ways.length * n * 2;
     const pos = new Float32Array(verts * 3);
     const next = new Float32Array(verts * 3);
     const side = new Float32Array(verts);
     const along = new Float32Array(verts);
     const lane = new Float32Array(verts);
     const idx: number[] = [];
-    lines.forEach((l, p) => {
-      const from = new THREE.Vector3(...l.from);
-      const to = new THREE.Vector3(...l.to);
-      // Over the middle of the brain, like the long bundles that join its ends. Short ones stay low.
-      const lift = Math.min(1, from.distanceTo(to) / 70) * (26 + (p % 4) * 7);
-      const c1 = from.clone().multiplyScalar(0.55).add(new THREE.Vector3(6, lift, 0));
-      const c2 = to.clone().multiplyScalar(0.55).add(new THREE.Vector3(8, lift * 0.9, 0));
-      const curve = new THREE.CubicBezierCurve3(from, c1, c2, to).getPoints(n - 1);
-      curve.forEach((q, k) => {
-        const ahead = k < n - 1 ? curve[k + 1] : q.clone().multiplyScalar(2).sub(curve[k - 1]);
+    ways.forEach((way, p) => {
+      way.forEach((q, k) => {
+        const ahead = k < n - 1 ? way[k + 1] : q.clone().multiplyScalar(2).sub(way[k - 1]);
         for (const s of [0, 1]) {
           const v = (p * n + k) * 2 + s;
           q.toArray(pos, v * 3);
@@ -451,11 +495,20 @@ export class BrainScene {
     g.setAttribute('aLane', new THREE.BufferAttribute(lane, 1));
     g.setIndex(idx);
     this.pathMat.uniforms.uStart.value = start;
+    this.shared.uRoadStart.value = this.past ? NEVER : start;
     this.paths = new THREE.Mesh(g, this.pathMat);
     this.paths.frustumCulled = false;
     this.paths.visible = !this.past;
     this.paths.renderOrder = 6;
     this.brain.add(this.paths);
+  }
+
+  /** From a memory along the threads to the front of the brain, in even steps. */
+  private wayToFront(from: [number, number, number], a: BrainAnatomy): THREE.Vector3[] {
+    let way = roadFrom(from, a.roads).map((p) => new THREE.Vector3(...p));
+    // The stops lie a little left and right of the way: take the zigzag out.
+    for (let round = 0; round < 3; round++) way = way.map((p, i) => (i && i < way.length - 1 ? p.clone().multiplyScalar(2).add(way[i - 1]).add(way[i + 1]).multiplyScalar(0.25) : p));
+    return new THREE.CatmullRomCurve3(way, false, 'centripetal').getSpacedPoints(PATH_STEPS - 1);
   }
 
   private fill(name: string, value: (l: Light) => number): void {
@@ -476,7 +529,7 @@ export class BrainScene {
     const reach = Math.hypot(at[0], at[2]);
     if (reach > 6) {
       // Towards it, but never past the side view: from behind, a brain is a round blob that no longer fits.
-      // A memory on the far half shows through the glass.
+      // A memory on the far half shows through the threads.
       const want = -Math.atan2(at[0], Math.abs(at[2]));
       this.toYaw = this.nearest(REST.yaw + THREE.MathUtils.clamp((want - REST.yaw) * 0.62, -0.55, 0.5));
     }
@@ -653,6 +706,7 @@ export class BrainScene {
     this.shift.y = smooth(this.shift.y, this.toShift.y, 4, dt);
     this.fit = smooth(this.fit, this.toFit, 4, dt);
     this.stepFades(dt);
+    this.shared.uRoads.value = this.still ? this.toRoads : smooth(this.shared.uRoads.value, this.toRoads, FADE, dt);
     this.target.lerp(this.toTarget, 1 - Math.exp(-3.1 * dt));
 
     this.shared.uHot.value.forEach((v, i) => {
@@ -675,6 +729,8 @@ export class BrainScene {
     const aim = this.target.clone().applyMatrix4(this.brain.matrixWorld);
     const far = (this.fit / this.zoom) * (1 + settle * 0.25);
     this.camera.position.set(aim.x, aim.y, aim.z * 0.3 + far);
+    const perMm = this.height / (2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * far);
+    this.shared.uFine.value = THREE.MathUtils.clamp((perMm * this.ratio) / 3.6, 0.35, 2.4);
     this.camera.near = Math.max(1, far - 260);
     this.camera.far = far + 260;
     this.camera.setViewOffset(this.width, this.height, this.shift.x, this.shift.y, this.width, this.height);

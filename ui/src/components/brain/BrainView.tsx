@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from 'react';
-import { loadAnatomy, type BrainAnatomy } from '@/lib/brain-anatomy';
+import { BRAIN_FILE, loadAnatomy, type BrainAnatomy } from '@/lib/brain-anatomy';
 import { placeMemories } from '@/lib/brain-places';
 import type { Memory } from '@/lib/data';
 import { systemOf, type SystemKey } from '@/studio/systems';
@@ -92,7 +92,7 @@ const BrainView = forwardRef<BrainHandle, BrainViewProps>(function BrainView(
     scene.current = s;
     s.setReticle(reticle.current);
     let gone = false;
-    loadAnatomy(`${import.meta.env.BASE_URL}studio/brain.bin`).then(
+    loadAnatomy(`${import.meta.env.BASE_URL}${BRAIN_FILE}`).then(
       (a) => {
         if (loadedAnatomy !== a || !s.built) s.setAnatomy(a);
         loadedAnatomy = a;
