@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import type { Memory } from "../ui/src/lib/data";
-import { parseAnatomy, roadFrom, THREAD_GROUPS } from "../ui/src/lib/brain-anatomy";
+import { BRAIN_FILE, parseAnatomy, roadFrom, THREAD_GROUPS } from "../ui/src/lib/brain-anatomy";
 import { placeMemories } from "../ui/src/lib/brain-places";
 import { timeSteps } from "../ui/src/lib/memory-timeline";
 import { systemOf } from "../ui/src/studio/systems";
@@ -28,6 +28,11 @@ const nearest = (p: readonly number[], spots: Float32Array) => {
 };
 
 describe("the brain file", () => {
+  it("is asked for by its version, so a browser never reuses a kept copy of an older one", () => {
+    const head = JSON.parse(raw.subarray(8, 8 + raw.readUInt32LE(4)).toString()) as { version: number };
+    expect(new URL(BRAIN_FILE, "http://x/").searchParams.get("v")).toBe(String(head.version));
+  });
+
   it("holds threads in every group, each joined from end to end", () => {
     const n = anatomy.points.length / 3;
     expect(n).toBeGreaterThan(50_000);

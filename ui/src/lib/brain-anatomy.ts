@@ -33,6 +33,12 @@ interface Header {
   arrays: Record<string, { type: 'i2'; count: number; offset: number }>;
 }
 
+/** The layout of `brain.bin` that this reader knows. */
+const VERSION = 2;
+
+/** Where the brain is served. Browsers keep the file for a day, so its version is part of the address: a new layout never meets an old copy. */
+export const BRAIN_FILE = `studio/brain.bin?v=${VERSION}`;
+
 /** Middle of the brain in template millimetres; the scene turns around it. */
 const CENTRE = { y: -18, z: 6 };
 /** A little longer and lower than the template, like the brand picture. */
@@ -58,7 +64,7 @@ export function parseAnatomy(buf: ArrayBuffer): BrainAnatomy {
   if (buf.byteLength < 8 || view.getUint32(0, false) !== 0x524d4231) throw new Error('Not a brain file');
   const headLength = view.getUint32(4, true);
   const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, headLength))) as Header;
-  if (head.version !== 2) throw new Error(`A brain file of version ${head.version}`);
+  if (head.version !== VERSION) throw new Error(`A brain file of version ${head.version}`);
   const start = 8 + headLength;
   const read = (name: string) => {
     const a = head.arrays[name];
