@@ -6,14 +6,11 @@ export const HOT_SPOTS = 8;
 const COMMON = /* glsl */ `
   #define STEEL vec3(0.610, 0.680, 0.716)
   #define BONE vec3(0.905, 0.888, 0.856)
-  // Steel held against the night: cooler and deeper, for the glass.
-  #define GLASS vec3(0.440, 0.560, 0.665)
-  #define NIGHT vec3(0.034, 0.046, 0.058)
+  // A thread: steel in cold light. Where many cross they add up to white.
+  #define THREAD vec3(0.430, 0.580, 0.770)
   #define RED vec3(0.955, 0.028, 0.072)
-  #define EMBER vec3(0.407, 0.024, 0.053)
-  // What happened, what is true, how to do things.
-  #define ICE vec3(0.120, 0.470, 0.800)
-  #define GOLD vec3(1.000, 0.440, 0.050)
+  // What happened. What is true is RED, how to do things is BONE.
+  #define ICE vec3(0.070, 0.400, 1.000)
 `;
 
 const HEAT = /* glsl */ `
@@ -22,7 +19,9 @@ const HEAT = /* glsl */ `
     float h = 0.0;
     for (int i = 0; i < ${HOT_SPOTS}; i++) {
       vec3 d = p - uHot[i].xyz;
-      h += uHot[i].w * exp(-dot(d, d) / (reach * reach));
+      // Close to exp(-d2 / reach2), at a fraction of the cost.
+      float q = max(0.0, 1.0 - dot(d, d) / (reach * reach * 6.0));
+      h += uHot[i].w * q * q * q * q * q * q;
     }
     return min(h, 1.6);
   }
@@ -49,127 +48,77 @@ export const BACKDROP_FRAG = /* glsl */ `
     vec2 d = (vUv - uCentre) * vec2(uAspect, 1.0);
     float r = length(d) / uRadius;
     vec3 page = vec3(0.00212, 0.00273, 0.00367);
-    vec3 halo = vec3(0.0042, 0.0066, 0.0095) * exp(-r * r * 2.4);
-    vec2 w = d - vec2(0.42, -0.10) * uRadius;
-    vec3 warm = RED * 0.0125 * exp(-dot(w, w) / (uRadius * uRadius * 0.30));
+    vec3 halo = vec3(0.0010, 0.0026, 0.0052) * exp(-r * r * 2.4);
     float edge = smoothstep(0.0, 0.12, vUv.y) * smoothstep(1.0, 0.86, vUv.y);
-    vec3 c = page + (halo + warm) * edge * uGrow;
+    vec3 c = page + halo * edge * uGrow;
     c += (grain(gl_FragCoord.xy) - 0.5) * 0.0011;
     gl_FragColor = vec4(c, 1.0);
   }
 `;
 
-export const SHELL_VERT = /* glsl */ `
-  attribute float aDepth;
-  varying float vDepth;
-  varying vec3 vNormal;
-  varying vec3 vView;
-  varying vec3 vPos;
-  void main() {
-    vDepth = aDepth;
-    vPos = position;
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    vNormal = normalize(normalMatrix * normal);
-    vView = normalize(-mv.xyz);
-    gl_Position = projectionMatrix * mv;
-  }
-`;
-
-export const SHELL_FRAG = /* glsl */ `
+export const THREAD_VERT = /* glsl */ `
   ${COMMON}
   ${HEAT}
-  uniform float uGrow;
-  varying float vDepth;
-  varying vec3 vNormal;
-  varying vec3 vView;
-  varying vec3 vPos;
-  void main() {
-    vec3 n = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);
-    vec3 v = normalize(vView);
-    float facing = clamp(dot(n, v), 0.0, 1.0);
-    float rim = pow(1.0 - facing, 2.6);
-    // The surface forms from the stem upwards behind a bright edge.
-    float level = (vPos.y + 80.0) / 160.0;
-    float front = uGrow * 1.35 - 0.1;
-    float made = smoothstep(front, front - 0.10, level);
-    float edge = exp(-(level - front) * (level - front) * 676.0) * step(uGrow, 0.999);
-
-    float open = smoothstep(0.85, 0.12, vDepth);
-    vec3 key = normalize(vec3(-0.55, 0.70, 0.48));
-    vec3 low = normalize(vec3(0.80, -0.30, 0.30));
-    float lit = max(dot(n, key), 0.0);
-    float gloss = pow(max(dot(reflect(-key, n), v), 0.0), 26.0);
-    float under = pow(max(dot(n, low), 0.0), 2.0);
-
-    // Dark glass between two lamps: cold from the upper left, red from the right
-    // and behind. The crowns of the folds catch them, the grooves stay night.
-    float cold = smoothstep(-0.35, 0.75, dot(n, normalize(vec3(-0.80, 0.55, 0.10))));
-    float hot = smoothstep(0.05, 0.95, dot(n, normalize(vec3(0.86, -0.12, 0.05))));
-    float crown = open * open;
-    vec3 c = NIGHT * (0.04 + 0.95 * lit * lit) * crown;
-    c += GLASS * (pow(rim, 1.5) * 0.95 + rim * 0.05) * cold * open;
-    c += BONE * gloss * 0.24 * crown;
-    c += RED * hot * (pow(rim, 1.2) * 1.15 + 0.030 * lit + 0.045 * crown * hot) * open;
-    c += EMBER * under * under * 0.26 * open;
-    float heat = heatAt(vPos, 15.0);
-    c += RED * heat * (0.045 + 0.20 * lit * open + 0.62 * rim * open);
-    float body = 0.70 + 0.24 * rim;
-    c = c * made + (STEEL * 0.5 + BONE * 0.5) * edge * (0.3 + rim) * 0.8;
-    gl_FragColor = vec4(c, body * made);
-  }
-`;
-
-export const FIBRE_VERT = /* glsl */ `
   uniform float uTime;
   uniform float uMotion;
+  uniform float uGrow;
+  uniform float uFine;
+  uniform float uSeen;
+  uniform float uRoadStart;
+  uniform float uRoads;
   attribute float aAlong;
   attribute float aSeed;
+  // How bright it is at all, and how this stretch of it shines. See threadLook().
+  attribute vec2 aLook;
   attribute vec3 aDir;
-  varying float vAlong;
-  varying float vSeed;
-  varying float vSheen;
-  varying float vNear;
-  varying vec3 vPos;
+  attribute vec2 aRoad;
+  varying vec3 vColour;
   void main() {
-    vAlong = aAlong;
-    vSeed = aSeed;
-    vPos = position;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    vec3 d = normalize(normalMatrix * aDir);
-    // Threads shine where they run across the light, like silk.
-    float along = dot(d, normalize(vec3(-0.45, 0.75, 0.55)));
-    vSheen = pow(max(1.0 - along * along, 0.0), 3.0);
-    vNear = clamp((modelViewMatrix * vec4(position, 1.0)).z - (modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).z, -80.0, 80.0) / 160.0 + 0.5;
+    vec4 mid = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+    float near = clamp((mv.z - mid.z) / 150.0 + 0.5, 0.0, 1.0);
+    // Seen end-on a thread is a dot: without this it would burn out.
+    float across = length(cross(normalize(normalMatrix * aDir), normalize(mv.xyz)));
+    // They draw themselves from the stem upwards, each at its own pace.
+    float level = (position.y + 105.0) / 175.0 + (aSeed - 0.5) * 0.24;
+    float front = uGrow * 1.42 - 0.14;
+    float grown = smoothstep(front, front - 0.07, level);
+    float tip = exp(-(level - front) * (level - front) * 700.0) * step(uGrow, 0.999);
+    float drift = uMotion * pow(0.5 + 0.5 * sin((aAlong * 1.6 + aSeed * 7.0) * 6.2831 - uTime * 0.6), 12.0);
+    float lit = aLook.x * aLook.y * (0.08 + 0.92 * across * across) * (0.45 + 0.75 * near) * (1.0 + 0.55 * drift);
+    // While one kind is shown its lights lead and the threads step back.
+    vec3 c = THREAD * lit * (0.55 + 0.45 * uRoads);
+    // Red runs along the threads a recall travelled, and around the memories it brought back.
+    float since = uTime - uRoadStart - aRoad.y;
+    float road = aRoad.x * smoothstep(0.0, 0.25, since);
+    float heat = clamp(heatAt(position, 9.0) * 0.85 + road, 0.0, 1.0) * uRoads;
+    c = mix(c, RED * lit * 3.2, heat);
+    c = c * grown + STEEL * tip * aLook.x * 2.6;
+    vColour = c * uFine * uSeen;
     gl_Position = projectionMatrix * mv;
   }
 `;
 
-export const FIBRE_FRAG = /* glsl */ `
-  ${COMMON}
-  ${HEAT}
-  uniform float uTime;
-  uniform float uMotion;
-  uniform float uGrow;
-  varying float vAlong;
-  varying float vSeed;
-  varying float vSheen;
-  varying float vNear;
-  varying vec3 vPos;
+/** How bright each group of threads is: folds, cerebellum, stem, the web between them, the net outside. */
+const THREAD_BASE = [0.12, 0.074, 0.072, 0.07, 0.034];
+
+const smoothstep = (from: number, to: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - from) / (to - from)));
+  return t * t * (3 - 2 * t);
+};
+
+/** What never changes about the light of a thread at one point: worked out once, not in every frame. */
+export function threadLook(kind: number, seed: number, along: number, x: number, y: number, z: number): [number, number] {
+  const fade = kind === 2 ? smoothstep(1, 0.35, along) * smoothstep(0, 0.25, along) : kind === 3 ? 1.15 - 0.85 * along : 1;
+  // Most threads are faint and a few are bright; and some stretches catch more light than others.
+  const catches = 0.62 + 0.8 * (0.5 + 0.5 * Math.sin(x * 0.1 + 2 * Math.sin(y * 0.07)) * Math.sin(y * 0.12 + z * 0.09));
+  return [THREAD_BASE[kind] * fade, (0.34 + 3.4 * seed ** 5) * catches];
+}
+
+export const THREAD_FRAG = /* glsl */ `
+  varying vec3 vColour;
   void main() {
-    // Grow from the stem and the middle out to the folds.
-    float reach = uGrow * 1.7 - vSeed * 0.5;
-    float back = 1.0 - vAlong;
-    float grown = smoothstep(reach, reach - 0.08, back);
-    float tip = exp(-(back - reach) * (back - reach) * 324.0) * step(uGrow, 0.999);
-    float drift = uMotion * pow(0.5 + 0.5 * sin((vAlong * 1.6 + vSeed * 7.0) * 6.2831 - uTime * 0.7), 10.0);
-    // Where they bundle up on the way to the stem they would burn out: thin them.
-    float bundle = 1.0 - 0.82 * smoothstep(0.35, 0.95, vAlong);
-    float base = (0.010 + 0.070 * vSheen) * (0.30 + 1.0 * vNear) * (0.6 + 0.8 * vSeed) * bundle;
-    float heat = heatAt(vPos, 13.0);
-    vec3 c = mix(GLASS, RED * 1.25, smoothstep(-20.0, 85.0, vPos.x) * 0.55) * base * (1.05 + drift * 1.0);
-    c = mix(c, RED * (base * 4.5 + 0.02), clamp(heat, 0.0, 1.0) * 0.9);
-    c = c * grown + BONE * tip * 0.5;
-    gl_FragColor = vec4(c, 1.0);
+    gl_FragColor = vec4(vColour, 1.0);
   }
 `;
 
@@ -197,6 +146,7 @@ export const LIGHT_VERT = /* glsl */ `
   varying float vRed;
   varying vec3 vTone;
   varying float vRing;
+  varying float vSpin;
   void main() {
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vec4 mid = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
@@ -214,7 +164,8 @@ export const LIGHT_VERT = /* glsl */ `
     if (uWave > 0.0) {
       float age = uTime - uWave;
       float off = (distance(position, uWaveFrom) - age * 150.0) / 13.0;
-      swept = exp(-off * off) * smoothstep(1.6, 1.0, age);
+      // The white ones sit so close together that they would flare up as one.
+      swept = exp(-off * off) * smoothstep(1.6, 1.0, age) * (aTone > 1.5 ? 0.3 : 0.8);
     }
     float since = uTime - aPicked;
     float picked = aPicked > 0.0 && since > 0.0 && uUntil > 1.0e12 ? 1.0 : 0.0;
@@ -223,12 +174,17 @@ export const LIGHT_VERT = /* glsl */ `
     float flash = flashAge > 0.0 ? exp(-flashAge * 1.1) : 0.0;
 
     float breathe = 1.0 + uMotion * 0.10 * sin(uTime * 0.9 + aTurn * 90.0);
-    float quiet = (1.0 - 0.86 * aDim) * (1.0 - 0.30 * uPicking * (1.0 - picked) * step(1.0e12, uUntil)) * mix(1.0, 0.25, aArchived);
+    float quiet = (1.0 - 0.86 * aDim) * (1.0 - 0.15 * uPicking * (1.0 - picked) * step(1.0e12, uUntil)) * mix(1.0, 0.25, aArchived);
     vRed = clamp(picked + flash, 0.0, 1.0);
-    vBright = on * saved * (quiet * (0.55 + 1.25 * aStrength) * (0.45 + 0.75 * near) * breathe + spark * 1.4 + fresh * 1.1 + swept * 0.9 + picked * 0.9 + pop * 2.0 + flash * 2.0);
-    vTone = aTone < 0.5 ? ICE : (aTone < 1.5 ? GOLD : BONE);
+    vBright = on * saved * (quiet * (0.75 + 1.25 * aStrength) * (0.30 + 0.90 * near) * breathe + spark * 1.4 + fresh * 1.1 + swept * 0.9 + picked * 0.25 * (1.0 - aDim) + pop * 1.6 + flash * 1.6);
+    vBright = min(vBright, mix(vBright, 1.25 + pop + flash, vRed));
+    vTone = aTone < 0.5 ? ICE : (aTone < 1.5 ? RED : BONE);
+    vSpin = aTurn * 37.0;
+    // Blue is the darkest of the three to the eye, white the brightest, and the white ones sit closest together.
+    float even = aTone < 0.5 ? 1.95 : (aTone < 1.5 ? 1.05 : 0.62);
+    vBright *= mix(even, 1.0, vRed);
     vRing = picked > 0.5 ? since : (flash > 0.02 ? flashAge : -1.0);
-    float size = (4.3 + 5.8 * aStrength) * uSize * (1.0 + 0.7 * spark + 0.5 * swept + 1.1 * picked + 1.5 * pop + 1.4 * flash);
+    float size = (aTone > 1.5 ? 0.82 : (aTone < 0.5 ? 1.22 : 1.0)) * (5.0 + 6.2 * aStrength) * uSize * (1.0 + 0.7 * spark + 0.5 * swept + 0.9 * picked + 1.3 * pop + 1.4 * flash);
     // Room for the glow around the core.
     gl_PointSize = clamp(size * 3.6 * uPx * (uView / -mv.z), 2.0, 160.0);
     gl_Position = projectionMatrix * mv;
@@ -241,19 +197,26 @@ export const LIGHT_FRAG = /* glsl */ `
   varying float vRed;
   varying vec3 vTone;
   varying float vRing;
+  varying float vSpin;
   void main() {
     if (vBright < 0.004) discard;
-    float d = length(gl_PointCoord * 2.0 - 1.0);
+    vec2 p = gl_PointCoord * 2.0 - 1.0;
+    float d = length(p);
     if (d > 1.0) discard;
-    float core = smoothstep(0.24, 0.10, d);
+    float core = smoothstep(0.24 - 0.07 * vRed, 0.10 - 0.05 * vRed, d);
     float glow = exp(-d * d * 8.0) * 0.52 * (1.0 - d);
+    // Fine rays, where threads meet in it.
+    float a = atan(p.y, p.x) + vSpin;
+    float rays = pow(0.5 + 0.5 * cos(a * 5.0), 18.0) + 0.7 * pow(0.5 + 0.5 * cos(a * 3.0 + 1.3), 26.0);
+    glow += rays * exp(-d * 4.2) * (1.0 - d) * (0.45 + 0.55 * vRed);
     float ring = 0.0;
     if (vRing >= 0.0) {
       float r = 0.25 + vRing * 0.85;
       ring = smoothstep(0.05, 0.0, abs(d - r)) * exp(-vRing * 2.2) * 0.8;
     }
     vec3 c = mix(vTone, RED, vRed);
-    vec3 heart = mix(mix(vTone, BONE, 0.42) * 1.25, vec3(1.0, 0.52, 0.50), vRed);
+    // What a recall brought back burns white inside, so it never looks like a red light at rest.
+    vec3 heart = mix(mix(vTone, BONE, vTone.b > vTone.r * 4.0 ? 0.16 : 0.38) * 1.3, vec3(1.35, 1.02, 1.02), vRed);
     gl_FragColor = vec4((heart * core + c * glow + c * ring) * vBright, 1.0);
   }
 `;
@@ -285,6 +248,7 @@ export const PATH_FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uStart;
   uniform float uLoop;
+  uniform float uRoads;
   varying float vAlong;
   varying float vSide;
   varying float vLane;
@@ -302,6 +266,6 @@ export const PATH_FRAG = /* glsl */ `
     float ends = smoothstep(0.0, 0.05, vAlong);
     vec3 c = RED * (beam * 0.34 + halo * 0.25) * drawn;
     c += (RED + vec3(0.35, 0.22, 0.20) * beam) * (beam + halo) * tail * 1.5 * drawn;
-    gl_FragColor = vec4(c * ends, 1.0);
+    gl_FragColor = vec4(c * ends * uRoads, 1.0);
   }
 `;

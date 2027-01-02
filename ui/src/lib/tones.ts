@@ -1,4 +1,4 @@
-/** One colour per kind of memory, the same everywhere in the app. */
+/** One colour per kind of memory, the same on every page but the Overview, where what is true is red (`overview.css`, `brain-shaders.ts`). */
 import { systemOf } from '../studio/systems';
 import type { Tone } from '../components/stage/types';
 

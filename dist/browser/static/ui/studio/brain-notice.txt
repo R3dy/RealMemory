@@ -1,10 +1,11 @@
-brain.bin
+brain.bin, brain-threads.webp
 
-The brain surface, the fibres and the regions in this file were derived from the
+The shape of the brain, its regions and its deepest folds were derived from the
 MNI ICBM152 2009a nonlinear symmetric template (grey and white matter maps, files
 mni_icbm152_*_tal_nlin_sym_09a, as shipped with nilearn) by
-scripts/brain-asset/build.py in the RealMemory source.
-It is an illustration, not medical data. The fibres are simulated, not measured.
+scripts/brain-asset/build.py and threads.py in the RealMemory source.
+It is an illustration, not medical data. The other folds and the threads that run
+along them are simulated, not measured.
 
 The template is used under this license:
 
